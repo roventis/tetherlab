@@ -1,0 +1,1084 @@
+import { useState } from "react";
+import {
+  ArrowDown, ArrowUp, Coins, CreditCard, Megaphone, Package, Plus, Search,
+  Settings2, ShieldCheck, Trash2, Users,
+} from "lucide-react";
+import {
+  Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, Drawer,
+  EmptyState, ErrorState, Field, Input, Modal, Pagination, Select, Skeleton,
+  Stat, Textarea, Toggle, useToast,
+} from "../components/ui";
+import {
+  formatDate, formatDemoCredits, formatNumber, formatSimulatedUsdt,
+  newIdempotencyKey, type Announcement, type Product, type User,
+} from "@tetherlab/shared";
+import { errorMessage, useAdmin, useAsync } from "../lib/core";
+
+function StatusBadge({ status }: { status: string }) {
+  const tone =
+    ["active", "approved", "verified_paid", "completed"].includes(status)
+      ? "accent"
+      : ["pending", "awaiting_payment", "confirming"].includes(status)
+        ? "warning"
+        : ["suspended", "rejected", "expired", "failed"].includes(status)
+          ? "danger"
+          : "neutral";
+  return <Badge tone={tone as never}>{status.replaceAll("_", " ")}</Badge>;
+}
+
+function NetworkBadge({ network }: { network: string }) {
+  const tone = network === "trc20" ? "accent" : network === "erc20" ? "violet" : "warning";
+  return <Badge tone={tone as never}>{network.toUpperCase()}</Badge>;
+}
+
+function PageTitle({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <div>
+        <h2 className="font-display text-2xl font-bold text-text-primary">{title}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-text-secondary">{sub}</p>
+      </div>
+      {action && <div className="ml-auto flex gap-2">{action}</div>}
+    </div>
+  );
+}
+
+/**
+ * Super-admin-only actions (settings/network/plan changes, credit
+ * adjustments, role changes, refunds) are enforced by the API with 403;
+ * the UI only disables them for plain admins and surfaces server errors.
+ */
+function SuperAdminNote() {
+  return (
+    <p className="rounded-md border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
+      Some actions on this page require the super_admin role and are disabled
+      for your account. The API enforces this server-side.
+    </p>
+  );
+}
+
+/* ---------------- Dashboard ---------------- */
+
+export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) {
+  const { api, refreshTick } = useAdmin();
+  const { data, error, loading, reload } = useAsync(() => api.adminStats(), [refreshTick]);
+  const audit = useAsync(() => api.adminAuditLogs({ page_size: 8 }), [refreshTick]);
+
+  if (loading && !data) {
+    return (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <Skeleton key={i} className="h-[104px]" />)}
+      </div>
+    );
+  }
+  if (error || !data) return <Card><ErrorState message={error ?? "No data"} onRetry={reload} /></Card>;
+
+  return (
+    <div className="space-y-5">
+      <PageTitle
+        title="Admin dashboard"
+        sub="Live server state. Catalogue, settings and announcements changes reach desktop clients over SSE without a rebuild."
+      />
+      <div className="flex flex-wrap gap-2">
+        <Badge tone={data.system_health === "ok" ? "accent" : "danger"}>
+          System {data.system_health}
+        </Badge>
+        <Badge tone="neutral">Auth: {data.auth_mode}</Badge>
+        <Badge tone="neutral">Store: {data.store_backend}</Badge>
+        <Badge tone={data.payment_provider_is_test_double ? "warning" : "accent"}>
+          Payments: {data.payment_provider}{data.payment_provider_is_test_double ? " (test double)" : ""}
+        </Badge>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Registered users" value={formatNumber(data.total_users)} sub={`${data.active_users} active · ${data.suspended_users} suspended`} icon={<Users size={16} />} />
+        <Stat label="Simulation records" value={formatNumber(data.total_simulation_runs)} sub="Local simulation only" icon={<Package size={16} />} />
+        <Stat label="Payment invoices" value={formatNumber(data.total_invoices)} sub={`${data.pending_payment_reviews} in confirming state`} icon={<CreditCard size={16} />} />
+        <Stat label="Pending credit requests" value={formatNumber(data.pending_credit_requests)} sub="Fictional demo credits" icon={<Coins size={16} />} />
+        <Stat label="Catalogue products" value={`${data.active_product_count}/${data.product_count}`} sub="Active / total packages" />
+        <Stat label="Suspended users" value={formatNumber(data.suspended_users)} sub="Blocked at the API" />
+        <Stat label="Active users" value={formatNumber(data.active_users)} sub="Can sign in" />
+        <Stat label="System health" value={data.system_health === "ok" ? "OK" : "Maintenance"} sub="Maintenance blocks non-admin mutations" icon={<ShieldCheck size={16} />} />
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-3">
+        <Card className="xl:col-span-2">
+          <CardHeader title="Recent audit activity" subtitle="Every privileged operation is recorded" />
+          <DataTable
+            columns={[
+              { key: "action", header: "Action", render: (e) => <span className="font-mono text-[12px]">{e.action}</span> },
+              { key: "actor", header: "Actor", render: (e) => <span className="text-text-secondary">{e.actor_email ?? "system"}</span> },
+              { key: "detail", header: "Detail", render: (e) => <span className="text-text-secondary">{e.detail}</span> },
+              { key: "date", header: "Date", render: (e) => <span className="text-text-secondary">{formatDate(e.created_at)}</span> },
+            ]}
+            rows={audit.data?.items ?? []}
+            rowKey={(e) => e.id}
+            emptyTitle="No audit entries"
+            emptyBody="Admin actions will be recorded here."
+          />
+        </Card>
+        <Card>
+          <CardHeader title="Quick actions" subtitle="Remote control surfaces" />
+          <div className="space-y-2 px-5 py-4">
+            <Button className="w-full justify-start" onClick={() => navigate("products")}><Package size={15} /> Manage catalogue</Button>
+            <Button className="w-full justify-start" onClick={() => navigate("users")}><Users size={15} /> Manage users</Button>
+            <Button className="w-full justify-start" onClick={() => navigate("credits")}><Coins size={15} /> Review credit requests</Button>
+            <Button className="w-full justify-start" onClick={() => navigate("content")}><Megaphone size={15} /> Publish announcement</Button>
+            <Button className="w-full justify-start" onClick={() => navigate("system")}><Settings2 size={15} /> System configuration</Button>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Products ---------------- */
+
+const ICON_OPTIONS = ["zap", "layers", "hexagon", "boxes", "diamond", "gem"];
+
+export function AdminProducts() {
+  const { api, refreshTick, refresh } = useAdmin();
+  const toast = useToast();
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<Product | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    name: "", network: "trc20", amount: "1000", cost: "60",
+    description: "", icon: "zap", active: true,
+  });
+
+  const { data, error, loading, reload } = useAsync(
+    () => api.adminProducts({ search, page_size: 50 }),
+    [search, refreshTick],
+  );
+  const items = data?.items ?? [];
+
+  function openCreate() {
+    setForm({ name: "", network: "trc20", amount: "1000", cost: "60", description: "", icon: "zap", active: true });
+    setCreating(true);
+  }
+  function openEdit(p: Product) {
+    setForm({
+      name: p.name, network: p.network, amount: String(p.simulated_usdt_amount),
+      cost: String(p.demo_credit_cost), description: p.description,
+      icon: p.icon, active: p.active,
+    });
+    setEditing(p);
+  }
+
+  async function save() {
+    setBusy(true);
+    try {
+      const body = {
+        name: form.name.trim(),
+        network: form.network as Product["network"],
+        simulated_usdt_amount: Number(form.amount),
+        demo_credit_cost: Number.parseInt(form.cost, 10),
+        description: form.description.trim(),
+        icon: form.icon,
+        active: form.active,
+      };
+      if (editing) await api.adminUpdateProduct(editing.id, body);
+      else await api.adminCreateProduct(body);
+      toast("success", editing ? "Product updated" : "Product created",
+        "Desktop clients receive the new catalogue over SSE — no rebuild needed.");
+      setEditing(null);
+      setCreating(false);
+      refresh();
+    } catch (e) {
+      toast("error", "Save failed", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function move(product: Product, dir: -1 | 1) {
+    const ids = items.map((p) => p.id);
+    const index = ids.indexOf(product.id);
+    const swap = index + dir;
+    if (swap < 0 || swap >= ids.length) return;
+    [ids[index], ids[swap]] = [ids[swap]!, ids[index]!];
+    try {
+      await api.adminReorderProducts(ids);
+      refresh();
+    } catch (e) {
+      toast("error", "Reorder failed", errorMessage(e));
+    }
+  }
+
+  async function toggleActive(product: Product) {
+    try {
+      await api.adminUpdateProduct(product.id, { active: !product.active });
+      toast("success", product.active ? "Product disabled" : "Product enabled", product.name);
+      refresh();
+    } catch (e) {
+      toast("error", "Update failed", errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageTitle
+        title="Product catalogue"
+        sub="Six seeded packages, fully remote-configurable. Amounts are fictional simulated USDT; costs are fictional demo credits."
+        action={<Button variant="primary" onClick={openCreate}><Plus size={15} /> Add product</Button>}
+      />
+      <div className="relative max-w-md">
+        <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
+        <Input className="mt-0 pl-9" placeholder="Search products…" value={search}
+          onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <Card>
+        {loading && !data ? (
+          <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : (
+          <DataTable
+            columns={[
+              { key: "order", header: "Order", render: (p) => (
+                <span className="flex items-center gap-1">
+                  <span className="font-mono w-6">{p.sort_order}</span>
+                  <Button variant="ghost" className="px-1.5 py-1" title="Move up" onClick={() => void move(p, -1)}><ArrowUp size={13} /></Button>
+                  <Button variant="ghost" className="px-1.5 py-1" title="Move down" onClick={() => void move(p, 1)}><ArrowDown size={13} /></Button>
+                </span>
+              ) },
+              { key: "name", header: "Product", render: (p) => (
+                <span>
+                  <span className="font-medium">{p.name}</span>
+                  <span className="block max-w-xs truncate text-xs text-text-secondary">{p.description}</span>
+                </span>
+              ) },
+              { key: "network", header: "Network", render: (p) => <NetworkBadge network={p.network} /> },
+              { key: "amount", header: "Simulated amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
+              { key: "cost", header: "Demo credit cost", render: (p) => <span className="font-mono">{formatNumber(p.demo_credit_cost)}</span> },
+              { key: "active", header: "Active", render: (p) => (
+                <Toggle label={`Toggle ${p.name}`} checked={p.active} onChange={() => void toggleActive(p)} />
+              ) },
+              { key: "updated", header: "Updated", render: (p) => <span className="text-text-secondary">{formatDate(p.updated_at)}</span> },
+              { key: "actions", header: "", render: (p) => (
+                <span className="flex gap-1.5">
+                  <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={() => openEdit(p)}>Edit</Button>
+                  <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Delete ${p.name}`} title={`Delete ${p.name}`} onClick={() => setDeleting(p)}>
+                    <Trash2 size={13} />
+                  </Button>
+                </span>
+              ) },
+            ]}
+            rows={items}
+            rowKey={(p) => p.id}
+            emptyTitle="No products"
+            emptyBody="Add the first simulation package."
+          />
+        )}
+      </Card>
+
+      {(creating || editing) && (
+        <Modal
+          title={editing ? "Edit product" : "Add product"}
+          subtitle="Changes propagate to desktop clients immediately"
+          onClose={() => { setCreating(false); setEditing(null); }}
+          wide
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Product name">
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </Field>
+            <Field label="Network">
+              <Select value={form.network} onChange={(e) => setForm({ ...form, network: e.target.value })}>
+                <option value="trc20">TRC20 · TRON</option>
+                <option value="erc20">ERC20 · Ethereum</option>
+                <option value="bep20">BEP20 · BNB Chain</option>
+              </Select>
+            </Field>
+            <Field label="Simulated USDT amount (fictional)">
+              <Input type="number" min={1} value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+            </Field>
+            <Field label="Demo credit cost (fictional)">
+              <Input type="number" min={0} value={form.cost}
+                onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+            </Field>
+            <Field label="Icon">
+              <Select value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })}>
+                {ICON_OPTIONS.map((icon) => <option key={icon} value={icon}>{icon}</option>)}
+              </Select>
+            </Field>
+            <div className="flex items-end justify-between pb-1">
+              <span className="text-[12px] font-medium text-text-secondary">Active in catalogue</span>
+              <Toggle label="Active" checked={form.active}
+                onChange={(v) => setForm({ ...form, active: v })} />
+            </div>
+            <div className="sm:col-span-2">
+              <Field label="Description">
+                <Textarea value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })} />
+              </Field>
+            </div>
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button onClick={() => { setCreating(false); setEditing(null); }}>Cancel</Button>
+            <Button variant="primary" loading={busy} onClick={() => void save()}>
+              {editing ? "Save changes" : "Create product"}
+            </Button>
+          </div>
+        </Modal>
+      )}
+
+      {deleting && (
+        <ConfirmDialog
+          title="Delete product?"
+          body={`"${deleting.name}" will be removed from the catalogue for all desktop clients. Existing simulation records keep their snapshot.`}
+          confirmLabel="Delete product"
+          danger
+          loading={busy}
+          onClose={() => setDeleting(null)}
+          onConfirm={() => {
+            setBusy(true);
+            api.adminDeleteProduct(deleting.id)
+              .then(() => {
+                toast("success", "Product deleted", deleting.name);
+                setDeleting(null);
+                refresh();
+              })
+              .catch((e) => toast("error", "Delete failed", errorMessage(e)))
+              .finally(() => setBusy(false));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Users ---------------- */
+
+export function AdminUsers() {
+  const { api, user: me, refreshTick, refresh } = useAdmin();
+  const toast = useToast();
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<User | null>(null);
+  const [adjustAmount, setAdjustAmount] = useState("500");
+  const [adjustReason, setAdjustReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const { data, error, loading, reload } = useAsync(
+    () => api.adminUsers({ search, status: status || undefined, page, page_size: 15 }),
+    [search, status, page, refreshTick],
+  );
+  const userRuns = useAsync(
+    () => (selected ? api.adminUserSimulations(selected.id, { page_size: 10 }) : Promise.resolve(null)),
+    [selected?.id, refreshTick],
+  );
+
+  async function update(user: User, body: { status?: string; role?: string }) {
+    try {
+      await api.adminUpdateUser(user.id, body);
+      toast("success", "User updated", user.email);
+      refresh();
+    } catch (e) {
+      toast("error", "Update failed", errorMessage(e));
+    }
+  }
+
+  async function adjust() {
+    if (!selected) return;
+    const amount = Number.parseInt(adjustAmount, 10);
+    if (!Number.isFinite(amount) || amount === 0) {
+      toast("error", "Invalid amount", "Use a non-zero signed amount, e.g. 500 or -200.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.adminAdjustCredits(selected.id, amount, adjustReason.trim(), newIdempotencyKey());
+      toast("success", "Demo credits adjusted",
+        `New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)} (fictional).`);
+      setAdjustReason("");
+      refresh();
+    } catch (e) {
+      toast("error", "Adjustment failed", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageTitle title="Users" sub="Search, suspend, reactivate and manage roles. RBAC is enforced by the API, not by hiding buttons." />
+      <div className="flex flex-wrap gap-3">
+        <div className="relative min-w-56 flex-1">
+          <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
+          <Input className="mt-0 pl-9" placeholder="Search name, email or role…" value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        </div>
+        <Select className="mt-0 w-44" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+        </Select>
+      </div>
+      <Card>
+        {loading && !data ? (
+          <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : (
+          <>
+            <DataTable
+              columns={[
+                { key: "user", header: "User", render: (u) => (
+                  <span>
+                    <span className="font-medium">{u.full_name}</span>
+                    <span className="block text-xs text-text-secondary">{u.email}</span>
+                  </span>
+                ) },
+                { key: "role", header: "Role", render: (u) => (
+                  <Select
+                    className="mt-0 w-36 py-1.5"
+                    value={u.role}
+                    disabled={u.id === me?.id || me?.role !== "super_admin"}
+                    onChange={(e) => void update(u, { role: e.target.value })}
+                    aria-label={`Role for ${u.email}`}
+                  >
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                    <option value="super_admin">super_admin</option>
+                  </Select>
+                ) },
+                { key: "tier", header: "Plan", render: (u) => <Badge tone={u.subscription_tier === "pro" ? "accent" : "neutral"}>{u.subscription_tier}</Badge> },
+                { key: "status", header: "Status", render: (u) => <StatusBadge status={u.status} /> },
+                { key: "created", header: "Created", render: (u) => <span className="text-text-secondary">{formatDate(u.created_at)}</span> },
+                { key: "actions", header: "", render: (u) => (
+                  <span className="flex gap-1.5">
+                    <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={() => setSelected(u)}>
+                      Detail
+                    </Button>
+                    {u.id !== me?.id && (
+                      u.status === "active" ? (
+                        <Button variant="danger" className="px-2.5 py-1 text-xs"
+                          onClick={() => void update(u, { status: "suspended" })}>Suspend</Button>
+                      ) : (
+                        <Button variant="outline" className="px-2.5 py-1 text-xs"
+                          onClick={() => void update(u, { status: "active" })}>Reactivate</Button>
+                      )
+                    )}
+                  </span>
+                ) },
+              ]}
+              rows={data?.items ?? []}
+              rowKey={(u) => u.id}
+              emptyTitle="No users match"
+              emptyBody="Try a different search."
+            />
+            {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
+          </>
+        )}
+      </Card>
+
+      {selected && (
+        <Drawer title={selected.full_name} subtitle={selected.email} onClose={() => setSelected(null)}>
+          <div className="space-y-5">
+            <div className="flex flex-wrap gap-2">
+              <StatusBadge status={selected.status} />
+              <Badge tone="violet">{selected.role}</Badge>
+              <Badge tone={selected.subscription_tier === "pro" ? "accent" : "neutral"}>
+                {selected.subscription_tier} plan
+              </Badge>
+              <Badge tone={selected.email_verified ? "accent" : "warning"}>
+                {selected.email_verified ? "Email verified" : "Email not verified"}
+              </Badge>
+            </div>
+            <dl className="space-y-2 text-[13px]">
+              {[
+                ["User ID", selected.id],
+                ["Auth provider", selected.auth_provider],
+                ["Created", formatDate(selected.created_at)],
+                ["Last login", selected.last_login_at ? formatDate(selected.last_login_at) : "—"],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-4 border-b border-border pb-2">
+                  <dt className="text-text-secondary">{k}</dt>
+                  <dd className="font-mono text-right text-[12px] break-all">{v}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="rounded-lg border border-border bg-background p-4">
+              <h4 className="text-sm font-semibold">Adjust demo credits</h4>
+              <p className="mt-0.5 text-[12px] text-text-secondary">
+                Fictional credits only. Every adjustment needs a reason and is
+                written to the immutable ledger + audit log.
+              </p>
+              <div className="mt-3 space-y-3">
+                <Field label="Signed amount (e.g. 500 or -200)">
+                  <Input type="number" value={adjustAmount}
+                    onChange={(e) => setAdjustAmount(e.target.value)} />
+                </Field>
+                <Field label="Reason (audit log)">
+                  <Input placeholder="Why is this adjustment being made?" value={adjustReason}
+                    onChange={(e) => setAdjustReason(e.target.value)} />
+                </Field>
+                <Button variant="primary" className="w-full" loading={busy}
+                  disabled={me?.role !== "super_admin"}
+                  title={me?.role !== "super_admin" ? "Requires super_admin role" : undefined}
+                  onClick={() => void adjust()}>
+                  Apply adjustment
+                </Button>
+                {me?.role !== "super_admin" && (
+                  <p className="text-[12px] text-text-secondary">Credit adjustments require the super_admin role (enforced by the API).</p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="mb-2 text-sm font-semibold">Recent simulations</h4>
+              {(userRuns.data?.items ?? []).length === 0 ? (
+                <p className="text-[13px] text-text-secondary">No simulation records.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {userRuns.data?.items.map((r) => (
+                    <li key={r.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
+                      <span className="font-mono">{r.reference}</span>
+                      <NetworkBadge network={r.network} />
+                      <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Credits ---------------- */
+
+export function AdminCredits() {
+  const { api, refreshTick, refresh } = useAdmin();
+  const toast = useToast();
+  const [status, setStatus] = useState("pending");
+  const [page, setPage] = useState(1);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const { data, error, loading, reload } = useAsync(
+    () => api.adminCreditRequests({ status: status || undefined, page, page_size: 15 }),
+    [status, page, refreshTick],
+  );
+
+  async function review(id: string, approve: boolean) {
+    try {
+      await api.adminReviewCreditRequest(id, approve, notes[id] ?? "");
+      toast("success", approve ? "Request approved" : "Request rejected",
+        "The user was notified; the ledger and audit log were updated.");
+      refresh();
+    } catch (e) {
+      toast("error", "Review failed", errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageTitle title="Demo credit requests" sub="Approve or reject fictional demo-credit requests. Approval writes an immutable ledger entry." />
+      <Select className="mt-0 w-48" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+        <option value="">All statuses</option>
+        <option value="pending">Pending</option>
+        <option value="approved">Approved</option>
+        <option value="rejected">Rejected</option>
+      </Select>
+      <Card>
+        {loading && !data ? (
+          <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : (
+          <>
+            <DataTable
+              columns={[
+                { key: "user", header: "User ID", render: (r) => <span className="font-mono text-[11px] break-all">{r.user_id.slice(0, 13)}…</span> },
+                { key: "amount", header: "Amount", render: (r) => <span className="font-mono">{formatDemoCredits(r.amount)}</span> },
+                { key: "reason", header: "Reason", render: (r) => <span className="text-text-secondary">{r.reason}</span> },
+                { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+                { key: "date", header: "Date", render: (r) => <span className="text-text-secondary">{formatDate(r.created_at)}</span> },
+                { key: "review", header: "Review", render: (r) =>
+                  r.status === "pending" ? (
+                    <span className="flex items-center gap-1.5">
+                      <Input
+                        className="mt-0 w-36 py-1.5"
+                        placeholder="Review note"
+                        value={notes[r.id] ?? ""}
+                        onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
+                      />
+                      <Button variant="primary" className="px-2.5 py-1.5 text-xs"
+                        onClick={() => void review(r.id, true)}>Approve</Button>
+                      <Button variant="danger" className="px-2.5 py-1.5 text-xs"
+                        onClick={() => void review(r.id, false)}>Reject</Button>
+                    </span>
+                  ) : (
+                    <span className="text-text-secondary">{r.review_note ?? "—"}</span>
+                  ) },
+              ]}
+              rows={data?.items ?? []}
+              rowKey={(r) => r.id}
+              emptyTitle="No requests"
+              emptyBody="Demo-credit requests from users will appear here."
+            />
+            {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ---------------- Payments ---------------- */
+
+export function AdminPayments() {
+  const { api, user: me, refreshTick, refresh } = useAdmin();
+  const toast = useToast();
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(1);
+  const { data, error, loading, reload } = useAsync(
+    () => api.adminInvoices({ status: (status || undefined) as never, page, page_size: 15 }),
+    [status, page, refreshTick],
+  );
+
+  async function review(id: string, action: "reject" | "mark_refunded") {
+    try {
+      await api.adminReviewInvoice(id, action, "Reviewed in admin console");
+      toast("success", action === "reject" ? "Invoice rejected" : "Invoice marked refunded");
+      refresh();
+    } catch (e) {
+      toast("error", "Review failed", errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageTitle
+        title="Payment management"
+        sub="Manual review can only reject or mark refunded. Access is granted solely by independently verified payment webhooks — there is no approve button, by design."
+      />
+      <Select className="mt-0 w-52" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+        <option value="">All statuses</option>
+        <option value="awaiting_payment">Awaiting payment</option>
+        <option value="confirming">Confirming</option>
+        <option value="verified_paid">Verified paid</option>
+        <option value="expired">Expired</option>
+        <option value="rejected">Rejected</option>
+        <option value="refunded">Refunded</option>
+      </Select>
+      <Card>
+        {loading && !data ? (
+          <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : (
+          <>
+            <DataTable
+              columns={[
+                { key: "ref", header: "Reference", render: (i) => <span className="font-mono text-[12px]">{i.reference}</span> },
+                { key: "plan", header: "Plan", render: (i) => i.plan_name },
+                { key: "network", header: "Network", render: (i) => <NetworkBadge network={i.network} /> },
+                { key: "amount", header: "Amount", render: (i) => <span className="font-mono">{i.amount} {i.currency}</span> },
+                { key: "status", header: "Status", render: (i) => (
+                  <span className="flex flex-wrap gap-1.5">
+                    <StatusBadge status={i.status} />
+                    {i.provider_is_test_double && <Badge tone="warning">test double</Badge>}
+                  </span>
+                ) },
+                { key: "verification", header: "Verification", render: (i) => <span className="text-text-secondary">{i.verification.replaceAll("_", " ")}</span> },
+                { key: "created", header: "Created", render: (i) => <span className="text-text-secondary">{formatDate(i.created_at)}</span> },
+                { key: "actions", header: "", render: (i) =>
+                  ["awaiting_payment", "confirming"].includes(i.status) ? (
+                    <span className="flex gap-1.5">
+                      <Button variant="danger" className="px-2.5 py-1 text-xs"
+                        onClick={() => void review(i.id, "reject")}>Reject</Button>
+                      <Button variant="outline" className="px-2.5 py-1 text-xs"
+                        disabled={me?.role !== "super_admin"}
+                        title={me?.role !== "super_admin" ? "Requires super_admin role" : undefined}
+                        onClick={() => void review(i.id, "mark_refunded")}>Mark refunded</Button>
+                    </span>
+                  ) : null },
+              ]}
+              rows={data?.items ?? []}
+              rowKey={(i) => i.id}
+              emptyTitle="No invoices"
+              emptyBody="Subscription invoices will appear here."
+            />
+            {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ---------------- Content ---------------- */
+
+export function AdminContent() {
+  const { api, refreshTick, refresh } = useAdmin();
+  const toast = useToast();
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [editing, setEditing] = useState<Announcement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { data, error, reload } = useAsync(() => api.adminAnnouncements(), [refreshTick]);
+
+  async function publish() {
+    setBusy(true);
+    try {
+      if (editing) {
+        await api.adminUpdateAnnouncement(editing.id, { title: title.trim(), body: body.trim() });
+        toast("success", "Announcement updated");
+      } else {
+        await api.adminCreateAnnouncement(title.trim(), body.trim());
+        toast("success", "Announcement published", "Delivered to every user's notification center.");
+      }
+      setTitle("");
+      setBody("");
+      setEditing(null);
+      refresh();
+    } catch (e) {
+      toast("error", "Publish failed", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageTitle title="Content management" sub="Announcements appear in the desktop app and notification centers without a rebuild." />
+      <div className="grid gap-5 xl:grid-cols-5">
+        <Card className="xl:col-span-2">
+          <CardHeader title={editing ? "Edit announcement" : "New announcement"} />
+          <div className="space-y-4 px-5 py-4">
+            <Field label="Title">
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            </Field>
+            <Field label="Body">
+              <Textarea value={body} onChange={(e) => setBody(e.target.value)} />
+            </Field>
+            <div className="flex gap-2">
+              <Button variant="primary" loading={busy} onClick={() => void publish()}>
+                <Megaphone size={15} /> {editing ? "Save changes" : "Publish announcement"}
+              </Button>
+              {editing && (
+                <Button onClick={() => { setEditing(null); setTitle(""); setBody(""); }}>Cancel</Button>
+              )}
+            </div>
+          </div>
+        </Card>
+        <Card className="xl:col-span-3">
+          <CardHeader title="Published content" />
+          {error ? (
+            <ErrorState message={error} onRetry={reload} />
+          ) : (
+            <DataTable
+              columns={[
+                { key: "title", header: "Title", render: (a) => (
+                  <span>
+                    <span className="font-medium">{a.title}</span>
+                    <span className="block max-w-sm truncate text-xs text-text-secondary">{a.body}</span>
+                  </span>
+                ) },
+                { key: "active", header: "Active", render: (a) => (
+                  <Toggle label={`Toggle ${a.title}`} checked={a.active}
+                    onChange={(v) => {
+                      api.adminUpdateAnnouncement(a.id, { active: v })
+                        .then(() => refresh())
+                        .catch((e) => toast("error", "Update failed", errorMessage(e)));
+                    }} />
+                ) },
+                { key: "date", header: "Updated", render: (a) => <span className="text-text-secondary">{formatDate(a.updated_at)}</span> },
+                { key: "actions", header: "", render: (a) => (
+                  <span className="flex gap-1.5">
+                    <Button variant="outline" className="px-2.5 py-1 text-xs"
+                      onClick={() => { setEditing(a); setTitle(a.title); setBody(a.body); }}>Edit</Button>
+                    <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Delete ${a.title}`} title={`Delete ${a.title}`}
+                      onClick={() => {
+                        api.adminDeleteAnnouncement(a.id)
+                          .then(() => { toast("success", "Announcement deleted"); refresh(); })
+                          .catch((e) => toast("error", "Delete failed", errorMessage(e)));
+                      }}>
+                      <Trash2 size={13} />
+                    </Button>
+                  </span>
+                ) },
+              ]}
+              rows={data?.items ?? []}
+              rowKey={(a) => a.id}
+              emptyTitle="No announcements"
+              emptyBody="Publish the first announcement."
+            />
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- System ---------------- */
+
+export function AdminSystem() {
+  const { api, user: me, refreshTick, refresh } = useAdmin();
+  const isSuperAdmin = me?.role === "super_admin";
+  const toast = useToast();
+  const settings = useAsync(() => api.adminSettings(), [refreshTick]);
+  const networks = useAsync(() => api.adminNetworks(), [refreshTick]);
+  const plans = useAsync(() => api.adminPlans(), [refreshTick]);
+  const [draft, setDraft] = useState<{
+    app_name: string; maintenance_message: string; announcement_banner: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const current = settings.data?.settings;
+  const form = draft ?? {
+    app_name: current?.app_name ?? "",
+    maintenance_message: current?.maintenance_message ?? "",
+    announcement_banner: current?.announcement_banner ?? "",
+  };
+
+  async function saveSettings() {
+    setBusy(true);
+    try {
+      await api.adminUpdateSettings(form);
+      toast("success", "Settings saved", "Desktop clients update over SSE.");
+      setDraft(null);
+      refresh();
+    } catch (e) {
+      toast("error", "Save failed", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function patchSettings(body: Parameters<typeof api.adminUpdateSettings>[0], label: string) {
+    try {
+      await api.adminUpdateSettings(body);
+      toast("success", label);
+      refresh();
+    } catch (e) {
+      toast("error", "Update failed", errorMessage(e));
+    }
+  }
+
+  if (!current) {
+    return settings.error
+      ? <Card><ErrorState message={settings.error} onRetry={settings.reload} /></Card>
+      : <Skeleton className="h-[400px]" />;
+  }
+
+  const flags = current.feature_flags;
+  const flagRows: { key: keyof typeof flags; label: string; hint: string }[] = [
+    { key: "simulator_enabled", label: "Simulator", hint: "Allow local simulation runs" },
+    { key: "testnet_mode_visible", label: "Testnet mode visible", hint: "Show read-only testnet configuration" },
+    { key: "crypto_payments_enabled", label: "Crypto payments", hint: "Allow subscription invoice creation" },
+    { key: "credit_requests_enabled", label: "Credit requests", hint: "Allow demo-credit requests" },
+    { key: "registrations_open", label: "Registrations open", hint: "Allow new account registration" },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <PageTitle title="System configuration" sub="Remote control of the desktop application — no new release required." />
+      {!isSuperAdmin && <SuperAdminNote />}
+      <div className="grid gap-5 xl:grid-cols-2">
+        <Card>
+          <CardHeader title="Application" subtitle={`Version ${current.version} · updated ${formatDate(current.updated_at)}`} />
+          <div className="space-y-4 px-5 py-4">
+            <Field label="Application name">
+              <Input value={form.app_name} disabled={!isSuperAdmin} onChange={(e) => setDraft({ ...form, app_name: e.target.value })} />
+            </Field>
+            <Field label="Announcement banner" hint="Shown at the top of the desktop app. Empty hides it.">
+              <Input value={form.announcement_banner} disabled={!isSuperAdmin}
+                onChange={(e) => setDraft({ ...form, announcement_banner: e.target.value })} />
+            </Field>
+            <Field label="Maintenance message">
+              <Textarea value={form.maintenance_message} disabled={!isSuperAdmin}
+                onChange={(e) => setDraft({ ...form, maintenance_message: e.target.value })} />
+            </Field>
+            <div className="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3">
+              <div>
+                <p className="text-sm font-medium">Maintenance mode</p>
+                <p className="text-[12px] text-text-secondary">Blocks non-admin mutations at the API</p>
+              </div>
+              <Toggle
+                label="Maintenance mode"
+                disabled={!isSuperAdmin}
+                checked={current.maintenance_mode}
+                onChange={(v) => void patchSettings({ maintenance_mode: v }, v ? "Maintenance mode on" : "Maintenance mode off")}
+              />
+            </div>
+            <Button variant="primary" loading={busy} disabled={!isSuperAdmin} onClick={() => void saveSettings()}>
+              Save application settings
+            </Button>
+          </div>
+        </Card>
+
+        <div className="space-y-5">
+          <Card>
+            <CardHeader title="Feature flags" subtitle="Enforced server-side on every request" />
+            <div className="divide-y divide-border">
+              {flagRows.map((row) => (
+                <div key={row.key} className="flex items-center justify-between px-5 py-3.5">
+                  <div>
+                    <p className="text-sm font-medium">{row.label}</p>
+                    <p className="text-[12px] text-text-secondary">{row.hint}</p>
+                  </div>
+                  <Toggle
+                    label={row.label}
+                    disabled={!isSuperAdmin}
+                    checked={flags[row.key]}
+                    onChange={(v) => void patchSettings(
+                      { feature_flags: { ...flags, [row.key]: v } },
+                      `${row.label} ${v ? "enabled" : "disabled"}`,
+                    )}
+                  />
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader title="Networks" subtitle="Disabling a network blocks its simulations server-side" />
+            <div className="divide-y divide-border">
+              {(networks.data?.items ?? []).map((n) => (
+                <div key={n.id} className="flex items-center justify-between px-5 py-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <NetworkBadge network={n.id} />
+                    <span className="text-[13px]">{n.testnet_name}</span>
+                    <Badge tone="warning">broadcast unavailable</Badge>
+                  </div>
+                  <Toggle
+                    label={`Enable ${n.label}`}
+                    disabled={!isSuperAdmin}
+                    checked={n.enabled}
+                    onChange={(v) => {
+                      api.adminUpdateNetwork(n.id, v)
+                        .then(() => { toast("success", `${n.label} ${v ? "enabled" : "disabled"}`); refresh(); })
+                        .catch((e) => toast("error", "Update failed", errorMessage(e)));
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader title="Subscription plans" subtitle="Crypto-only software access pricing" />
+            <div className="space-y-4 px-5 py-4">
+              {(plans.data?.items ?? []).map((plan) => (
+                <PlanEditor key={plan.id} planId={plan.id} />
+              ))}
+              {plans.data && plans.data.items.length === 0 && (
+                <EmptyState title="No plans" body="No subscription plan is configured." />
+              )}
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PlanEditor({ planId }: { planId: string }) {
+  const { api, user: me, refreshTick, refresh } = useAdmin();
+  const isSuperAdmin = me?.role === "super_admin";
+  const toast = useToast();
+  const plans = useAsync(() => api.adminPlans(), [refreshTick]);
+  const plan = plans.data?.items.find((p) => p.id === planId);
+  const [price, setPrice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!plan) return <Skeleton className="h-16" />;
+  return (
+    <div className="rounded-lg border border-border bg-background p-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium">{plan.name}</p>
+        <Toggle
+          label={`Toggle ${plan.name}`}
+          disabled={!isSuperAdmin}
+          checked={plan.active}
+          onChange={(v) => {
+            api.adminUpdatePlan(plan.id, { active: v })
+              .then(() => { toast("success", v ? "Plan enabled" : "Plan disabled"); refresh(); })
+              .catch((e) => toast("error", "Update failed", errorMessage(e)));
+          }}
+        />
+      </div>
+      <p className="mt-1 text-[12px] text-text-secondary">{plan.description}</p>
+      <div className="mt-3 flex items-end gap-2">
+        <Field label={`Price (${plan.price_currency}, ${plan.duration_days} days)`}>
+          <Input
+            className="w-36"
+            disabled={!isSuperAdmin}
+            type="number"
+            min={0}
+            step="any"
+            value={price ?? plan.price_amount}
+            onChange={(e) => setPrice(e.target.value)}
+          />
+        </Field>
+        <Button
+          loading={busy}
+          disabled={!isSuperAdmin}
+          onClick={() => {
+            setBusy(true);
+            api.adminUpdatePlan(plan.id, { price_amount: price ?? plan.price_amount })
+              .then(() => { toast("success", "Plan price updated"); setPrice(null); refresh(); })
+              .catch((e) => toast("error", "Update failed", errorMessage(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          Save price
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Audit ---------------- */
+
+export function AdminAudit() {
+  const { api, refreshTick } = useAdmin();
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const { data, error, loading, reload } = useAsync(
+    () => api.adminAuditLogs({ search, page, page_size: 20 }),
+    [search, page, refreshTick],
+  );
+  return (
+    <div className="space-y-5">
+      <PageTitle title="Audit log" sub="Immutable record of privileged operations, newest first." />
+      <div className="relative max-w-md">
+        <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
+        <Input className="mt-0 pl-9" placeholder="Search action, actor or detail…" value={search}
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+      </div>
+      <Card>
+        {loading && !data ? (
+          <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-11" />)}</div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : (
+          <>
+            <DataTable
+              columns={[
+                { key: "action", header: "Action", render: (e) => <span className="font-mono text-[12px]">{e.action}</span> },
+                { key: "actor", header: "Actor", render: (e) => <span className="text-text-secondary">{e.actor_email ?? "system"}</span> },
+                { key: "target", header: "Target", render: (e) => <span className="text-text-secondary">{e.target_type}{e.target_id ? ` · ${e.target_id.slice(0, 8)}…` : ""}</span> },
+                { key: "detail", header: "Detail", render: (e) => <span className="text-text-secondary">{e.detail}</span> },
+                { key: "date", header: "Date", render: (e) => <span className="text-text-secondary">{formatDate(e.created_at)}</span> },
+              ]}
+              rows={data?.items ?? []}
+              rowKey={(e) => e.id}
+              emptyTitle="No audit entries match"
+              emptyBody="Privileged operations will be recorded here."
+            />
+            {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}

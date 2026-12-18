@@ -1,0 +1,45 @@
+[package]
+name = "tetherlab-api"
+version = "0.1.0"
+edition = "2021"
+description = "TETHERLAB Rust API — authoritative backend for the educational USDT testnet/local-simulation product. Local development build."
+
+[[bin]]
+name = "tetherlab-api"
+path = "src/main.rs"
+
+[features]
+# Explicit test/development-only surfaces (seeded dev accounts, test-payment
+# simulation). Never enable for a production release build.
+dev-tools = []
+
+[dependencies]
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+jsonwebtoken = "9"
+argon2 = "0.5"
+password-hash = { version = "0.5", features = ["getrandom"] }
+rand = "0.9"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+futures-util = "0.3"
+# Phase 6D: relational persistence. Bundled SQLite is the only database
+# runtime available in the ₹0 local environment (no PostgreSQL/Docker);
+# see hidden_files/design-phase-6d/architecture/database-decision.md.
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -1,0 +1,106 @@
+rules_version = '2';
+
+// TETHERLAB Firestore security rules.
+//
+// Architecture: the Rust API is the ONLY writer of authoritative state
+// (balances, catalogue, entitlements, audit). It connects with server-side
+// credentials that bypass these rules; clients never receive Admin
+// credentials. These rules therefore deny direct client writes to every
+// privileged collection and allow only narrow, owner-scoped reads as a
+// defence-in-depth layer. Role comes from a custom claim set exclusively by
+// a privileged server process (Admin SDK setCustomUserClaims) — never by a
+// client. Start from locked mode; widen only with tests.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function emailVerified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return signedIn() && request.auth.token.role in ['admin', 'super_admin'];
+    }
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    // Public catalogue/config: readable by verified users, writable by
+    // nobody from a client (API writes with server credentials).
+    match /products/{productId} {
+      allow read: if emailVerified();
+      allow write: if false;
+    }
+    match /networks/{networkId} {
+      allow read: if emailVerified();
+      allow write: if false;
+    }
+    match /systemSettings/{docId} {
+      allow read: if emailVerified();
+      allow write: if false;
+    }
+    match /featureFlags/{docId} {
+      allow read: if emailVerified();
+      allow write: if false;
+    }
+    match /announcements/{announcementId} {
+      allow read: if emailVerified() && resource.data.active == true;
+      allow write: if false;
+    }
+
+    // Owner-scoped reads; all writes go through the Rust API so that
+    // validation, idempotency, atomicity and audit cannot be bypassed.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false;
+    }
+    match /userProfiles/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false;
+    }
+    match /demoWallets/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false;
+    }
+    match /creditLedger/{entryId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+    match /simulationRuns/{runId} {
+      // Local-simulation records only. Testnet records live separately.
+      allow read: if isAdmin() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+    match /testnetRecords/{recordId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+    match /paymentInvoices/{invoiceId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.user_id == request.auth.uid);
+      allow write: if false;
+    }
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.user_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Server-only collections: no client access at all.
+    match /roles/{docId} {
+      allow read, write: if false;
+    }
+    match /paymentEvents/{eventId} {
+      allow read, write: if false;
+    }
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Locked-mode default for anything not listed above.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

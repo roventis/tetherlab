@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+.env
+.env.*
+!.env.example
+*.local.json
+data/
+*.log
+.DS_Store
+apps/desktop/src-tauri/gen/

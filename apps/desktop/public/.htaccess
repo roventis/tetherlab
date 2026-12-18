@@ -1,0 +1,68 @@
+# TETHERLAB website — InfinityFree (Apache) static hosting, Phase 6E.
+# Upload the CONTENTS of dist/ (including this file) into the domain's
+# document root (usually htdocs/). The API is cross-origin absolute
+# (VITE_API_BASE_URL baked at build time); no API rewrite belongs here.
+#
+# REQUIRED BEFORE GO-LIVE: replace https://api.example.invalid in the
+# CSP connect-src below with the real HTTPS API origin (scheme + host,
+# no path), or the browser will block every API call. Rebuild is not
+# needed for this edit, but the build-time VITE_API_BASE_URL must match.
+
+Options -Indexes
+ServerSignature Off
+DirectoryIndex index.html
+
+# --- SPA fallback: serve index.html for unknown paths, never for real files ---
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  # Never rewrite existing files or directories (assets, .well-known, ...).
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+  # Everything else is a client-side route.
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+# --- Security headers ---
+<IfModule mod_headers.c>
+  # CSP: self + Google Identity Services (script/frame/connect) + API origin.
+  # style 'unsafe-inline' is required by React inline styles; scripts stay strict.
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; connect-src 'self' https://accounts.google.com https://identitytoolkit.googleapis.com https://api.example.invalid; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  Header always set X-Frame-Options "DENY"
+  Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
+
+  # index.html must never be cached stale (it points at hashed assets).
+  <FilesMatch "^(index\.html)?$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+# --- Caching: hashed build assets are immutable ---
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/html "access plus 0 seconds"
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType font/woff2 "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 year"
+</IfModule>
+<IfModule mod_headers.c>
+  <FilesMatch "\.(?:js|css|woff2|svg|png|jpg|jpeg|webp|ico)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+</IfModule>
+
+# --- Compression (when available) ---
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml
+</IfModule>
+
+# Block dotfiles (except ACME challenges); .htaccess itself is protected by Apache.
+<FilesMatch "^\.(?!well-known/)">
+  Require all denied
+</FilesMatch>

@@ -1,0 +1,408 @@
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, StandardTableView } from "std-widgets.slint";
+
+import "../assets/fonts/space-grotesk-latin-600-normal.ttf";
+import "../assets/fonts/space-grotesk-latin-700-normal.ttf";
+import "../assets/fonts/plus-jakarta-sans-latin-400-normal.ttf";
+import "../assets/fonts/plus-jakarta-sans-latin-500-normal.ttf";
+import "../assets/fonts/plus-jakarta-sans-latin-600-normal.ttf";
+import "../assets/fonts/jetbrains-mono-latin-600-normal.ttf";
+
+export global Theme {
+    // Evidence tooling only: -1 follows the OS (production behaviour),
+    // 0/1 force a scheme for screenshot comparison. No in-app switch exists.
+    in-out property <int> forced-scheme: -1;
+    out property <bool> dark: forced-scheme == 1 || (forced-scheme == -1 && Palette.color-scheme == ColorScheme.dark);
+    out property <color> background: dark ? #090d16 : #f8fafc;
+    out property <color> surface: dark ? #111827 : #ffffff;
+    out property <color> elevated: dark ? #1e293b : #f1f5f9;
+    out property <color> text: dark ? #f8fafc : #0f172a;
+    out property <color> secondary: dark ? #94a3b8 : #475569;
+    out property <color> border: dark ? #1f2937 : #e2e8f0;
+    out property <color> accent: dark ? #14b8a6 : #0d9488;
+    out property <color> warning: dark ? #f59e0b : #d97706;
+    out property <color> error: dark ? #ef4444 : #dc2626;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+    height: 38px;
+    border-radius: 6px;
+    background: selected ? Theme.elevated : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { clicked(); }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: selected ? Theme.accent : Theme.border;
+        }
+        Text {
+            text: label;
+            color: selected ? Theme.text : Theme.secondary;
+            font-family: "Plus Jakarta Sans";
+            font-size: 14px;
+            font-weight: selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component Card inherits Rectangle {
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 8px;
+    drop-shadow-blur: 2px;
+    drop-shadow-color: Theme.dark ? #00000055 : #0f172a14;
+}
+
+component StatCard inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> detail;
+    min-width: 190px;
+    height: 112px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        Text { text: label; color: Theme.secondary; font-family: "Plus Jakarta Sans"; font-size: 13px; font-weight: 600; }
+        Text { text: value; color: Theme.text; font-family: "Space Grotesk"; font-size: 28px; font-weight: 700; }
+        Text { text: detail; color: Theme.secondary; font-family: "Plus Jakarta Sans"; font-size: 12px; wrap: word-wrap; }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TETHERLAB — Native Renderer Prototype";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 600px;
+    no-frame: true;
+    resize-border-width: 6px;
+    background: Theme.background;
+    default-font-family: "Plus Jakarta Sans";
+    default-font-size: 14px;
+
+    in-out property <int> page: 0;
+    in property <string> renderer-label: "auto";
+    in property <string> scale-label: "scale: pending";
+    in-out property <string> status: "Ready";
+    in-out property <string> validation: "";
+    in-out property <string> amount: "1000";
+    in-out property <string> recipient-label: "Practice recipient";
+    in-out property <string> network: "TRC20";
+    in-out property <bool> acknowledged: false;
+    in-out property <int> selected-row: -1;
+
+    callback minimize-window;
+    callback toggle-maximize-window;
+    callback close-window;
+    callback copy-summary;
+    callback show-native-dialog;
+    callback validate-form(string, string, string, bool) -> string;
+
+    // Keep std-widgets in the same scheme as the token theme when the
+    // evidence CLI forces one; -1 leaves Palette following the OS.
+    property <int> scheme-mirror: Theme.forced-scheme;
+    changed scheme-mirror => {
+        if (scheme-mirror == 1) { Palette.color-scheme = ColorScheme.dark; }
+        if (scheme-mirror == 0) { Palette.color-scheme = ColorScheme.light; }
+    }
+
+    property <[string]> routes: ["Overview", "USDT Simulator", "Networks", "Demo Wallet", "Crypto Payments", "Transactions", "Deposit History", "Notifications", "Documentation", "Settings", "Help & Support"];
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && event.text == "1") { root.page = 0; return accept; }
+            if (event.modifiers.control && event.text == "2") { root.page = 1; return accept; }
+            if (event.modifiers.control && event.text == "3") { root.page = 5; return accept; }
+            if (event.modifiers.control && event.text == ",") { root.page = 9; return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Custom native title bar. Dragging is delegated to Rust/winit.
+            Rectangle {
+                height: 44px;
+                background: Theme.surface;
+                border-color: Theme.border;
+                border-width: 0px;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    spacing: 12px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        WindowMoveArea { }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 26px; height: 26px; y: 9px; border-radius: 6px; background: Theme.accent;
+                                Text { text: "T"; color: white; font-family: "Space Grotesk"; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: "TETHERLAB"; color: Theme.text; font-family: "Space Grotesk"; font-size: 15px; font-weight: 700; }
+                                Text { text: "Native renderer prototype · fictional simulation only"; color: Theme.secondary; font-size: 11px; }
+                            }
+                        }
+                    }
+                    Text { text: root.renderer-label; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                    Button { text: "—"; width: 42px; accessible-label: "Minimize"; clicked => { root.minimize-window(); } }
+                    Button { text: "□"; width: 42px; accessible-label: "Maximize or restore"; clicked => { root.toggle-maximize-window(); } }
+                    Button { text: "×"; width: 42px; accessible-label: "Close"; clicked => { root.close-window(); } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+
+            // Top navigation mirrors the Phase 3 header principle.
+            Rectangle {
+                height: 54px;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 8px;
+                    alignment: start;
+                    Button { text: "Overview"; primary: root.page == 0; clicked => { root.page = 0; } }
+                    Button { text: "USDT Simulator"; primary: root.page == 1; clicked => { root.page = 1; } }
+                    Button { text: "Networks"; primary: root.page == 2; clicked => { root.page = 2; } }
+                    Button { text: "Transactions"; primary: root.page == 5; clicked => { root.page = 5; } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: Theme.forced-scheme == -1 ? (Theme.dark ? "OS dark" : "OS light") : (Theme.dark ? "forced dark (evidence)" : "forced light (evidence)"); color: Theme.secondary; vertical-alignment: center; font-size: 12px; }
+                    Text { text: root.scale-label; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                spacing: 0px;
+                // Card sidebar with all eleven route IDs.
+                Rectangle {
+                    width: 248px;
+                    background: Theme.background;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+                        Card {
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 4px;
+                                Text { text: "Demo account"; color: Theme.text; font-family: "Space Grotesk"; font-size: 16px; font-weight: 600; }
+                                Text { text: "Fictional credits · nonredeemable"; color: Theme.secondary; font-size: 12px; wrap: word-wrap; }
+                                Text { text: "270 demo credits"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 13px; font-weight: 600; }
+                            }
+                        }
+                        Card {
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 2px;
+                                for label[index] in root.routes: NavItem {
+                                    label: label;
+                                    selected: root.page == index;
+                                    clicked => { root.page = index; root.status = label; }
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        AboutSlint { }
+                    }
+                }
+
+                ScrollView {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 20px;
+                        alignment: start;
+
+                        if root.page == 0: VerticalLayout {
+                            spacing: 20px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "EDUCATIONAL SIMULATOR"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
+                                Text { text: "Overview"; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
+                                Text { text: "Representative native dashboard using the extracted tokens and local fonts. Values are prototype fixtures, not account data."; color: Theme.secondary; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 16px;
+                                StatCard { label: "Demo credit balance"; value: "270"; detail: "Fictional and nonredeemable"; horizontal-stretch: 1; }
+                                StatCard { label: "Simulation runs"; value: "12"; detail: "Local educational records"; horizontal-stretch: 1; }
+                                StatCard { label: "Simulated volume"; value: "18,000"; detail: "Simulated USDT, never real USDT"; horizontal-stretch: 1; }
+                                StatCard { label: "Account status"; value: "Active"; detail: "Prototype session state"; horizontal-stretch: 1; }
+                            }
+                            Card {
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 14px;
+                                    Text { text: "Native capability checks"; color: Theme.text; font-family: "Space Grotesk"; font-size: 20px; font-weight: 600; }
+                                    Text { text: "Clipboard, native dialog, keyboard shortcuts (Ctrl+1/2/3/,), OS theme, DPI scale and renderer selection are wired in this isolated prototype."; color: Theme.secondary; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: start;
+                                        Button { text: "Copy summary"; clicked => { root.copy-summary(); } }
+                                        Button { text: "Native dialog"; clicked => { root.show-native-dialog(); } }
+                                        Button { text: "Open simulator"; primary: true; clicked => { root.page = 1; } }
+                                    }
+                                    Text { text: root.status; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 12px; }
+                                }
+                            }
+                        }
+
+                        if root.page == 1: VerticalLayout {
+                            spacing: 20px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "LOCAL SIMULATION · FICTIONAL"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
+                                Text { text: "USDT Simulator"; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
+                                Text { text: "Validation runs in Rust. This prototype never broadcasts, signs, or creates a blockchain transaction."; color: Theme.secondary; wrap: word-wrap; }
+                            }
+                            Card {
+                                VerticalLayout {
+                                    padding: 22px;
+                                    spacing: 16px;
+                                    Text { text: "Simulation form"; color: Theme.text; font-family: "Space Grotesk"; font-size: 20px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            spacing: 6px;
+                                            horizontal-stretch: 1;
+                                            Text { text: "Network"; color: Theme.text; font-weight: 600; }
+                                            ComboBox {
+                                                model: ["TRC20", "ERC20", "BEP20"];
+                                                current-value <=> root.network;
+                                                accessible-label: "Simulation network";
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 6px;
+                                            horizontal-stretch: 1;
+                                            Text { text: "Simulated amount"; color: Theme.text; font-weight: 600; }
+                                            LineEdit {
+                                                text <=> root.amount;
+                                                placeholder-text: "1000";
+                                                accessible-label: "Simulated amount";
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Recipient label"; color: Theme.text; font-weight: 600; }
+                                        LineEdit {
+                                            text <=> root.recipient-label;
+                                            placeholder-text: "Practice recipient";
+                                            accessible-label: "Recipient label";
+                                        }
+                                    }
+                                    CheckBox {
+                                        text: "I understand this is fictional, nonredeemable educational simulation";
+                                        checked <=> root.acknowledged;
+                                    }
+                                    if root.validation != "": Text {
+                                        text: root.validation;
+                                        color: root.validation.starts-with("Valid") ? Theme.accent : Theme.error;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: start;
+                                        Button {
+                                            text: "Validate simulation";
+                                            primary: true;
+                                            clicked => {
+                                                root.validation = root.validate-form(root.network, root.amount, root.recipient-label, root.acknowledged);
+                                                root.status = root.validation;
+                                            }
+                                        }
+                                        Button { text: "Copy summary"; clicked => { root.copy-summary(); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.page == 5: VerticalLayout {
+                            spacing: 20px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "LOCAL RECORDS"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
+                                Text { text: "Transactions"; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
+                                Text { text: "Scrollable, selectable table. References are internal SIM identifiers, never blockchain hashes."; color: Theme.secondary; wrap: word-wrap; }
+                            }
+                            Card {
+                                height: 430px;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+                                    StandardTableView {
+                                        vertical-stretch: 1;
+                                        columns: [
+                                            { title: "Reference", min-width: 150px },
+                                            { title: "Network", min-width: 110px },
+                                            { title: "Simulated USDT", min-width: 150px },
+                                            { title: "Status", min-width: 120px },
+                                            { title: "Date", min-width: 150px },
+                                        ];
+                                        rows: [
+                                            [{ text: "SIM-0001" }, { text: "TRC20" }, { text: "1,000" }, { text: "Completed" }, { text: "2026-12-15" }],
+                                            [{ text: "SIM-0002" }, { text: "ERC20" }, { text: "5,000" }, { text: "Completed" }, { text: "2026-12-15" }],
+                                            [{ text: "SIM-0003" }, { text: "BEP20" }, { text: "1,000" }, { text: "Completed" }, { text: "2026-12-14" }],
+                                            [{ text: "SIM-0004" }, { text: "TRC20" }, { text: "5,000" }, { text: "Completed" }, { text: "2026-12-14" }],
+                                            [{ text: "SIM-0005" }, { text: "ERC20" }, { text: "1,000" }, { text: "Completed" }, { text: "2026-12-13" }],
+                                            [{ text: "SIM-0006" }, { text: "BEP20" }, { text: "5,000" }, { text: "Completed" }, { text: "2026-12-13" }],
+                                            [{ text: "SIM-0007" }, { text: "TRC20" }, { text: "1,000" }, { text: "Completed" }, { text: "2026-12-12" }],
+                                            [{ text: "SIM-0008" }, { text: "ERC20" }, { text: "5,000" }, { text: "Completed" }, { text: "2026-12-12" }],
+                                            [{ text: "SIM-0009" }, { text: "BEP20" }, { text: "1,000" }, { text: "Completed" }, { text: "2026-12-11" }],
+                                            [{ text: "SIM-0010" }, { text: "TRC20" }, { text: "5,000" }, { text: "Completed" }, { text: "2026-12-11" }],
+                                            [{ text: "SIM-0011" }, { text: "ERC20" }, { text: "1,000" }, { text: "Completed" }, { text: "2026-12-10" }],
+                                            [{ text: "SIM-0012" }, { text: "BEP20" }, { text: "5,000" }, { text: "Completed" }, { text: "2026-12-10" }],
+                                        ];
+                                        current-row <=> root.selected-row;
+                                        current-row-changed(index) => { root.status = "Selected row " + (index + 1); }
+                                    }
+                                    Text { text: root.selected-row >= 0 ? "Selected row " + (root.selected-row + 1) : "No row selected"; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 12px; }
+                                }
+                            }
+                        }
+
+                        if root.page != 0 && root.page != 1 && root.page != 5: VerticalLayout {
+                            spacing: 20px;
+                            Text { text: root.routes[root.page]; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
+                            Card {
+                                VerticalLayout {
+                                    padding: 22px;
+                                    spacing: 12px;
+                                    Text { text: "Representative route shell"; color: Theme.text; font-family: "Space Grotesk"; font-size: 20px; font-weight: 600; }
+                                    Text { text: "Phase 5A proves navigation, tokens, fonts, forms, tables and native services. Full route migration is Phase 5B and was not started."; color: Theme.secondary; wrap: word-wrap; }
+                                    Button { text: "Return to Overview"; primary: true; clicked => { root.page = 0; } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+            Rectangle {
+                height: 34px;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text { text: "Simulated USDT and demo credits are fictional, nonredeemable educational values."; color: Theme.secondary; font-size: 11px; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: root.status; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
