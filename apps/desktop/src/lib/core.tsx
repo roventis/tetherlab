@@ -103,6 +103,7 @@ interface AppContextValue {
   configError: string | null;
   /** Non-sensitive notice shown on the sign-in screen (e.g. session expired). */
   sessionNotice: string | null;
+  sessionNoticeTone: "error" | "success";
   user: User | null;
   booting: boolean;
   connected: boolean;
@@ -115,6 +116,10 @@ interface AppContextValue {
   resetPassword: (token: string, newPassword: string) => Promise<string>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
+  /** Refetch the current user (e.g. plan tier after a payment webhook). */
+  refreshUser: () => Promise<void>;
+  /** Clear the local session and show a notice on the sign-in screen. */
+  endSession: (notice: string) => Promise<void>;
   setUser: (user: User) => void;
 }
 
@@ -130,6 +135,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(apiConfigError);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [sessionNoticeTone, setSessionNoticeTone] = useState<"error" | "success">("error");
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
   const [connected, setConnected] = useState(false);
@@ -206,6 +212,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Preserve the current hash route so sign-in returns to the same page.
       setUser(null);
       setConnected(false);
+      setSessionNoticeTone("error");
       setSessionNotice("Your session expired. Sign in again to continue.");
       if (CLIENT_TYPE === "tauri") {
         void storeRefreshToken(null).catch(() =>
@@ -372,19 +379,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ),
           );
         }
+        setSessionNoticeTone("error");
         setSessionNotice(notices.length ? notices.join(" ") : null);
       }
     },
     [api],
   );
 
+  const refreshUser = useCallback(async () => {
+    const { user: me } = await api.me();
+    setUser(me);
+  }, [api]);
+
+  const endSession = useCallback(async (notice: string) => {
+    api.setAccessToken(null);
+    setUser(null);
+    setConnected(false);
+    setSessionNoticeTone("success");
+    setSessionNotice(notice);
+    if (CLIENT_TYPE === "tauri") {
+      await storeRefreshToken(null).catch(() => undefined);
+    }
+  }, [api]);
+
   const logout = useCallback(() => doLogout(false), [doLogout]);
   const logoutAll = useCallback(() => doLogout(true), [doLogout]);
 
   const value: AppContextValue = {
-    api, config, configError, sessionNotice, user, booting, connected,
+    api, config, configError, sessionNotice, sessionNoticeTone, user, booting, connected,
     refreshTick, refresh, login, register, forgotPassword, resetPassword,
-    logout, logoutAll, setUser,
+    logout, logoutAll, refreshUser, endSession, setUser,
   };
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

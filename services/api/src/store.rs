@@ -344,6 +344,31 @@ impl Db {
         reference_id: Option<&str>,
         actor_id: Option<&str>,
     ) -> Result<LedgerEntry, String> {
+        self.apply_credit_delta_at(
+            user_id,
+            delta,
+            entry_type,
+            reason,
+            reference_id,
+            actor_id,
+            now(),
+        )
+    }
+
+    /// Same as `apply_credit_delta`, with an explicit entry timestamp.
+    /// Seed data uses this so a seeded ledger entry carries the same date
+    /// as the seeded run it pays for instead of the seed day.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_credit_delta_at(
+        &mut self,
+        user_id: &str,
+        delta: i64,
+        entry_type: &str,
+        reason: &str,
+        reference_id: Option<&str>,
+        actor_id: Option<&str>,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<LedgerEntry, String> {
         let balance = self.wallet_mut(user_id).demo_credit_balance;
         let new_balance = balance
             .checked_add(delta)
@@ -356,7 +381,7 @@ impl Db {
         }
         let wallet = self.wallet_mut(user_id);
         wallet.demo_credit_balance = new_balance;
-        wallet.updated_at = now();
+        wallet.updated_at = at;
         let entry = LedgerEntry {
             id: new_id(),
             user_id: user_id.to_string(),
@@ -366,7 +391,7 @@ impl Db {
             reason: reason.to_string(),
             reference_id: reference_id.map(|s| s.to_string()),
             actor_id: actor_id.map(|s| s.to_string()),
-            created_at: now(),
+            created_at: at,
         };
         self.ledger.push(entry.clone());
         Ok(entry)

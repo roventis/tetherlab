@@ -125,7 +125,7 @@ export function Catalogue() {
           <PageHeader
             eyebrow="Phase 1 · Design system only"
             title="Original design, separate product"
-            description="TetherLab catalogue fixture using the extracted SWIPECHAIN tokens, typography, components, states, spacing, and responsive conventions. No marketplace content or branding is included."
+            description="TetherLab catalogue fixture using the SWIPECHAIN tokens, typography, components, states, spacing, and responsive conventions. No marketplace content or branding is included."
             action={<Badge variant="warning">LOCAL · FICTIONAL</Badge>}
           />
 

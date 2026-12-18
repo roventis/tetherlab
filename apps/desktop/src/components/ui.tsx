@@ -36,7 +36,7 @@ import {
 /*
  * Desktop-local compatibility layer for the pre-Phase-3 page API.
  * It contains no design tokens of its own: every visual class comes from
- * @tetherlab/design-system, preserving the extracted design language
+ * @tetherlab/design-system, preserving the design language
  * while allowing feature logic/API calls to remain unchanged.
  */
 

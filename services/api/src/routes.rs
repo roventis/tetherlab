@@ -2070,6 +2070,7 @@ async fn list_products(
         .products
         .iter()
         .filter(|p| p.active)
+        .filter(|p| db.networks.iter().any(|n| n.id == p.network && n.enabled))
         .filter(|p| q.network.as_deref().map(|n| p.network == n).unwrap_or(true))
         .filter(|p| q.matches(&format!("{} {} {}", p.name, p.network, p.description)))
         .cloned()
@@ -2422,6 +2423,7 @@ async fn create_credit_request(
 ) -> ApiResult {
     let (user, claims) = authenticate_claims(&state, &headers).await?;
     let session_id = claims.sid.clone();
+    maintenance_block(&state, &user)?;
     let key = idempotency_key(&headers).ok_or_else(|| bad("Idempotency-Key header is required"))?;
     if body.amount <= 0 || body.amount > 100_000 {
         return Err(bad("amount must be between 1 and 100,000 credits"));
@@ -2689,50 +2691,175 @@ async fn payment_webhook(
     process_verified_payment(&state, &payload)
 }
 
+enum PaymentOutcome {
+    Ok(Value),
+    Mismatch,
+    Closed(String),
+    Conflict(String),
+}
+
+fn plan_duration_days(db: &Db, invoice: &PaymentInvoice) -> i64 {
+    db.plans
+        .iter()
+        .find(|p| p.id == invoice.plan_id)
+        .map(|p| p.duration_days)
+        .unwrap_or(30)
+}
+
+/// Revoke the entitlement one paid invoice granted: subtract that plan's
+/// duration from the user's expiry. If nothing (or only a past instant)
+/// remains, the user drops to free with no expiry. Notifies the user.
+/// Caller sets the invoice status and writes the audit entry.
+fn revoke_entitlement(db: &mut Db, invoice: &PaymentInvoice) {
+    let days = plan_duration_days(db, invoice);
+    let mut remaining: Option<chrono::DateTime<chrono::Utc>> = None;
+    if let Some(user) = db.users.iter_mut().find(|u| u.id == invoice.user_id) {
+        let reduced = user
+            .subscription_expires_at
+            .map(|expiry| expiry - Duration::days(days));
+        match reduced {
+            Some(expiry) if expiry > now() => {
+                user.subscription_expires_at = Some(expiry);
+                remaining = Some(expiry);
+            }
+            _ => {
+                user.subscription_tier = "free".into();
+                user.subscription_expires_at = None;
+            }
+        }
+    }
+    let body = match remaining {
+        Some(expiry) => format!(
+            "Payment for {} was refunded. Pro access revoked for that purchase; your remaining Pro access runs until {}.",
+            invoice.plan_name,
+            expiry.format("%Y-%m-%d")
+        ),
+        None => format!(
+            "Payment for {} was refunded. Pro access revoked; your account is back on the free tier.",
+            invoice.plan_name
+        ),
+    };
+    db.notify(&invoice.user_id, "Payment refunded", &body, "warning");
+}
+
+/// Transition a verified_paid invoice to refunded and revoke its
+/// entitlement. Callers validate the current status first.
+fn refund_paid_invoice(db: &mut Db, idx: usize) -> PaymentInvoice {
+    db.invoices[idx].status = "refunded".into();
+    let invoice = db.invoices[idx].clone();
+    revoke_entitlement(db, &invoice);
+    invoice
+}
+
+fn invoice_state_conflict(action: &str, status: &str) -> ApiErr {
+    err(
+        StatusCode::CONFLICT,
+        "invoice_state_conflict",
+        format!("cannot {action} an invoice in status {status}"),
+    )
+}
+
+/// Admin review state machine: reject only from awaiting_payment,
+/// mark_refunded only from verified_paid (revoking entitlement).
+/// Anything else (double-refund, reject-after-refund, refund-unpaid, ...)
+/// is a 409 and changes nothing.
+fn apply_admin_invoice_review(
+    db: &mut Db,
+    idx: usize,
+    action: &str,
+) -> Result<PaymentInvoice, ApiErr> {
+    expire_invoices(db);
+    let status = db.invoices[idx].status.clone();
+    match action {
+        "reject" => {
+            if status != "awaiting_payment" {
+                return Err(invoice_state_conflict("reject", &status));
+            }
+            db.invoices[idx].status = "rejected".into();
+            Ok(db.invoices[idx].clone())
+        }
+        "mark_refunded" => {
+            if status != "verified_paid" {
+                return Err(invoice_state_conflict("mark refunded", &status));
+            }
+            Ok(refund_paid_invoice(db, idx))
+        }
+        _ => Err(bad("unknown review action")),
+    }
+}
+
 fn process_verified_payment(state: &AppState, payload: &WebhookBody) -> ApiResult {
     // One SQL transaction: event uniqueness, invoice state, entitlement,
     // notification and audit commit or roll back together. Concurrent
     // duplicate webhooks serialize; the second replays as already
     // processed and cannot grant a second entitlement.
-    enum Outcome {
-        Ok(Value),
-        Mismatch,
-        Closed(String),
-    }
     let provider_name = state.provider.name().to_string();
     let outcome = transact(state, |db| {
-        expire_invoices(db);
-        let idx = db
-            .invoices
-            .iter()
-            .position(|i| i.reference == payload.reference)
-            .ok_or_else(|| not_found("invoice"))?;
-        let invoice = db.invoices[idx].clone();
-        if invoice.status == "verified_paid" {
-            return Ok(Outcome::Ok(
+        process_verified_payment_db(db, &provider_name, payload)
+    })?;
+    match outcome {
+        PaymentOutcome::Ok(value) => {
+            state.emit("payment");
+            Ok(Json(value))
+        }
+        PaymentOutcome::Mismatch => Err(bad("webhook amount/currency does not match invoice")),
+        PaymentOutcome::Closed(status) => Err(err(
+            StatusCode::CONFLICT,
+            "invoice_closed",
+            format!("invoice is {status}; payment requires manual refund handling"),
+        )),
+        PaymentOutcome::Conflict(message) => {
+            Err(err(StatusCode::CONFLICT, "invoice_state_conflict", message))
+        }
+    }
+}
+
+fn process_verified_payment_db(
+    db: &mut Db,
+    provider_name: &str,
+    payload: &WebhookBody,
+) -> Result<PaymentOutcome, ApiErr> {
+    expire_invoices(db);
+    let idx = db
+        .invoices
+        .iter()
+        .position(|i| i.reference == payload.reference)
+        .ok_or_else(|| not_found("invoice"))?;
+    let invoice = db.invoices[idx].clone();
+    // A paid webhook on a closed invoice is a 409 before anything else:
+    // it must never grant Pro, whatever amount it claims.
+    if payload.status == "paid"
+        && matches!(invoice.status.as_str(), "refunded" | "rejected" | "expired")
+    {
+        return Ok(PaymentOutcome::Closed(invoice.status.clone()));
+    }
+    // Amount/currency match is checked before the already-processed
+    // short-circuit, so a replay with a wrong amount is a 400 mismatch,
+    // not a silent success.
+    if invoice.amount != payload.amount || invoice.currency != payload.currency {
+        db.audit(
+            None,
+            "payment.webhook_mismatch",
+            "payment_invoice",
+            Some(&invoice.id),
+            format!(
+                "amount/currency mismatch: invoice {} {}, webhook {} {}",
+                invoice.amount, invoice.currency, payload.amount, payload.currency
+            ),
+        );
+        return Ok(PaymentOutcome::Mismatch);
+    }
+    if payload.status == "refunded" {
+        if invoice.status == "refunded" {
+            return Ok(PaymentOutcome::Ok(
                 json!({ "ok": true, "already_processed": true }),
             ));
         }
-        if invoice.amount != payload.amount || invoice.currency != payload.currency {
-            db.audit(
-                None,
-                "payment.webhook_mismatch",
-                "payment_invoice",
-                Some(&invoice.id),
-                format!(
-                    "amount/currency mismatch: invoice {} {}, webhook {} {}",
-                    invoice.amount, invoice.currency, payload.amount, payload.currency
-                ),
-            );
-            return Ok(Outcome::Mismatch);
-        }
-        if payload.status != "paid" {
-            return Ok(Outcome::Ok(
-                json!({ "ok": true, "ignored_status": payload.status }),
-            ));
-        }
-        if invoice.status == "expired" || invoice.status == "rejected" {
-            return Ok(Outcome::Closed(invoice.status.clone()));
+        if invoice.status != "verified_paid" {
+            return Ok(PaymentOutcome::Conflict(format!(
+                "invoice is {}; a refund applies only to a verified paid invoice",
+                invoice.status
+            )));
         }
         let fingerprint = crate::db::sha256_hex(
             format!(
@@ -2746,13 +2873,13 @@ fn process_verified_payment(state: &AppState, payload: &WebhookBody) -> ApiResul
             .iter()
             .any(|event| event.event_fingerprint == fingerprint)
         {
-            return Ok(Outcome::Ok(
+            return Ok(PaymentOutcome::Ok(
                 json!({ "ok": true, "already_processed": true }),
             ));
         }
         db.payment_events.push(PaymentEventRecord {
             id: new_id(),
-            provider: provider_name.clone(),
+            provider: provider_name.to_string(),
             invoice_id: invoice.id.clone(),
             invoice_reference: invoice.reference.clone(),
             event_fingerprint: fingerprint,
@@ -2762,52 +2889,85 @@ fn process_verified_payment(state: &AppState, payload: &WebhookBody) -> ApiResul
             verification: "webhook_verified".into(),
             created_at: now(),
         });
-        db.invoices[idx].status = "verified_paid".into();
-        db.invoices[idx].verification = "webhook_verified".into();
-        db.invoices[idx].paid_at = Some(now());
-        let plan_days = db
-            .plans
-            .iter()
-            .find(|p| p.id == invoice.plan_id)
-            .map(|p| p.duration_days)
-            .unwrap_or(30);
-        let user_id = invoice.user_id.clone();
-        if let Some(user) = db.users.iter_mut().find(|u| u.id == user_id) {
-            user.subscription_tier = "pro".into();
-            let base = user
-                .subscription_expires_at
-                .filter(|e| *e > now())
-                .unwrap_or_else(now);
-            user.subscription_expires_at = Some(base + Duration::days(plan_days));
-        }
-        db.notify(&user_id, "Subscription activated",
-            &format!("Payment for {} was independently verified; Pro access is active. This bought software access only — no tokens or credits.",
-                invoice.plan_name),
-            "success");
+        refund_paid_invoice(db, idx);
         db.audit(
             None,
-            "payment.verified_paid",
+            "payment.refunded",
             "payment_invoice",
             Some(&invoice.id),
             format!(
-                "webhook-verified payment {} {} (provider {}, test_double={})",
+                "webhook-verified refund {} {} (provider {}, test_double={}); entitlement revoked",
                 invoice.amount, invoice.currency, invoice.provider, invoice.provider_is_test_double
             ),
         );
-        Ok(Outcome::Ok(json!({ "ok": true })))
-    })?;
-    match outcome {
-        Outcome::Ok(value) => {
-            state.emit("payment");
-            Ok(Json(value))
-        }
-        Outcome::Mismatch => Err(bad("webhook amount/currency does not match invoice")),
-        Outcome::Closed(status) => Err(err(
-            StatusCode::CONFLICT,
-            "invoice_closed",
-            format!("invoice is {status}; payment requires manual refund handling"),
-        )),
+        return Ok(PaymentOutcome::Ok(json!({ "ok": true, "refunded": true })));
     }
+    if payload.status != "paid" {
+        return Ok(PaymentOutcome::Ok(
+            json!({ "ok": true, "ignored_status": payload.status }),
+        ));
+    }
+    if invoice.status == "verified_paid" {
+        return Ok(PaymentOutcome::Ok(
+            json!({ "ok": true, "already_processed": true }),
+        ));
+    }
+    let fingerprint = crate::db::sha256_hex(
+        format!(
+            "{}:{}:{}:{}:{}",
+            provider_name, payload.reference, payload.status, payload.amount, payload.currency
+        )
+        .as_bytes(),
+    );
+    if db
+        .payment_events
+        .iter()
+        .any(|event| event.event_fingerprint == fingerprint)
+    {
+        return Ok(PaymentOutcome::Ok(
+            json!({ "ok": true, "already_processed": true }),
+        ));
+    }
+    db.payment_events.push(PaymentEventRecord {
+        id: new_id(),
+        provider: provider_name.to_string(),
+        invoice_id: invoice.id.clone(),
+        invoice_reference: invoice.reference.clone(),
+        event_fingerprint: fingerprint,
+        status: payload.status.clone(),
+        amount: payload.amount.clone(),
+        currency: payload.currency.clone(),
+        verification: "webhook_verified".into(),
+        created_at: now(),
+    });
+    db.invoices[idx].status = "verified_paid".into();
+    db.invoices[idx].verification = "webhook_verified".into();
+    db.invoices[idx].paid_at = Some(now());
+    let plan_days = plan_duration_days(db, &invoice);
+    let user_id = invoice.user_id.clone();
+    if let Some(user) = db.users.iter_mut().find(|u| u.id == user_id) {
+        user.subscription_tier = "pro".into();
+        let base = user
+            .subscription_expires_at
+            .filter(|e| *e > now())
+            .unwrap_or_else(now);
+        user.subscription_expires_at = Some(base + Duration::days(plan_days));
+    }
+    db.notify(&user_id, "Subscription activated",
+        &format!("Payment for {} was independently verified; Pro access is active. This bought software access only — no tokens or credits.",
+            invoice.plan_name),
+        "success");
+    db.audit(
+        None,
+        "payment.verified_paid",
+        "payment_invoice",
+        Some(&invoice.id),
+        format!(
+            "webhook-verified payment {} {} (provider {}, test_double={})",
+            invoice.amount, invoice.currency, invoice.provider, invoice.provider_is_test_double
+        ),
+    );
+    Ok(PaymentOutcome::Ok(json!({ "ok": true })))
 }
 
 /// Local test double only: fires a correctly-signed test webhook through the
@@ -2858,7 +3018,8 @@ async fn simulate_verified_webhook(
             "test webhook signing failed",
         ));
     }
-    let _ = process_verified_payment(&state, &payload)?;
+    // Propagate 409s (closed invoice) instead of reporting success.
+    let _processed = process_verified_payment(&state, &payload)?;
     let db = state.store.read_db();
     let updated = db.invoices.iter().find(|i| i.id == id).cloned().unwrap();
     Ok(Json(json!({ "invoice": updated, "test_event": true })))
@@ -2946,8 +3107,8 @@ fn validate_product(candidate: &Product) -> Result<(), ApiErr> {
             "amount must be finite, greater than 0 and at most 1,000,000,000",
         ));
     }
-    if !(0..=1_000_000).contains(&candidate.demo_credit_cost) {
-        return Err(bad("credit cost must be between 0 and 1,000,000"));
+    if !(1..=1_000_000).contains(&candidate.demo_credit_cost) {
+        return Err(bad("credit cost must be between 1 and 1,000,000"));
     }
     if candidate.description.len() > 2000 {
         return Err(bad("description is too long"));
@@ -3095,6 +3256,23 @@ struct ReorderBody {
     ids: Vec<String>,
 }
 
+/// Reorder only when every id is known: an unknown id is a 400 and no
+/// product's sort_order changes (no partial reorder).
+fn reorder_products_db(db: &mut Db, ids: &[String]) -> Result<(), ApiErr> {
+    for id in ids {
+        if !db.products.iter().any(|p| &p.id == id) {
+            return Err(bad(format!("unknown product id: {id}")));
+        }
+    }
+    for (index, id) in ids.iter().enumerate() {
+        if let Some(product) = db.products.iter_mut().find(|p| &p.id == id) {
+            product.sort_order = (index + 1) as i64;
+            product.updated_at = now();
+        }
+    }
+    Ok(())
+}
+
 async fn admin_reorder_products(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3107,12 +3285,7 @@ async fn admin_reorder_products(
     }
     transact(&state, |db| {
         let admin = revalidate_actor(db, &admin, false)?;
-        for (index, id) in body.ids.iter().enumerate() {
-            if let Some(product) = db.products.iter_mut().find(|p| &p.id == id) {
-                product.sort_order = (index + 1) as i64;
-                product.updated_at = now();
-            }
-        }
+        reorder_products_db(db, &body.ids)?;
         db.audit(
             Some(&admin),
             "admin.product_reorder",
@@ -3331,6 +3504,9 @@ async fn admin_user_simulations(
 ) -> ApiResult {
     require_admin(&state, &headers).await?;
     let db = state.store.read_db();
+    if !db.users.iter().any(|u| u.id == id) {
+        return Err(not_found("user"));
+    }
     let mut items: Vec<SimulationRun> = db
         .simulations
         .iter()
@@ -3448,13 +3624,32 @@ async fn admin_list_credit_requests(
 ) -> ApiResult {
     require_admin(&state, &headers).await?;
     let db = state.store.read_db();
-    let mut items: Vec<CreditRequest> = db
+    let mut requests: Vec<CreditRequest> = db
         .credit_requests
         .iter()
         .filter(|r| q.status.as_deref().map(|s| r.status == s).unwrap_or(true))
+        .filter(|r| {
+            let requester = db.users.iter().find(|u| u.id == r.user_id);
+            q.matches(&format!(
+                "{} {} {}",
+                r.reason,
+                requester.map(|u| u.full_name.as_str()).unwrap_or_default(),
+                requester.map(|u| u.email.as_str()).unwrap_or_default()
+            ))
+        })
         .cloned()
         .collect();
-    items.sort_by_key(|x| std::cmp::Reverse(x.created_at));
+    requests.sort_by_key(|x| std::cmp::Reverse(x.created_at));
+    let items: Vec<Value> = requests
+        .iter()
+        .map(|r| {
+            let requester = db.users.iter().find(|u| u.id == r.user_id);
+            let mut item = serde_json::to_value(r).unwrap_or_else(|_| json!({}));
+            item["requester_name"] = json!(requester.map(|u| u.full_name.clone()));
+            item["requester_email"] = json!(requester.map(|u| u.email.clone()));
+            item
+        })
+        .collect();
     Ok(Json(paginate(items, q.page(), q.page_size())))
 }
 
@@ -3596,13 +3791,7 @@ async fn admin_review_invoice(
         if db.invoices[idx].user_id == admin.id {
             return Err(forbidden("you cannot review your own payment"));
         }
-        db.invoices[idx].status = if action == "reject" {
-            "rejected"
-        } else {
-            "refunded"
-        }
-        .into();
-        let updated = db.invoices[idx].clone();
+        let updated = apply_admin_invoice_review(db, idx, &action)?;
         db.audit(
             Some(&admin),
             "admin.payment_review",
@@ -3716,6 +3905,18 @@ fn validate_announcement(candidate: &Announcement) -> Result<(), ApiErr> {
     Ok(())
 }
 
+/// Store an announcement; fan out to every user's notification center
+/// only when it is active. An inactive (draft) announcement notifies nobody.
+fn insert_announcement(db: &mut Db, candidate: &Announcement) {
+    db.announcements.push(candidate.clone());
+    if candidate.active {
+        let user_ids: Vec<String> = db.users.iter().map(|u| u.id.clone()).collect();
+        for user_id in user_ids {
+            db.notify(&user_id, &candidate.title, &candidate.body, "announcement");
+        }
+    }
+}
+
 async fn admin_create_announcement(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3742,12 +3943,7 @@ async fn admin_create_announcement(
             updated_at: now(),
         };
         validate_announcement(&candidate)?;
-        db.announcements.push(candidate.clone());
-        // Fan out to every user's notification center.
-        let user_ids: Vec<String> = db.users.iter().map(|u| u.id.clone()).collect();
-        for user_id in user_ids {
-            db.notify(&user_id, &candidate.title, &candidate.body, "announcement");
-        }
+        insert_announcement(db, &candidate);
         db.audit(
             Some(&admin),
             "admin.announcement_create",
@@ -3903,18 +4099,18 @@ fn validate_plan(candidate: &SubscriptionPlan) -> Result<(), ApiErr> {
         .trim()
         .parse()
         .map_err(|_| bad("price amount must be a number"))?;
-    if !price.is_finite() || !(0.0..=1_000_000.0).contains(&price) {
+    if !price.is_finite() || price <= 0.0 || price > 1_000_000.0 {
         return Err(bad(
-            "price amount must be finite and between 0 and 1,000,000",
+            "price amount must be finite, greater than 0 and at most 1,000,000",
         ));
     }
-    if candidate.price_currency.len() != 3
+    if !(3..=5).contains(&candidate.price_currency.len())
         || !candidate
             .price_currency
             .chars()
             .all(|c| c.is_ascii_uppercase())
     {
-        return Err(bad("price currency must be a 3-letter code"));
+        return Err(bad("price currency must be a 3-5 letter code"));
     }
     if !(1..=3650).contains(&candidate.duration_days) {
         return Err(bad("duration must be 1-3650 days"));
@@ -4209,7 +4405,7 @@ mod tests {
             description: String::new(),
             active: true,
         };
-        assert!(validate_plan(&plan("0")).is_ok());
+        assert!(validate_plan(&plan("0")).is_err());
         assert!(validate_plan(&plan("9.99")).is_ok());
         for price in ["NaN", "inf", "-inf", "-1", "1000001", "abc", ""] {
             assert!(validate_plan(&plan(price)).is_err(), "{price}");
@@ -4573,5 +4769,265 @@ mod tests {
             RefreshDelivery::for_client_type(ClientType::Tauri),
             RefreshDelivery::Body
         );
+    }
+    fn payment_db(invoice_status: &str) -> Db {
+        let mut db = Db::default();
+        db.users.push(actor("u1", Role::User));
+        db.plans.push(SubscriptionPlan {
+            id: "plan1".into(),
+            name: "Pro 30".into(),
+            tier: "pro".into(),
+            duration_days: 30,
+            price_amount: "10".into(),
+            price_currency: "USDT".into(),
+            description: String::new(),
+            active: true,
+        });
+        db.invoices.push(PaymentInvoice {
+            id: "inv1".into(),
+            reference: "INV-1".into(),
+            user_id: "u1".into(),
+            plan_id: "plan1".into(),
+            plan_name: "Pro 30".into(),
+            network: "trc20".into(),
+            currency: "USDT".into(),
+            amount: "10".into(),
+            status: invoice_status.into(),
+            provider: "local_test_double".into(),
+            provider_is_test_double: true,
+            payment_address: None,
+            provider_invoice_id: None,
+            verification: "unverified".into(),
+            created_at: now(),
+            expires_at: now() + Duration::minutes(30),
+            paid_at: None,
+        });
+        db
+    }
+
+    fn webhook(status: &str, amount: &str) -> WebhookBody {
+        WebhookBody {
+            reference: "INV-1".into(),
+            status: status.into(),
+            amount: amount.into(),
+            currency: "USDT".into(),
+        }
+    }
+
+    #[test]
+    fn refund_transitions_revocation_and_repay_closed() {
+        let mut db = payment_db("awaiting_payment");
+        // Refund of an unpaid invoice is a 409, by admin and by webhook.
+        let err = apply_admin_invoice_review(&mut db, 0, "mark_refunded").unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("refunded", "10"))
+                .unwrap(),
+            PaymentOutcome::Conflict(_)
+        ));
+        assert_eq!(db.invoices[0].status, "awaiting_payment");
+        assert_eq!(db.users[0].subscription_tier, "free");
+
+        // Pay: Pro granted for ~30 days.
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("paid", "10"))
+                .unwrap(),
+            PaymentOutcome::Ok(_)
+        ));
+        assert_eq!(db.invoices[0].status, "verified_paid");
+        assert_eq!(db.users[0].subscription_tier, "pro");
+        let expiry = db.users[0].subscription_expires_at.unwrap();
+        assert!((expiry - now()).num_days() >= 29);
+
+        // Correct replay: already processed, no double extension.
+        // Wrong-amount replay: mismatch, not already_processed.
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("paid", "10"))
+                .unwrap(),
+            PaymentOutcome::Ok(_)
+        ));
+        assert_eq!(db.users[0].subscription_expires_at, Some(expiry));
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("paid", "11"))
+                .unwrap(),
+            PaymentOutcome::Mismatch
+        ));
+        assert_eq!(db.users[0].subscription_expires_at, Some(expiry));
+
+        // Rejecting a paid invoice is a 409; refunding revokes to free.
+        let err = apply_admin_invoice_review(&mut db, 0, "reject").unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        let refunded = apply_admin_invoice_review(&mut db, 0, "mark_refunded").unwrap();
+        assert_eq!(refunded.status, "refunded");
+        assert_eq!(db.users[0].subscription_tier, "free");
+        assert_eq!(db.users[0].subscription_expires_at, None);
+        assert!(db
+            .notifications
+            .iter()
+            .any(|n| n.title == "Payment refunded" && n.body.contains("Pro access revoked")));
+
+        // Double-refund and reject-after-refund are 409s.
+        for action in ["mark_refunded", "reject"] {
+            let err = apply_admin_invoice_review(&mut db, 0, action).unwrap_err();
+            assert_eq!(err.0, StatusCode::CONFLICT, "{action}");
+        }
+        // Repaying a refunded invoice is closed (409), grants nothing,
+        // even with a wrong amount (closed is checked first).
+        for amount in ["10", "999"] {
+            assert!(matches!(
+                process_verified_payment_db(&mut db, "local_test_double", &webhook("paid", amount))
+                    .unwrap(),
+                PaymentOutcome::Closed(_)
+            ));
+        }
+        assert_eq!(db.users[0].subscription_tier, "free");
+        assert_eq!(db.invoices[0].status, "refunded");
+    }
+
+    #[test]
+    fn reject_and_expired_invoice_states() {
+        let mut db = payment_db("awaiting_payment");
+        let rejected = apply_admin_invoice_review(&mut db, 0, "reject").unwrap();
+        assert_eq!(rejected.status, "rejected");
+        for action in ["reject", "mark_refunded"] {
+            let err = apply_admin_invoice_review(&mut db, 0, action).unwrap_err();
+            assert_eq!(err.0, StatusCode::CONFLICT, "{action}");
+        }
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("paid", "10"))
+                .unwrap(),
+            PaymentOutcome::Closed(_)
+        ));
+        assert_eq!(db.users[0].subscription_tier, "free");
+
+        // Expired (by clock) awaiting invoice: reject 409, paid closed.
+        let mut db = payment_db("awaiting_payment");
+        db.invoices[0].expires_at = now() - Duration::minutes(1);
+        let err = apply_admin_invoice_review(&mut db, 0, "reject").unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert_eq!(db.invoices[0].status, "expired");
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("paid", "10"))
+                .unwrap(),
+            PaymentOutcome::Closed(_)
+        ));
+        assert_eq!(db.users[0].subscription_tier, "free");
+    }
+
+    #[test]
+    fn webhook_refunded_revokes_entitlement() {
+        let mut db = payment_db("awaiting_payment");
+        // Second invoice so two purchases stack to ~60 days.
+        let mut second = db.invoices[0].clone();
+        second.id = "inv2".into();
+        second.reference = "INV-2".into();
+        db.invoices.push(second);
+        for reference in ["INV-1", "INV-2"] {
+            let mut payload = webhook("paid", "10");
+            payload.reference = reference.into();
+            process_verified_payment_db(&mut db, "local_test_double", &payload).unwrap();
+        }
+        let stacked = db.users[0].subscription_expires_at.unwrap();
+        assert!((stacked - now()).num_days() >= 59);
+
+        // Wrong-amount refund webhook revokes nothing.
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("refunded", "11"))
+                .unwrap(),
+            PaymentOutcome::Mismatch
+        ));
+        assert_eq!(db.invoices[0].status, "verified_paid");
+        assert_eq!(db.users[0].subscription_expires_at, Some(stacked));
+
+        // Refunding one of two: still Pro, expiry reduced by 30 days.
+        assert!(matches!(
+            process_verified_payment_db(&mut db, "local_test_double", &webhook("refunded", "10"))
+                .unwrap(),
+            PaymentOutcome::Ok(_)
+        ));
+        assert_eq!(db.invoices[0].status, "refunded");
+        assert_eq!(db.users[0].subscription_tier, "pro");
+        assert_eq!(
+            db.users[0].subscription_expires_at,
+            Some(stacked - Duration::days(30))
+        );
+        assert!(db.audit_logs.iter().any(|a| a.action == "payment.refunded"));
+
+        // Refunding the second drops the user to free.
+        let mut payload = webhook("refunded", "10");
+        payload.reference = "INV-2".into();
+        process_verified_payment_db(&mut db, "local_test_double", &payload).unwrap();
+        assert_eq!(db.users[0].subscription_tier, "free");
+        assert_eq!(db.users[0].subscription_expires_at, None);
+    }
+
+    #[test]
+    fn plan_usdt_currency_and_positive_price() {
+        let plan = |price: &str, currency: &str| SubscriptionPlan {
+            id: "plan1".into(),
+            name: "Pro".into(),
+            tier: "pro".into(),
+            duration_days: 30,
+            price_amount: price.into(),
+            price_currency: currency.into(),
+            description: String::new(),
+            active: true,
+        };
+        // Seed plan currency USDT must validate (admin PATCH regression).
+        assert!(validate_plan(&plan("10", "USDT")).is_ok());
+        assert!(validate_plan(&plan("10", "USD")).is_ok());
+        assert!(validate_plan(&plan("10", "USDTX")).is_ok());
+        for currency in ["US", "USDTXX", "usdt", "US1", ""] {
+            assert!(validate_plan(&plan("10", currency)).is_err(), "{currency}");
+        }
+        for price in ["0", "0.00", "-1"] {
+            assert!(validate_plan(&plan(price, "USDT")).is_err(), "{price}");
+        }
+        assert!(validate_plan(&plan("0.01", "USDT")).is_ok());
+        // Product credit cost must be at least 1.
+        let mut c = product();
+        c.demo_credit_cost = 0;
+        assert!(validate_product(&c).is_err());
+        c.demo_credit_cost = 1;
+        assert!(validate_product(&c).is_ok());
+    }
+
+    #[test]
+    fn reorder_unknown_id_rejected_without_partial_reorder() {
+        let mut db = Db::default();
+        for (id, sort) in [("p1", 1), ("p2", 2), ("p3", 3)] {
+            let mut item = product();
+            item.id = id.into();
+            item.sort_order = sort;
+            db.products.push(item);
+        }
+        let err =
+            reorder_products_db(&mut db, &["p3".into(), "nope".into(), "p1".into()]).unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        let sorts: Vec<i64> = db.products.iter().map(|p| p.sort_order).collect();
+        assert_eq!(sorts, vec![1, 2, 3]);
+        reorder_products_db(&mut db, &["p3".into(), "p1".into(), "p2".into()]).unwrap();
+        let sorts: Vec<i64> = db.products.iter().map(|p| p.sort_order).collect();
+        assert_eq!(sorts, vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn announcement_inactive_no_notification_fanout() {
+        let mut db = Db::default();
+        db.users.push(actor("u1", Role::User));
+        db.users.push(actor("u2", Role::User));
+        let announcement = |active: bool| Announcement {
+            id: new_id(),
+            title: "Hello".into(),
+            body: "World".into(),
+            active,
+            created_at: now(),
+            updated_at: now(),
+        };
+        insert_announcement(&mut db, &announcement(false));
+        assert_eq!(db.announcements.len(), 1);
+        assert!(db.notifications.is_empty());
+        insert_announcement(&mut db, &announcement(true));
+        assert_eq!(db.notifications.len(), 2);
     }
 }

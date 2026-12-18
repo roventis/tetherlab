@@ -6,6 +6,7 @@ import {
 } from "../components/ui";
 import {
   formatDate, formatDemoCredits, formatNumber, formatSimulatedUsdt,
+  ledgerEntryLabel, verificationLabel,
   newIdempotencyKey, type NetworkId, type PaymentInvoice, type SimulationRun,
 } from "@tetherlab/shared";
 import { errorMessage, useApp, useAsync } from "../lib/core";
@@ -62,14 +63,21 @@ export function WalletPage() {
             purchasable with real money, not redeemable.
           </p>
         </div>
-        <Button
-          variant="primary"
-          className="ml-auto"
-          disabled={!requestsEnabled}
-          onClick={() => setRequestOpen(true)}
-        >
-          <Plus size={15} /> Request credits
-        </Button>
+        <div className="ml-auto text-right">
+          <Button
+            variant="primary"
+            disabled={!requestsEnabled}
+            aria-describedby={!requestsEnabled ? "credit-requests-disabled" : undefined}
+            onClick={() => setRequestOpen(true)}
+          >
+            <Plus size={15} /> Request credits
+          </Button>
+          {!requestsEnabled && (
+            <p id="credit-requests-disabled" className="mt-1.5 max-w-64 text-xs text-text-secondary">
+              Credit requests are currently disabled by the administrator.
+            </p>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -99,10 +107,11 @@ export function WalletPage() {
             <Select className="w-52" aria-label="Filter credit history by entry type" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
               <option value="">All entry types</option>
               <option value="welcome_grant">Welcome grant</option>
-              <option value="simulation_spend">Spend</option>
+              <option value="simulation_spend">Run spend</option>
               <option value="admin_grant">Admin grant</option>
               <option value="admin_deduct">Admin deduction</option>
               <option value="credit_request_approved">Request approved</option>
+              <option value="refund_simulation">Run refund</option>
             </Select>
           }
         />
@@ -114,7 +123,7 @@ export function WalletPage() {
           <>
             <DataTable
               columns={[
-                { key: "type", header: "Type", render: (e) => <Badge tone={e.amount >= 0 ? "accent" : "violet"}>{e.entry_type.replaceAll("_", " ")}</Badge> },
+                { key: "type", header: "Type", render: (e) => <Badge tone={e.amount >= 0 ? "accent" : "violet"}>{ledgerEntryLabel(e.entry_type)}</Badge> },
                 { key: "reason", header: "Reason", render: (e) => <span className="text-text-secondary">{e.reason}</span> },
                 { key: "amount", header: "Amount", render: (e) => <span className={`font-mono font-medium ${e.amount >= 0 ? "text-accent" : "text-error"}`}>{e.amount >= 0 ? "+" : ""}{formatNumber(e.amount)}</span> },
                 { key: "balance", header: "Balance after", render: (e) => <span className="font-mono">{formatNumber(e.balance_after)}</span> },
@@ -150,7 +159,7 @@ export function WalletPage() {
       </Card>
 
       {requestOpen && (
-        <Modal title="Request credits" subtitle="Fictional credits for local only" onClose={() => setRequestOpen(false)}>
+        <Modal title="Request credits" subtitle="Fictional credits for Local Mode only" onClose={() => setRequestOpen(false)}>
           <div className="space-y-4">
             <Field label="Amount (credits)">
               <Input type="number" min={1} max={100000} value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -174,7 +183,7 @@ export function WalletPage() {
 /* ---------------- Crypto Payments ---------------- */
 
 export function PaymentsPage() {
-  const { api, user, config, refreshTick, refresh } = useApp();
+  const { api, user, config, refreshTick, refresh, refreshUser } = useApp();
   const toast = useToast();
   const [network, setNetwork] = useState<NetworkId>("trc20");
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
@@ -208,6 +217,9 @@ export function PaymentsPage() {
       await api.request("POST", `/payments/invoices/${invoice.id}/simulate-verified-webhook`, {});
       toast("success", "Test payment verified",
         "Signed test webhook processed through the real verification path. This was not a real payment.");
+      // The webhook may have upgraded the plan: refetch the current user
+      // so "Current plan" does not stay stale, then refresh the lists.
+      await refreshUser().catch(() => undefined);
       refresh();
     } catch (e) {
       toast("error", "Test webhook failed", errorMessage(e));
@@ -237,7 +249,7 @@ export function PaymentsPage() {
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-accent" />
           <span>
             A subscription payment buys <strong className="text-text-primary">software access only</strong> —
-            never USDT, never USDT and never credits. Access is
+            never real USDT and never credits. Access is
             granted only after independent payment verification (signed provider
             webhook matched to your invoice). We will never ask for a seed
             phrase or private key.
@@ -265,7 +277,7 @@ export function PaymentsPage() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        {(plans.data?.items ?? []).map((plan) => (
+        {(plans.data?.items ?? []).filter((plan) => plan.active !== false).map((plan) => (
           <Card key={plan.id} className="p-5">
             <div className="flex items-start justify-between">
               <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-surface-elevated text-accent">
@@ -289,7 +301,7 @@ export function PaymentsPage() {
             </Button>
           </Card>
         ))}
-        {plans.data && plans.data.items.length === 0 && (
+        {plans.data && plans.data.items.filter((plan) => plan.active !== false).length === 0 && (
           <Card><EmptyState title="No plans available" body="The administrator has not published a subscription plan." /></Card>
         )}
       </div>
@@ -309,10 +321,10 @@ export function PaymentsPage() {
                 { key: "status", header: "Status", render: (i) => (
                   <span className="flex flex-wrap gap-1.5">
                     <StatusBadge status={i.status} />
-                    {i.provider_is_test_double && <Badge tone="warning">test</Badge>}
+                    {i.provider_is_test_double && <Badge tone="warning">Test invoice</Badge>}
                   </span>
                 ) },
-                { key: "verification", header: "Verification", render: (i) => <span className="text-text-secondary">{i.verification.replaceAll("_", " ")}</span> },
+                { key: "verification", header: "Verification", render: (i) => <span className="text-text-secondary">{verificationLabel(i.verification)}</span> },
                 { key: "expires", header: "Expires", render: (i) => <span className="text-text-secondary">{formatDate(i.expires_at)}</span> },
                 { key: "action", header: "", render: (i) =>
                   import.meta.env.DEV && config?.test_payments_enabled && i.provider_is_test_double && i.status === "awaiting_payment" ? (
@@ -464,10 +476,10 @@ export function DepositsPage() {
       </div>
 
       <Card>
-        <CardHeader title="credit grants" subtitle="Fictional credits added to your wallet" />
+        <CardHeader title="Credit grants" subtitle="Fictional credits added to your wallet" />
         <DataTable
           columns={[
-            { key: "type", header: "Source", render: (e) => <Badge tone="accent">{e.entry_type.replaceAll("_", " ")}</Badge> },
+            { key: "type", header: "Source", render: (e) => <Badge tone="accent">{ledgerEntryLabel(e.entry_type)}</Badge> },
             { key: "reason", header: "Reason", render: (e) => <span className="text-text-secondary">{e.reason}</span> },
             { key: "amount", header: "Amount", render: (e) => <span className="font-mono font-medium text-accent">+{formatNumber(e.amount)} credits</span> },
             { key: "date", header: "Date", render: (e) => <span className="text-text-secondary">{formatDate(e.created_at)}</span> },
@@ -489,7 +501,7 @@ export function DepositsPage() {
             { key: "status", header: "Status", render: (i) => (
               <span className="flex gap-1.5">
                 <StatusBadge status={i.status} />
-                {i.provider_is_test_double && <Badge tone="warning">test</Badge>}
+                {i.provider_is_test_double && <Badge tone="warning">Test invoice</Badge>}
               </span>
             ) },
             { key: "paid", header: "Verified paid", render: (i) => <span className="text-text-secondary">{i.paid_at ? formatDate(i.paid_at) : "—"}</span> },

@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { AccountLayout, Container, Footer, IconButton, TopHeader } from "@tetherlab/design-system";
 import { Badge, Button, Input, Modal } from "./ui";
+import { avatarInitials } from "@tetherlab/shared";
 import { useApp } from "../lib/core";
 import {
   AdapterDesktopNavigation, AdapterMobileNavigation, AdapterSidebarNavigation,
@@ -39,7 +40,8 @@ export function StatusBadge({ status }: { status: string }) {
   const tone = ["completed", "verified_paid", "approved", "active"].includes(status) ? "accent"
     : ["pending", "awaiting_payment", "confirming"].includes(status) ? "warning"
     : ["rejected", "failed", "suspended", "expired"].includes(status) ? "danger" : "neutral";
-  return <Badge tone={tone}>{status.replaceAll("_", " ")}</Badge>;
+  const label = status.replaceAll("_", " ");
+  return <Badge tone={tone}>{label.charAt(0).toUpperCase() + label.slice(1)}</Badge>;
 }
 export function NetworkBadge({ network }: { network: string }) {
   return <Badge tone={network === "trc20" ? "accent" : network === "erc20" ? "violet" : "warning"}>{network.toUpperCase()}</Badge>;
@@ -120,7 +122,7 @@ export function Shell({ route, navigate, unread, children }: {
             </span>
             {user && (
               <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated font-mono text-xs font-semibold text-accent xl:flex" title={`${user.full_name} (${user.email})`} aria-label={user.full_name}>
-                {user.full_name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase()}
+                {avatarInitials(user.full_name)}
               </span>
             )}
           </>
@@ -148,7 +150,7 @@ export function Shell({ route, navigate, unread, children }: {
 
       <Footer
         brand={<p className="font-display text-lg font-bold text-text-primary">{appName}</p>}
-        description="Educational USDT. USDT and credits are fictional, nonredeemable, and never touch a blockchain."
+        description="Educational USDT platform. USDT and credits are fictional, nonredeemable, and never touch a blockchain."
         columns={[
           { title: "Pages", links: [{ label: "Overview", href: "#/overview" }, { label: "USDT", href: "#/simulator" }, { label: "Networks", href: "#/networks" }] },
           { title: "Account", links: [{ label: "Wallet", href: "#/wallet" }, { label: "Transactions", href: "#/transactions" }, { label: "Settings", href: "#/settings" }] },

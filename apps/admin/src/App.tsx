@@ -77,7 +77,7 @@ function LoginPage() {
       <main>
         <AuthShell
           title="Administrator sign in"
-          description="Remote control for the educational USDT. Administrator role is verified by the Rust API on every request."
+          description="Remote control for the educational USDT platform. Administrator role is verified by the Rust API on every request."
           footer={(
             <p className="mt-4 text-center text-sm leading-relaxed text-text-secondary">
               Hiding this page is not the security boundary. USDT and credits are fictional and nonredeemable.
@@ -171,6 +171,34 @@ export function App() {
   if (!user) return <LoginPage />;
 
   const isAdmin = user.role === "admin" || user.role === "super_admin";
+
+  if (!isAdmin) {
+    return (
+      <div className="flex min-h-screen flex-col bg-background text-text-primary">
+        <TopHeader brand={<Brand />} />
+        <main className="flex flex-1 items-start justify-center px-4 py-12">
+          <Card className="w-full max-w-lg p-8 text-center">
+            <ShieldAlert className="mx-auto h-8 w-8 text-warning" />
+            <h2 className="mt-3 font-display text-2xl font-bold text-text-primary">Administrator role required</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-text-secondary">
+              You are signed in as {user.email} with role “{user.role}”. The
+              API rejects every admin operation for this account. Sign in
+              with an administrator account to continue.
+            </p>
+            <Button className="mt-6" onClick={() => void logout()}>
+              <LogOut className="h-4 w-4" /> Sign out
+            </Button>
+          </Card>
+        </main>
+        <Footer
+          brand={<Brand />}
+          description="Educational local testnet software administration. USDT and credits are fictional and nonredeemable."
+          bottomLeft="TETHERLAB Admin"
+          bottomRight="SERVER-ENFORCED RBAC"
+        />
+      </div>
+    );
+  }
   const active = ROUTES.find((r) => r.id === route);
   const navigationItems: NavigationItem[] = ROUTES.map((item) => ({
     label: item.label,
@@ -185,7 +213,7 @@ export function App() {
       <p className="mt-2 truncate text-sm font-semibold text-text-primary">{user.full_name}</p>
       <p className="truncate text-sm text-text-secondary">{user.email}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Badge tone="violet">{user.role}</Badge>
+        <Badge tone="violet">{user.role.replaceAll("_", " ")}</Badge>
         <Badge tone={connected ? "accent" : "danger"}>{connected ? "API connected" : "API offline"}</Badge>
       </div>
       <Button variant="outline" className="mt-4 w-full justify-center" onClick={() => void logout()}>
@@ -205,9 +233,6 @@ export function App() {
               {connected ? "Connected to API" : "API offline"}
             </span>
             <span className="hidden max-w-48 truncate text-sm font-semibold text-text-primary xl:block">{user.email}</span>
-            <Button variant="ghost" className="hidden sm:inline-flex" onClick={() => void logout()}>
-              <LogOut className="h-4 w-4" /> Sign out
-            </Button>
           </>
         )}
         mobileNavigation={(
@@ -246,18 +271,7 @@ export function App() {
           )}
         >
           <div className="min-w-0">
-            {!isAdmin ? (
-              <Card className="p-8 text-center">
-                <ShieldAlert className="mx-auto h-8 w-8 text-warning" />
-                <h2 className="mt-3 font-display text-2xl font-bold text-text-primary">Administrator role required</h2>
-                <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-text-secondary">
-                  You are signed in as {user.email} with role “{user.role}”. The
-                  API rejects every admin operation for this account. Sign in
-                  with an administrator account to continue.
-                </p>
-                <Button className="mt-6" onClick={() => void logout()}>Sign out</Button>
-              </Card>
-            ) : !active ? (
+            {!active ? (
               <NotFoundState
                 message="The requested administration page could not be located."
                 action={<Button variant="primary" onClick={() => navigate("dashboard")}>Return to dashboard</Button>}

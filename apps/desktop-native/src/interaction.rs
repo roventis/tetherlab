@@ -26,9 +26,9 @@ pub const DEV_TOOLS_ENABLED: bool = cfg!(any(debug_assertions, feature = "dev-to
 #[cfg(any(debug_assertions, feature = "dev-tools"))]
 pub mod dev_strings {
     pub const SEEDED_CARD_TITLE: &str = "Local development accounts";
-    pub const SEEDED_DEMO_LINE: &str = "user@tetherlab.local / TetherLab-User-1";
-    pub const SEEDED_ADMIN_LINE: &str = "admin@tetherlab.local / TetherLab-Dev-Admin-1";
-    pub const SEEDED_CARD_NOTE: &str = "Seeded data only. Change these before any shared use.";
+    pub const SEEDED_DEMO_LINE: &str = "user@tetherlab.local";
+    pub const SEEDED_ADMIN_LINE: &str = "admin@tetherlab.local";
+    pub const SEEDED_CARD_NOTE: &str = "Seeded development accounts. Their passwords are set by the dev seed configuration (SEED_ADMIN_PASSWORD and friends) — use the values configured for your local API.";
     pub const LOCAL_AUTH_LABEL: &str = "Local dev auth";
     pub const CONFIG_ERROR_HINT: &str = " Start the local API (npm run dev:api) and reload.";
     pub const SIMULATE_WEBHOOK_LABEL: &str = "Run verified test webhook";

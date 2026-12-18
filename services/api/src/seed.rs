@@ -237,19 +237,21 @@ pub fn seed_dev_accounts(db: &mut Db) {
         last_login_at: None,
     };
     let demo_id = demo.id.clone();
+    let demo_created_at = demo.created_at;
     db.users.push(demo);
     db.wallets.push(Wallet {
         user_id: demo_id.clone(),
         demo_credit_balance: 0,
         updated_at: now(),
     });
-    let _ = db.apply_credit_delta(
+    let _ = db.apply_credit_delta_at(
         &demo_id,
         1000,
         "welcome_grant",
         "Welcome grant (fictional credits)",
         None,
         None,
+        demo_created_at,
     );
     // A few labelled runs across recent days.
     let picks = [0usize, 4, 2, 0, 5, 1];
@@ -257,13 +259,16 @@ pub fn seed_dev_accounts(db: &mut Db) {
         let p = db.products[*pick].clone();
         let run_id = new_id();
         let created = now() - Duration::days((picks.len() - i) as i64 * 2);
-        let _ = db.apply_credit_delta(
+        // Ledger entry carries the run's own (backdated) date, not the
+        // seed day, so wallet history matches run history.
+        let _ = db.apply_credit_delta_at(
             &demo_id,
             -p.demo_credit_cost,
             "simulation_spend",
             &format!("Run: {}", p.name),
             Some(&run_id),
             None,
+            created,
         );
         db.simulations.push(SimulationRun {
             id: run_id,
@@ -441,5 +446,33 @@ mod tests {
         assert!(bootstrap_admin(&mut db, &weak).is_err());
         assert_eq!(db.users.len(), 1);
         assert_eq!(db.users[0].role, Role::User);
+    }
+    #[test]
+    fn seeded_ledger_entries_match_seeded_run_dates() {
+        let mut db = Db::default();
+        seed_catalogue(&mut db);
+        seed_dev_accounts(&mut db);
+        assert!(!db.simulations.is_empty());
+        for run in &db.simulations {
+            let entry = db
+                .ledger
+                .iter()
+                .find(|e| e.reference_id.as_deref() == Some(run.id.as_str()))
+                .expect("ledger entry for seeded run");
+            assert_eq!(entry.created_at, run.created_at, "run {}", run.id);
+            assert_eq!(entry.amount, -run.demo_credits_spent);
+        }
+        // Welcome grant is dated at account creation, before the runs.
+        let demo = db
+            .users
+            .iter()
+            .find(|u| u.is_demonstration_account)
+            .unwrap();
+        let grant = db
+            .ledger
+            .iter()
+            .find(|e| e.entry_type == "welcome_grant")
+            .unwrap();
+        assert_eq!(grant.created_at, demo.created_at);
     }
 }

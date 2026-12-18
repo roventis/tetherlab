@@ -36,7 +36,7 @@ function takeResetTokenFromHash(): string {
 }
 
 export function AuthPage() {
-  const { login, register, forgotPassword, resetPassword, config, configError, sessionNotice } = useApp();
+  const { login, register, forgotPassword, resetPassword, config, configError, sessionNotice, sessionNoticeTone } = useApp();
   const toast = useToast();
   const [initialResetToken] = useState(takeResetTokenFromHash);
   const [view, setView] = useState<View>(initialResetToken ? "reset" : "login");
@@ -51,6 +51,13 @@ export function AuthPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const firebaseMode = config?.auth_mode === "firebase";
+
+  // Switching auth views clears any stale error/notice from the last view.
+  function switchView(next: View) {
+    setError(null);
+    setNotice(null);
+    setView(next);
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -95,8 +102,8 @@ export function AuthPage() {
         setResetToken("");
         setPassword("");
         setConfirm("");
+        switchView("login");
         setNotice(message);
-        setView("login");
       }
     } catch (err) {
       setError(errorMessage(err));
@@ -154,7 +161,7 @@ export function AuthPage() {
                   : <> Start the local API (<code className="font-mono">npm run dev:api</code>) and reload.</>}
               </Feedback>
             )}
-            {sessionNotice && !error && <Feedback tone="error">{sessionNotice}</Feedback>}
+            {sessionNotice && !error && <Feedback tone={sessionNoticeTone}>{sessionNotice}</Feedback>}
             {notice && <Feedback tone="success">{notice}</Feedback>}
             {error && <Feedback tone="error">{error}</Feedback>}
 
@@ -210,14 +217,14 @@ export function AuthPage() {
             <div className="flex items-center justify-between text-sm text-text-secondary">
               {view === "login" ? (
                 <>
-                  <button type="button" className="font-semibold hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent" onClick={() => setView("forgot")}>Forgot password?</button>
-                  <button type="button" className="font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => setView("register")}>Create account</button>
+                  <button type="button" className="font-semibold hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent" onClick={() => switchView("forgot")}>Forgot password?</button>
+                  <button type="button" className="font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => switchView("register")}>Create account</button>
                 </>
               ) : (
                 <>
-                  <button type="button" className="font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => setView("login")}>Back to sign in</button>
+                  <button type="button" className="font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => switchView("login")}>Back to sign in</button>
                   {view === "forgot" && (
-                    <button type="button" className="font-semibold hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent" onClick={() => setView("reset")}>Have a reset token?</button>
+                    <button type="button" className="font-semibold hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent" onClick={() => switchView("reset")}>Have a reset token?</button>
                   )}
                 </>
               )}
@@ -227,10 +234,14 @@ export function AuthPage() {
               <Card className="p-4">
                 <p className="text-sm font-semibold text-text-primary">Local development accounts</p>
                 <p className="mt-2 font-mono text-xs leading-relaxed text-text-secondary">
-                  user@tetherlab.local / TetherLab-User-1<br />
-                  admin@tetherlab.local / TetherLab-Dev-Admin-1
+                  user@tetherlab.local<br />
+                  admin@tetherlab.local
                 </p>
-                <p className="mt-2 text-xs text-text-secondary">Seeded data only. Change these before any shared use.</p>
+                <p className="mt-2 text-xs text-text-secondary">
+                  Seeded development accounts. Their passwords are set by the
+                  dev seed configuration (SEED_ADMIN_PASSWORD and friends) —
+                  use the values configured for your local API.
+                </p>
               </Card>
             )}
           </div>

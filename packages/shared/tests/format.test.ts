@@ -24,3 +24,30 @@ test("idempotency keys are unique", () => {
   const keys = new Set(Array.from({ length: 100 }, () => newIdempotencyKey()));
   assert.equal(keys.size, 100);
 });
+
+import {
+  auditTargetLabel, avatarInitials, ledgerEntryLabel, pluralize, verificationLabel,
+} from "../src/format.ts";
+
+test("avatar initials strip non-letters, max two", () => {
+  assert.equal(avatarInitials("User (data)"), "U");
+  assert.equal(avatarInitials("Ada Lovelace Byron"), "AL");
+  assert.equal(avatarInitials("  (ada)  lovelace "), "L");
+  assert.equal(avatarInitials(""), "");
+});
+
+test("ledger, audit and verification labels are friendly", () => {
+  assert.equal(ledgerEntryLabel("simulation_spend"), "Run spend");
+  assert.equal(ledgerEntryLabel("admin_grant"), "Admin grant");
+  assert.equal(ledgerEntryLabel("admin_deduct"), "Admin deduction");
+  assert.equal(ledgerEntryLabel("refund_simulation"), "Run refund");
+  assert.equal(auditTargetLabel("demo_wallet"), "wallet");
+  assert.equal(verificationLabel("unverified"), "Unverified");
+  assert.equal(verificationLabel("webhook_verified"), "Webhook verified");
+});
+
+test("pluralize handles one vs many", () => {
+  assert.equal(pluralize(1, "run"), "1 run");
+  assert.equal(pluralize(2, "run"), "2 runs");
+  assert.equal(pluralize(0, "run"), "0 runs");
+});

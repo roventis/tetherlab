@@ -108,12 +108,12 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "What TETHERLAB is (and is not)",
     body: [
-      "TETHERLAB is an educational for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
+      "TETHERLAB is an educational tool for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
       "USDT and credits are fictional values with no cash value. They cannot be withdrawn, transferred to a wallet, or exchanged for real assets.",
     ],
   },
   {
-    title: "Local mode",
+    title: "Local Mode",
     body: [
       "Local runs happen entirely on the TETHERLAB server. Starting a package debits fictional credits atomically and produces an educational step log explaining the fee and confirmation model of that network.",
       "A reference (TL-…) is an internal ID. It is not a blockchain transaction hash, and no block confirmation exists for it. Any product claiming otherwise is misleading you.",
@@ -130,7 +130,7 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
     title: "Credits",
     body: [
       "Credits gate packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
-      "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the.",
+      "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the app.",
     ],
   },
   {
@@ -150,7 +150,7 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "Keyboard shortcuts",
     body: [
-      "Ctrl+K opens page search. Ctrl+1 Overview, Ctrl+2, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels.",
+      "Ctrl+K opens page search. Ctrl+1 Overview, Ctrl+2 USDT, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels.",
     ],
   },
 ];
@@ -168,7 +168,7 @@ export function DocsPage() {
       <div>
         <h2 className="font-display text-2xl font-bold text-text-primary">Documentation</h2>
         <p className="text-sm text-text-secondary">
-          How the, testnet mode, credits and payments work.
+          How Local Mode, testnet mode, credits and payments work.
         </p>
       </div>
       <div className="relative max-w-md">
@@ -212,7 +212,7 @@ export function DocsPage() {
 /* ---------------- Settings ---------------- */
 
 export function SettingsPage() {
-  const { api, user, setUser, config, logoutAll } = useApp();
+  const { api, user, setUser, config, logoutAll, endSession } = useApp();
   const toast = useToast();
   const [fullName, setFullName] = useState(user?.full_name ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -245,7 +245,10 @@ export function SettingsPage() {
       await api.changePassword(currentPassword, newPassword);
       setCurrentPassword("");
       setNewPassword("");
-      toast("success", "Password changed");
+      // The server revokes every session on password change, so return to
+      // the sign-in screen instead of leaving a dead authenticated page.
+      toast("success", "Password changed - sign in again");
+      await endSession("Password changed - sign in again with your new password.");
     } catch (e) {
       toast("error", "Password change failed", errorMessage(e));
     } finally {
@@ -265,10 +268,10 @@ export function SettingsPage() {
           <CardHeader title="Profile" subtitle="Stored on the TETHERLAB server" />
           <div className="space-y-4 px-5 py-4">
             <Field label="Full name">
-              <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
+              <Input type="text" autoComplete="name" aria-label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </Field>
             <Field label="Email" hint="Email changes require re-verification and are not available in this build.">
-              <Input value={user?.email ?? ""} disabled />
+              <Input type="email" autoComplete="email" aria-label="Email" value={user?.email ?? ""} disabled />
             </Field>
             <div className="flex flex-wrap gap-2">
               <StatusBadge status={user?.status ?? "active"} />
@@ -304,11 +307,11 @@ export function SettingsPage() {
               ) : (
                 <>
                   <Field label="Current password">
-                    <Input type="password" autoComplete="current-password"
+                    <Input type="password" autoComplete="current-password" aria-label="Current password"
                       value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
                   </Field>
                   <Field label="New password" hint="At least 10 characters with upper, lower and a number.">
-                    <Input type="password" autoComplete="new-password"
+                    <Input type="password" autoComplete="new-password" aria-label="New password"
                       value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
                   </Field>
                   <Button variant="primary" loading={savingPassword} onClick={() => void savePassword()}>
@@ -336,7 +339,7 @@ export function SettingsPage() {
             <CardHeader title="Appearance" subtitle="Operating-system preference" />
             <div className="px-5 py-4">
               <p className="text-sm leading-relaxed text-text-secondary">
-                TetherLab uses the extracted light-first design and automatically
+                TetherLab uses a light-first design and automatically
                 follows your operating system dark-mode preference. There is no
                 manual theme switch in this design.
               </p>
@@ -355,13 +358,23 @@ export function SupportPage() {
   const toast = useToast();
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const announcements = useAsync(() => api.announcements(), [refreshTick]);
 
   function compose() {
-    if (subject.trim().length < 4 || message.trim().length < 10) {
-      toast("error", "Add more detail", "Give a subject and a message of at least 10 characters.");
+    if (!subject.trim()) {
+      setFormError("Enter a subject before composing your email.");
       return;
     }
+    if (!message.trim()) {
+      setFormError("Enter a message before composing your email.");
+      return;
+    }
+    if (subject.trim().length < 4 || message.trim().length < 10) {
+      setFormError("Give a subject of at least 4 characters and a message of at least 10 characters.");
+      return;
+    }
+    setFormError(null);
     const body = encodeURIComponent(
       `${message}\n\n---\nTETHERLAB ${config?.settings.version ?? ""} · educational (fictional values)`,
     );
@@ -402,13 +415,18 @@ export function SupportPage() {
           <CardHeader title="Contact support" subtitle="Opens your mail client (local build)" />
           <div className="space-y-4 px-5 py-4">
             <Field label="Subject">
-              <Input placeholder="What do you need help with?" value={subject}
-                onChange={(e) => setSubject(e.target.value)} />
+              <Input type="text" aria-label="Support subject" placeholder="What do you need help with?" value={subject}
+                onChange={(e) => { setSubject(e.target.value); setFormError(null); }} />
             </Field>
             <Field label="Message">
-              <Textarea placeholder="Describe the issue. Never include passwords, seed phrases or private keys."
-                value={message} onChange={(e) => setMessage(e.target.value)} />
+              <Textarea aria-label="Support message" placeholder="Describe the issue. Never include passwords, seed phrases or private keys."
+                value={message} onChange={(e) => { setMessage(e.target.value); setFormError(null); }} />
             </Field>
+            {formError && (
+              <p role="alert" className="rounded-lg border border-border bg-surface-elevated px-3.5 py-2.5 text-sm text-error">
+                {formError}
+              </p>
+            )}
             <Button variant="primary" onClick={compose}>
               <Mail size={15} /> Compose email
             </Button>

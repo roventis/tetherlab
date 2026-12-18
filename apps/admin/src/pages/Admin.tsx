@@ -9,7 +9,8 @@ import {
   Stat, Textarea, Toggle, useToast,
 } from "../components/ui";
 import {
-  formatDate, formatDemoCredits, formatNumber, formatSimulatedUsdt,
+  auditTargetLabel, formatDate, formatDemoCredits, formatNumber,
+  formatSimulatedUsdt, verificationLabel,
   newIdempotencyKey, type Announcement, type Product, type User,
 } from "@tetherlab/shared";
 import { errorMessage, useAdmin, useAsync } from "../lib/core";
@@ -23,7 +24,8 @@ function StatusBadge({ status }: { status: string }) {
         : ["suspended", "rejected", "expired", "failed"].includes(status)
           ? "danger"
           : "neutral";
-  return <Badge tone={tone as never}>{status.replaceAll("_", " ")}</Badge>;
+  const label = status.replaceAll("_", " ");
+  return <Badge tone={tone as never}>{label.charAt(0).toUpperCase() + label.slice(1)}</Badge>;
 }
 
 function NetworkBadge({ network }: { network: string }) {
@@ -91,7 +93,7 @@ export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) 
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Registered users" value={formatNumber(data.total_users)} sub={`${data.active_users} active · ${data.suspended_users} suspended`} icon={<Users size={16} />} />
-        <Stat label="Records" value={formatNumber(data.total_simulation_runs)} sub="Local only" icon={<Package size={16} />} />
+        <Stat label="Records" value={formatNumber(data.total_simulation_runs)} sub="Local Mode only" icon={<Package size={16} />} />
         <Stat label="Payment invoices" value={formatNumber(data.total_invoices)} sub={`${data.pending_payment_reviews} in confirming state`} icon={<CreditCard size={16} />} />
         <Stat label="Pending credit requests" value={formatNumber(data.pending_credit_requests)} sub="Fictional credits" icon={<Coins size={16} />} />
         <Stat label="Catalogue products" value={`${data.active_product_count}/${data.product_count}`} sub="Active / total packages" />
@@ -226,7 +228,7 @@ export function AdminProducts() {
       />
       <div className="relative max-w-md">
         <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
-        <Input className="mt-0 pl-9" placeholder="Search products…" value={search}
+        <Input className="mt-0 pl-9" type="search" aria-label="Search products" placeholder="Search products…" value={search}
           onChange={(e) => setSearch(e.target.value)} />
       </div>
       <Card>
@@ -240,8 +242,8 @@ export function AdminProducts() {
               { key: "order", header: "Order", render: (p) => (
                 <span className="flex items-center gap-1">
                   <span className="font-mono w-6">{p.sort_order}</span>
-                  <Button variant="ghost" className="px-1.5 py-1" title="Move up" onClick={() => void move(p, -1)}><ArrowUp size={13} /></Button>
-                  <Button variant="ghost" className="px-1.5 py-1" title="Move down" onClick={() => void move(p, 1)}><ArrowDown size={13} /></Button>
+                  <Button variant="ghost" className="px-1.5 py-1" title={`Move ${p.name} up`} aria-label={`Move ${p.name} up`} onClick={() => void move(p, -1)}><ArrowUp size={13} /></Button>
+                  <Button variant="ghost" className="px-1.5 py-1" title={`Move ${p.name} down`} aria-label={`Move ${p.name} down`} onClick={() => void move(p, 1)}><ArrowDown size={13} /></Button>
                 </span>
               ) },
               { key: "name", header: "Product", render: (p) => (
@@ -254,12 +256,12 @@ export function AdminProducts() {
               { key: "amount", header: "Amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
               { key: "cost", header: "Credit cost", render: (p) => <span className="font-mono">{formatNumber(p.demo_credit_cost)}</span> },
               { key: "active", header: "Active", render: (p) => (
-                <Toggle label={`Toggle ${p.name}`} checked={p.active} onChange={() => void toggleActive(p)} />
+                <Toggle label={`Active in catalogue: ${p.name}`} checked={p.active} onChange={() => void toggleActive(p)} />
               ) },
               { key: "updated", header: "Updated", render: (p) => <span className="text-text-secondary">{formatDate(p.updated_at)}</span> },
               { key: "actions", header: "", render: (p) => (
                 <span className="flex gap-1.5">
-                  <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={() => openEdit(p)}>Edit</Button>
+                  <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p)}>Edit</Button>
                   <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Delete ${p.name}`} title={`Delete ${p.name}`} onClick={() => setDeleting(p)}>
                     <Trash2 size={13} />
                   </Button>
@@ -283,25 +285,25 @@ export function AdminProducts() {
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Product name">
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <Input type="text" aria-label="Product name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </Field>
             <Field label="Network">
-              <Select value={form.network} onChange={(e) => setForm({ ...form, network: e.target.value })}>
+              <Select aria-label="Product network" value={form.network} onChange={(e) => setForm({ ...form, network: e.target.value })}>
                 <option value="trc20">TRC20 · TRON</option>
                 <option value="erc20">ERC20 · Ethereum</option>
                 <option value="bep20">BEP20 · BNB Chain</option>
               </Select>
             </Field>
             <Field label="USDT amount (fictional)">
-              <Input type="number" min={1} value={form.amount}
+              <Input type="number" min={1} aria-label="USDT amount (fictional)" value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })} />
             </Field>
             <Field label="Credit cost (fictional)">
-              <Input type="number" min={0} value={form.cost}
+              <Input type="number" min={0} aria-label="Credit cost (fictional)" value={form.cost}
                 onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             </Field>
             <Field label="Icon">
-              <Select value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })}>
+              <Select aria-label="Product icon" value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })}>
                 {ICON_OPTIONS.map((icon) => <option key={icon} value={icon}>{icon}</option>)}
               </Select>
             </Field>
@@ -312,7 +314,7 @@ export function AdminProducts() {
             </div>
             <div className="sm:col-span-2">
               <Field label="Description">
-                <Textarea value={form.description}
+                <Textarea aria-label="Product description" value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </Field>
             </div>
@@ -410,10 +412,10 @@ export function AdminUsers() {
       <div className="flex flex-wrap gap-3">
         <div className="relative min-w-56 flex-1">
           <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
-          <Input className="mt-0 pl-9" placeholder="Search name, email or role…" value={search}
+          <Input className="mt-0 pl-9" type="search" aria-label="Search users" placeholder="Search name, email or role…" value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
         </div>
-        <Select className="mt-0 w-44" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+        <Select className="mt-0 w-44" aria-label="Filter users by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
           <option value="">All statuses</option>
           <option value="active">Active</option>
           <option value="suspended">Suspended</option>
@@ -442,25 +444,25 @@ export function AdminUsers() {
                     onChange={(e) => void update(u, { role: e.target.value })}
                     aria-label={`Role for ${u.email}`}
                   >
-                    <option value="user">user</option>
-                    <option value="admin">admin</option>
-                    <option value="super_admin">super_admin</option>
+                    <option value="user">User</option>
+                    <option value="admin">Admin</option>
+                    <option value="super_admin">Super admin</option>
                   </Select>
                 ) },
-                { key: "tier", header: "Plan", render: (u) => <Badge tone={u.subscription_tier === "pro" ? "accent" : "neutral"}>{u.subscription_tier}</Badge> },
+                { key: "tier", header: "Plan", render: (u) => <Badge tone={u.subscription_tier === "pro" ? "accent" : "neutral"}>{u.subscription_tier === "pro" ? "Pro" : "Free"}</Badge> },
                 { key: "status", header: "Status", render: (u) => <StatusBadge status={u.status} /> },
                 { key: "created", header: "Created", render: (u) => <span className="text-text-secondary">{formatDate(u.created_at)}</span> },
                 { key: "actions", header: "", render: (u) => (
                   <span className="flex gap-1.5">
-                    <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={() => setSelected(u)}>
+                    <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`View details for ${u.email}`} onClick={() => setSelected(u)}>
                       Detail
                     </Button>
                     {u.id !== me?.id && (
                       u.status === "active" ? (
-                        <Button variant="danger" className="px-2.5 py-1 text-xs"
+                        <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Suspend ${u.email}`}
                           onClick={() => void update(u, { status: "suspended" })}>Suspend</Button>
                       ) : (
-                        <Button variant="outline" className="px-2.5 py-1 text-xs"
+                        <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`Reactivate ${u.email}`}
                           onClick={() => void update(u, { status: "active" })}>Reactivate</Button>
                       )
                     )}
@@ -482,9 +484,9 @@ export function AdminUsers() {
           <div className="space-y-5">
             <div className="flex flex-wrap gap-2">
               <StatusBadge status={selected.status} />
-              <Badge tone="violet">{selected.role}</Badge>
+              <Badge tone="violet">{selected.role.replaceAll("_", " ")}</Badge>
               <Badge tone={selected.subscription_tier === "pro" ? "accent" : "neutral"}>
-                {selected.subscription_tier} plan
+                {selected.subscription_tier === "pro" ? "Pro" : "Free"} plan
               </Badge>
               <Badge tone={selected.email_verified ? "accent" : "warning"}>
                 {selected.email_verified ? "Email verified" : "Email not verified"}
@@ -512,11 +514,11 @@ export function AdminUsers() {
               </p>
               <div className="mt-3 space-y-3">
                 <Field label="Signed amount (e.g. 500 or -200)">
-                  <Input type="number" value={adjustAmount}
+                  <Input type="number" aria-label="Signed credit adjustment amount" value={adjustAmount}
                     onChange={(e) => setAdjustAmount(e.target.value)} />
                 </Field>
                 <Field label="Reason (audit log)">
-                  <Input placeholder="Why is this adjustment being made?" value={adjustReason}
+                  <Input type="text" aria-label="Credit adjustment reason" placeholder="Why is this adjustment being made?" value={adjustReason}
                     onChange={(e) => setAdjustReason(e.target.value)} />
                 </Field>
                 <Button variant="primary" className="w-full" loading={busy}
@@ -581,7 +583,7 @@ export function AdminCredits() {
   return (
     <div className="space-y-5">
       <PageTitle title="Credit requests" sub="Approve or reject fictional credit requests. Approval writes an immutable ledger entry." />
-      <Select className="mt-0 w-48" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+      <Select className="mt-0 w-48" aria-label="Filter credit requests by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
         <option value="">All statuses</option>
         <option value="pending">Pending</option>
         <option value="approved">Approved</option>
@@ -596,7 +598,18 @@ export function AdminCredits() {
           <>
             <DataTable
               columns={[
-                { key: "user", header: "User ID", render: (r) => <span className="font-mono text-[11px] break-all">{r.user_id.slice(0, 13)}…</span> },
+                { key: "user", header: "Requester", render: (r) => {
+                  const name = r.user_name ?? r.requester_name;
+                  const email = r.user_email ?? r.requester_email;
+                  return name || email ? (
+                    <span>
+                      <span className="font-medium">{name ?? email}</span>
+                      {name && email && <span className="block text-xs text-text-secondary">{email}</span>}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[11px] break-all" title={r.user_id}>{r.user_id.slice(0, 13)}…</span>
+                  );
+                } },
                 { key: "amount", header: "Amount", render: (r) => <span className="font-mono">{formatDemoCredits(r.amount)}</span> },
                 { key: "reason", header: "Reason", render: (r) => <span className="text-text-secondary">{r.reason}</span> },
                 { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
@@ -606,13 +619,15 @@ export function AdminCredits() {
                     <span className="flex items-center gap-1.5">
                       <Input
                         className="mt-0 w-36 py-1.5"
+                        type="text"
+                        aria-label={`Review note for request ${r.id.slice(0, 8)}`}
                         placeholder="Review note"
                         value={notes[r.id] ?? ""}
                         onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
                       />
-                      <Button variant="primary" className="px-2.5 py-1.5 text-xs"
+                      <Button variant="primary" className="px-2.5 py-1.5 text-xs" aria-label={`Approve credit request ${r.id.slice(0, 8)}`}
                         onClick={() => void review(r.id, true)}>Approve</Button>
-                      <Button variant="danger" className="px-2.5 py-1.5 text-xs"
+                      <Button variant="danger" className="px-2.5 py-1.5 text-xs" aria-label={`Reject credit request ${r.id.slice(0, 8)}`}
                         onClick={() => void review(r.id, false)}>Reject</Button>
                     </span>
                   ) : (
@@ -660,7 +675,7 @@ export function AdminPayments() {
         title="Payment management"
         sub="Manual review can only reject or mark refunded. Access is granted solely by independently verified payment webhooks — there is no approve button, by design."
       />
-      <Select className="mt-0 w-52" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+      <Select className="mt-0 w-52" aria-label="Filter invoices by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
         <option value="">All statuses</option>
         <option value="awaiting_payment">Awaiting payment</option>
         <option value="confirming">Confirming</option>
@@ -685,17 +700,17 @@ export function AdminPayments() {
                 { key: "status", header: "Status", render: (i) => (
                   <span className="flex flex-wrap gap-1.5">
                     <StatusBadge status={i.status} />
-                    {i.provider_is_test_double && <Badge tone="warning">test double</Badge>}
+                    {i.provider_is_test_double && <Badge tone="warning">Test invoice</Badge>}
                   </span>
                 ) },
-                { key: "verification", header: "Verification", render: (i) => <span className="text-text-secondary">{i.verification.replaceAll("_", " ")}</span> },
+                { key: "verification", header: "Verification", render: (i) => <span className="text-text-secondary">{verificationLabel(i.verification)}</span> },
                 { key: "created", header: "Created", render: (i) => <span className="text-text-secondary">{formatDate(i.created_at)}</span> },
                 { key: "actions", header: "", render: (i) =>
                   ["awaiting_payment", "confirming"].includes(i.status) ? (
                     <span className="flex gap-1.5">
-                      <Button variant="danger" className="px-2.5 py-1 text-xs"
+                      <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Reject invoice ${i.reference}`}
                         onClick={() => void review(i.id, "reject")}>Reject</Button>
-                      <Button variant="outline" className="px-2.5 py-1 text-xs"
+                      <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`Mark invoice ${i.reference} refunded`}
                         disabled={me?.role !== "super_admin"}
                         title={me?.role !== "super_admin" ? "Requires super_admin role" : undefined}
                         onClick={() => void review(i.id, "mark_refunded")}>Mark refunded</Button>
@@ -755,10 +770,10 @@ export function AdminContent() {
           <CardHeader title={editing ? "Edit announcement" : "New announcement"} />
           <div className="space-y-4 px-5 py-4">
             <Field label="Title">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+              <Input type="text" aria-label="Announcement title" value={title} onChange={(e) => setTitle(e.target.value)} />
             </Field>
             <Field label="Body">
-              <Textarea value={body} onChange={(e) => setBody(e.target.value)} />
+              <Textarea aria-label="Announcement body" value={body} onChange={(e) => setBody(e.target.value)} />
             </Field>
             <div className="flex gap-2">
               <Button variant="primary" loading={busy} onClick={() => void publish()}>
@@ -784,7 +799,7 @@ export function AdminContent() {
                   </span>
                 ) },
                 { key: "active", header: "Active", render: (a) => (
-                  <Toggle label={`Toggle ${a.title}`} checked={a.active}
+                  <Toggle label={`Announcement active: ${a.title}`} checked={a.active}
                     onChange={(v) => {
                       api.adminUpdateAnnouncement(a.id, { active: v })
                         .then(() => refresh())
@@ -794,7 +809,7 @@ export function AdminContent() {
                 { key: "date", header: "Updated", render: (a) => <span className="text-text-secondary">{formatDate(a.updated_at)}</span> },
                 { key: "actions", header: "", render: (a) => (
                   <span className="flex gap-1.5">
-                    <Button variant="outline" className="px-2.5 py-1 text-xs"
+                    <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`Edit announcement ${a.title}`}
                       onClick={() => { setEditing(a); setTitle(a.title); setBody(a.body); }}>Edit</Button>
                     <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Delete ${a.title}`} title={`Delete ${a.title}`}
                       onClick={() => {
@@ -872,7 +887,7 @@ export function AdminSystem() {
 
   const flags = current.feature_flags;
   const flagRows: { key: keyof typeof flags; label: string; hint: string }[] = [
-    { key: "simulator_enabled", label: "", hint: "Allow local runs" },
+    { key: "simulator_enabled", label: "USDT runs", hint: "Allow local runs" },
     { key: "testnet_mode_visible", label: "Testnet mode visible", hint: "Show read-only testnet configuration" },
     { key: "crypto_payments_enabled", label: "Crypto payments", hint: "Allow subscription invoice creation" },
     { key: "credit_requests_enabled", label: "Credit requests", hint: "Allow credit requests" },
@@ -888,14 +903,14 @@ export function AdminSystem() {
           <CardHeader title="Application" subtitle={`Version ${current.version} · updated ${formatDate(current.updated_at)}`} />
           <div className="space-y-4 px-5 py-4">
             <Field label="Application name">
-              <Input value={form.app_name} disabled={!isSuperAdmin} onChange={(e) => setDraft({ ...form, app_name: e.target.value })} />
+              <Input type="text" aria-label="Application name" value={form.app_name} disabled={!isSuperAdmin} onChange={(e) => setDraft({ ...form, app_name: e.target.value })} />
             </Field>
             <Field label="Announcement banner" hint="Shown at the top of the desktop app. Empty hides it.">
-              <Input value={form.announcement_banner} disabled={!isSuperAdmin}
+              <Input type="text" aria-label="Announcement banner" value={form.announcement_banner} disabled={!isSuperAdmin}
                 onChange={(e) => setDraft({ ...form, announcement_banner: e.target.value })} />
             </Field>
             <Field label="Maintenance message">
-              <Textarea value={form.maintenance_message} disabled={!isSuperAdmin}
+              <Textarea aria-label="Maintenance message" value={form.maintenance_message} disabled={!isSuperAdmin}
                 onChange={(e) => setDraft({ ...form, maintenance_message: e.target.value })} />
             </Field>
             <div className="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3">
@@ -996,7 +1011,7 @@ function PlanEditor({ planId }: { planId: string }) {
       <div className="flex items-center justify-between">
         <p className="text-sm font-medium">{plan.name}</p>
         <Toggle
-          label={`Toggle ${plan.name}`}
+          label={`Plan active: ${plan.name}`}
           disabled={!isSuperAdmin}
           checked={plan.active}
           onChange={(v) => {
@@ -1011,6 +1026,7 @@ function PlanEditor({ planId }: { planId: string }) {
         <Field label={`Price (${plan.price_currency}, ${plan.duration_days} days)`}>
           <Input
             className="w-36"
+            aria-label={`Price for ${plan.name}`}
             disabled={!isSuperAdmin}
             type="number"
             min={0}
@@ -1052,7 +1068,7 @@ export function AdminAudit() {
       <PageTitle title="Audit log" sub="Immutable record of privileged operations, newest first." />
       <div className="relative max-w-md">
         <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
-        <Input className="mt-0 pl-9" placeholder="Search action, actor or detail…" value={search}
+        <Input className="mt-0 pl-9" type="search" aria-label="Search audit log" placeholder="Search action, actor or detail…" value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
       </div>
       <Card>
@@ -1066,7 +1082,7 @@ export function AdminAudit() {
               columns={[
                 { key: "action", header: "Action", render: (e) => <span className="font-mono text-[12px]">{e.action}</span> },
                 { key: "actor", header: "Actor", render: (e) => <span className="text-text-secondary">{e.actor_email ?? "system"}</span> },
-                { key: "target", header: "Target", render: (e) => <span className="text-text-secondary">{e.target_type}{e.target_id ? ` · ${e.target_id.slice(0, 8)}…` : ""}</span> },
+                { key: "target", header: "Target", render: (e) => <span className="text-text-secondary">{auditTargetLabel(e.target_type)}{e.target_id ? ` · ${e.target_id.slice(0, 8)}…` : ""}</span> },
                 { key: "detail", header: "Detail", render: (e) => <span className="text-text-secondary">{e.detail}</span> },
                 { key: "date", header: "Date", render: (e) => <span className="text-text-secondary">{formatDate(e.created_at)}</span> },
               ]}

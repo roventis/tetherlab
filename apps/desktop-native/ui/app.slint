@@ -717,8 +717,8 @@ export component AppWindow inherits Window {
 
     in-out property <string> auth-view: "login";
     in property <bool> auth-busy: false;
-    in property <string> auth-error: "";
-    in property <string> auth-notice: "";
+    in-out property <string> auth-error: "";
+    in-out property <string> auth-notice: "";
     in property <bool> firebase-mode: false;
     in-out property <string> auth-name;
     in-out property <string> auth-email;
@@ -813,6 +813,7 @@ export component AppWindow inherits Window {
 
     in-out property <string> support-subject;
     in-out property <string> support-message;
+    in property <string> support-error: "";
     in property <[RowData]> support-rows;
 
     in-out property <bool> palette-open: false;
@@ -1052,11 +1053,11 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 10px;
                                     alignment: center;
-                                    if root.auth-view == "login": TButton { label: "Forgot password?"; variant: "ghost"; clicked => { root.auth-view = "forgot"; } }
-                                    if root.auth-view == "login": TButton { label: "Create account"; variant: "ghost"; clicked => { root.auth-view = "register"; } }
-                                    if root.auth-view == "forgot" && !root.firebase-mode: TButton { label: "I have a reset token"; variant: "ghost"; clicked => { root.auth-view = "reset"; } }
-                                    if root.auth-view == "reset": TButton { label: "Request another token"; variant: "ghost"; clicked => { root.auth-view = "forgot"; } }
-                                    if root.auth-view != "login": TButton { label: "Back to sign in"; variant: "ghost"; clicked => { root.auth-view = "login"; } }
+                                    if root.auth-view == "login": TButton { label: "Forgot password?"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "forgot"; } }
+                                    if root.auth-view == "login": TButton { label: "Create account"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "register"; } }
+                                    if root.auth-view == "forgot" && !root.firebase-mode: TButton { label: "I have a reset token"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "reset"; } }
+                                    if root.auth-view == "reset": TButton { label: "Request another token"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "forgot"; } }
+                                    if root.auth-view != "login": TButton { label: "Back to sign in"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "login"; } }
                                 }
                             }
                         }
@@ -1068,13 +1069,15 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 // Header
                 Rectangle {
-                    height: 62px;
+                    height: 72px;
                     background: Theme.surface;
                     accessible-role: AccessibleRole.banner;
                     accessible-label: "Application header";
                     HorizontalLayout {
-                        height: 62px;
+                        height: 72px;
                         y: 0px;
+                        padding-top: 15px;
+                        padding-bottom: 15px;
                         padding-left: 18px;
                         padding-right: 6px;
                         spacing: 10px;
@@ -1087,7 +1090,7 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 10px;
                                 alignment: start;
-                                Rectangle { width: 36px; height: 36px; y: 13px; border-radius: 8px; background: Theme.accent; Text { text: "₮"; color: #ffffff; font-family: "Space Grotesk"; font-size: 19px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; } }
+                                Rectangle { width: 36px; height: 36px; y: 3px; border-radius: 8px; background: Theme.accent; Text { text: "₮"; color: #ffffff; font-family: "Space Grotesk"; font-size: 19px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; } }
                                 VerticalLayout {
                                     alignment: center;
                                     TText { text: root.app-name; font-family: "Space Grotesk"; font-weight: 700; }
@@ -1105,11 +1108,11 @@ export component AppWindow inherits Window {
                             TButton { label: "Crypto Payments"; a11y-label: root.route == "payments" ? "Crypto Payments, current page" : "Crypto Payments"; focus-id: "header-nav-crypto-payments"; variant: root.route == "payments" ? "primary" : "ghost"; clicked => { root.action("navigate", "payments"); } }
                         }
                         Rectangle { horizontal-stretch: 1; WindowMoveArea { } }
-                        if root.width >= 1280px: Badge { label: "LOCAL · fictional"; tone: "info"; }
+                        if root.width >= 1280px: Badge { label: "LOCAL · fictional"; tone: "info"; y: 24px; }
                         HorizontalLayout {
                             spacing: 6px;
                             alignment: center;
-                            Rectangle { width: 9px; height: 9px; y: 26px; border-radius: 5px; background: root.connected ? Theme.success : Theme.error; accessible-role: none; }
+                            Rectangle { width: 9px; height: 9px; y: 16px; border-radius: 5px; background: root.connected ? Theme.success : Theme.error; accessible-role: none; }
                             if root.width >= 1100px: Muted { text: root.connected ? "Connected" : "Offline"; vertical-alignment: center; accessible-role: AccessibleRole.text; accessible-label: root.connected ? "Connection status: connected" : "Connection status: offline"; accessible-live-region: AccessibleLiveness.polite; }
                         }
                         IconButton { label: "Search pages"; focus-id: "header-search"; glyph: "⌕"; clicked => { root.action("palette", ""); } }
@@ -1122,7 +1125,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         if root.width >= 1100px: Rectangle {
-                            width: 38px; height: 38px; y: 12px; border-radius: 19px; background: Theme.elevated; border-width: 1px; border-color: Theme.border;
+                            width: 38px; height: 38px; y: 17px; border-radius: 19px; background: Theme.elevated; border-width: 1px; border-color: Theme.border;
                             Text { text: root.initials; color: Theme.text; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
@@ -1199,17 +1202,17 @@ export component AppWindow inherits Window {
                                         spacing: 5px;
                                         Heading { text: root.welcome-title; }
                                         Muted { text: "All values below are fictional local data."; }
-                                        if root.data: HorizontalLayout { alignment: start; Badge { label: "Contains labelled data"; tone: "warning"; } }
+                                        if root.data: HorizontalLayout { alignment: start; Badge { label: "Contains labelled records"; tone: "warning"; } }
                                     }
                                     TButton { label: "Wallet"; clicked => { root.action("navigate", "wallet"); } }
-                                    TButton { label: "Start"; variant: "primary"; clicked => { root.action("navigate", "simulator"); } }
+                                    TButton { label: root.maintenance != "" ? "Maintenance" : "Start"; a11y-label: root.maintenance != "" ? "Start unavailable during maintenance" : "Start"; variant: "primary"; enabled: root.maintenance == ""; clicked => { root.action("navigate", "simulator"); } }
                                 }
                                 if root.page-loading: HorizontalLayout { spacing: 14px; Skeleton { horizontal-stretch: 1; height: 112px; } Skeleton { horizontal-stretch: 1; height: 112px; } Skeleton { horizontal-stretch: 1; height: 112px; } Skeleton { horizontal-stretch: 1; height: 112px; } }
                                 if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
                                 if !root.page-loading && root.page-error == "": HorizontalLayout {
                                     spacing: 14px;
                                     StatCard { label: "Credit balance"; value: root.stat-balance; detail: "Fictional credits · no cash value"; horizontal-stretch: 1; }
-                                    StatCard { label: "Runs"; value: root.stat-runs; detail: "Local only"; horizontal-stretch: 1; }
+                                    StatCard { label: "Runs"; value: root.stat-runs; detail: "Local Mode only"; horizontal-stretch: 1; }
                                     StatCard { label: "Volume"; value: root.stat-volume; detail: "USDT (fictional)"; horizontal-stretch: 1; }
                                     StatCard { label: "Account"; value: root.stat-account; detail: root.stat-account-detail; horizontal-stretch: 1; }
                                 }
@@ -1298,7 +1301,7 @@ export component AppWindow inherits Window {
                                                 }
                                                 TButton { label: "View all"; variant: "ghost"; clicked => { root.action("navigate", "transactions"); } }
                                             }
-                                            if root.recent-rows.length == 0: EmptyState { title: "No runs yet"; body: "Run your first from USDT."; }
+                                            if root.recent-rows.length == 0: EmptyState { title: "No runs yet"; body: "Run your first package from the USDT page."; }
                                             for row in root.recent-rows: FocusableRow {
                                                 min-height: 48px;
                                                 a11y-label: row.title + ", " + row.value + ", " + row.meta + ", " + row.detail;
@@ -1347,7 +1350,8 @@ export component AppWindow inherits Window {
                                     Badge { label: "LOCAL · fictional"; tone: "info"; }
                                     Badge { label: "Balance " + root.sim-balance; tone: "accent"; }
                                 }
-                                if !root.simulator-enabled: Banner { text: "Currently disabled by the administrator. You can browse packages, but runs are blocked server-side."; tone: "warning"; }
+                                if root.maintenance != "": Banner { text: "Maintenance mode: " + root.maintenance + " You can browse packages, but starting a run is disabled until maintenance ends."; tone: "error"; }
+                                if !root.simulator-enabled && root.maintenance == "": Banner { text: "Currently disabled by the administrator. You can browse packages, but runs are blocked server-side."; tone: "warning"; }
                                 HorizontalLayout {
                                     spacing: 10px;
                                     alignment: start;
@@ -1487,7 +1491,11 @@ export component AppWindow inherits Window {
                                         Heading { text: "Wallet"; }
                                         Muted { text: "Fictional credits for local runs. No cash value, not purchasable with real money, not redeemable."; }
                                     }
-                                    TButton { label: "+ Request credits"; variant: "primary"; enabled: root.credit-requests-enabled; clicked => { root.credit-open = true; } }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        TButton { label: "+ Request credits"; variant: "primary"; enabled: root.credit-requests-enabled; clicked => { root.credit-open = true; } }
+                                        if !root.credit-requests-enabled: Muted { text: "Credit requests are currently disabled by the administrator."; font-size: 12px; }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: 14px;
@@ -1506,7 +1514,7 @@ export component AppWindow inherits Window {
                                             alignment: start;
                                             Chip { label: "All entry types"; selected: root.ledger-filter == 0; clicked => { root.ledger-filter = 0; root.select-changed("ledger-filter", 0); } }
                                             Chip { label: "Welcome grant"; selected: root.ledger-filter == 1; clicked => { root.ledger-filter = 1; root.select-changed("ledger-filter", 1); } }
-                                            Chip { label: "Spend"; selected: root.ledger-filter == 2; clicked => { root.ledger-filter = 2; root.select-changed("ledger-filter", 2); } }
+                                            Chip { label: "Run spend"; selected: root.ledger-filter == 2; clicked => { root.ledger-filter = 2; root.select-changed("ledger-filter", 2); } }
                                             Chip { label: "Admin grant"; selected: root.ledger-filter == 3; clicked => { root.ledger-filter = 3; root.select-changed("ledger-filter", 3); } }
                                             Chip { label: "Admin deduction"; selected: root.ledger-filter == 4; clicked => { root.ledger-filter = 4; root.select-changed("ledger-filter", 4); } }
                                             Chip { label: "Request approved"; selected: root.ledger-filter == 5; clicked => { root.ledger-filter = 5; root.select-changed("ledger-filter", 5); } }
@@ -1565,7 +1573,7 @@ export component AppWindow inherits Window {
                                         Badge { label: "Current plan: " + root.user-tier; tone: "accent"; }
                                     }
                                 }
-                                Banner { text: "A subscription payment buys software access only — never USDT, never USDT and never credits. Access is granted only after independent payment verification (signed provider webhook matched to your invoice). We will never ask for a seed phrase or private key." + (root.test-double ? " No payment processor is connected in this local build, so no real receiving address exists and no real payment can be made." : ""); tone: "info"; }
+                                Banner { text: "A subscription payment buys software access only — never real USDT and never credits. Access is granted only after independent payment verification (signed provider webhook matched to your invoice). We will never ask for a seed phrase or private key." + (root.test-double ? " No payment processor is connected in this local build, so no real receiving address exists and no real payment can be made." : ""); tone: "info"; }
                                 if !root.payments-enabled: Banner { text: "Crypto payments are currently disabled by the administrator."; tone: "warning"; }
                                 HorizontalLayout {
                                     spacing: 8px;
@@ -1610,7 +1618,7 @@ export component AppWindow inherits Window {
                                                 TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 150px; }
                                                 TText { text: row.subtitle; horizontal-stretch: 1; font-size: 13px; }
                                                 Badge { label: row.badge; }
-                                                if row.flag: Badge { label: "test"; tone: "warning"; }
+                                                if row.flag: Badge { label: "Test invoice"; tone: "warning"; }
                                                 TText { text: row.value; font-weight: 600; }
                                             }
                                             HorizontalLayout {
@@ -1703,7 +1711,7 @@ export component AppWindow inherits Window {
                                     VerticalLayout {
                                         padding: 20px;
                                         spacing: 10px;
-                                        CardTitle { text: "credit grants"; }
+                                        CardTitle { text: "Credit grants"; }
                                         Muted { text: "Fictional credits added to your wallet"; }
                                         if root.grant-rows.length == 0: EmptyState { title: "No grants yet"; body: "Welcome grants, approved requests and admin grants appear here."; }
                                         for row in root.grant-rows: HorizontalLayout {
@@ -1728,7 +1736,7 @@ export component AppWindow inherits Window {
                                             TText { text: row.value; font-weight: 600; horizontal-stretch: 1; }
                                             Badge { label: row.badge; tone: "accent"; }
                                             Badge { label: row.meta; }
-                                            if row.flag: Badge { label: "test"; tone: "warning"; }
+                                            if row.flag: Badge { label: "Test invoice"; tone: "warning"; }
                                             Muted { text: row.detail; }
                                         }
                                     }
@@ -1779,7 +1787,7 @@ export component AppWindow inherits Window {
 
                             if root.route == "docs": VerticalLayout {
                                 spacing: 16px;
-                                PageHeader { title: "Documentation"; subtitle: "How the, testnet mode, credits and payments work."; }
+                                PageHeader { title: "Documentation"; subtitle: "How Local Mode, testnet mode, credits and payments work."; }
                                 TInput { text <=> root.docs-search; placeholder: "Search documentation…"; label: "Search documentation"; width: 420px; edited(value) => { root.input-changed("docs-search", value); } }
                                 if root.doc-rows.length == 0: Card { EmptyState { title: "No matching topics"; body: "Try a different search term."; } }
                                 for row[index] in root.doc-rows: Card {
@@ -1856,7 +1864,7 @@ export component AppWindow inherits Window {
                                         spacing: 10px;
                                         CardTitle { text: "Appearance"; }
                                         Muted { text: "Operating-system preference"; }
-                                        Muted { text: "TetherLab uses the extracted light-first design and automatically follows your operating system dark-mode preference. There is no manual theme switch in this design."; }
+                                        Muted { text: "TetherLab uses a light-first design and automatically follows your operating system dark-mode preference. There is no manual theme switch in this design."; }
                                     }
                                 }
                             }
@@ -1873,6 +1881,7 @@ export component AppWindow inherits Window {
                                         Muted { text: root.support-note; }
                                         Field { label: "Subject"; TInput { text <=> root.support-subject; label: "Subject"; placeholder: "What do you need help with?"; } }
                                         Field { label: "Message"; TInput { text <=> root.support-message; label: "Message"; placeholder: "Describe the issue. Never include passwords, seed phrases or private keys."; multiline: true; } }
+                                        if root.support-error != "": Banner { text: root.support-error; tone: "error"; }
                                         HorizontalLayout { alignment: start; TButton { label: "Compose email"; variant: "primary"; clicked => { root.action("support-compose", ""); } } }
                                     }
                                 }
@@ -1907,7 +1916,7 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 spacing: 12px;
                                 TText { text: root.app-name; font-family: "Space Grotesk"; font-weight: 700; }
-                                Muted { text: "Educational USDT. USDT and credits are fictional, nonredeemable, and never touch a blockchain."; }
+                                Muted { text: "Educational USDT platform. USDT and credits are fictional, nonredeemable, and never touch a blockchain."; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
@@ -2174,7 +2183,7 @@ export component AppWindow inherits Window {
         if root.confirm-open: Rectangle {
             background: #0f172a66;
             accessible-role: AccessibleRole.groupbox;
-            accessible-label: "Confirm local";
+            accessible-label: "Confirm local run";
             accessible-description: root.confirm-title + ". " + root.confirm-body;
             TouchArea { accessible-role: none; clicked => { if (!root.confirm-busy) { root.confirm-open = false; } } }
             FocusScope {
@@ -2208,11 +2217,12 @@ export component AppWindow inherits Window {
                         padding: 22px;
                         spacing: 14px;
                         HorizontalLayout {
-                            CardTitle { text: "Confirm local"; horizontal-stretch: 1; }
+                            CardTitle { text: "Confirm local run"; horizontal-stretch: 1; }
                             confirm-close := IconButton { label: "Close confirmation"; focus-id: "modal-confirm-close"; in-modal: true; enabled: !root.confirm-busy; glyph: "×"; clicked => { root.confirm-open = false; } }
                         }
                         Muted { text: root.confirm-title; }
                         Muted { text: root.confirm-body; font-size: 14px; }
+                        if root.maintenance != "": Banner { text: "Maintenance mode: " + root.maintenance; tone: "error"; }
                         Banner { text: "This runs entirely locally on the server. No blockchain transaction is created, no hash is generated, and the amount is fictional educational value."; tone: "info"; }
                         HorizontalLayout {
                             spacing: 10px;
@@ -2220,7 +2230,7 @@ export component AppWindow inherits Window {
                             // Safe default: initial focus is Cancel, not the
                             // credit-spending action.
                             confirm-cancel := TButton { label: "Cancel"; focus-id: "modal-confirm-cancel"; in-modal: true; enabled: !root.confirm-busy; clicked => { root.confirm-open = false; } init => { self.focus-control(); } }
-                            confirm-run := TButton { label: "Run"; focus-id: "modal-confirm-run"; in-modal: true; variant: "primary"; loading: root.confirm-busy; clicked => { root.action("confirm-run", ""); } }
+                            confirm-run := TButton { label: root.maintenance != "" ? "Maintenance" : "Run"; focus-id: "modal-confirm-run"; in-modal: true; variant: "primary"; enabled: root.maintenance == ""; loading: root.confirm-busy; clicked => { root.action("confirm-run", ""); } }
                         }
                     }
                 }
@@ -2231,7 +2241,7 @@ export component AppWindow inherits Window {
             background: #0f172a66;
             accessible-role: AccessibleRole.groupbox;
             accessible-label: "Request credits";
-            accessible-description: "Fictional credits for local only";
+            accessible-description: "Fictional credits for Local Mode only";
             TouchArea { accessible-role: none; clicked => { if (!root.credit-busy) { root.credit-open = false; } } }
             FocusScope {
                 focus-on-tab-navigation: false;
@@ -2272,7 +2282,7 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                                 spacing: 4px;
                                 CardTitle { text: "Request credits"; }
-                                Muted { text: "Fictional credits for local only"; }
+                                Muted { text: "Fictional credits for Local Mode only"; }
                             }
                             credit-close := IconButton { label: "Close credit request"; focus-id: "modal-credit-close"; in-modal: true; enabled: !root.credit-busy; glyph: "×"; clicked => { root.credit-open = false; } }
                         }

@@ -297,14 +297,7 @@ fn apply_user(app: &AppWindow) {
                 }
                 .into(),
             );
-            let initials: String = user
-                .full_name
-                .split_whitespace()
-                .take(2)
-                .filter_map(|part| part.chars().next())
-                .collect::<String>()
-                .to_uppercase();
-            app.set_initials(initials.into());
+            app.set_initials(avatar_initials(&user.full_name).into());
             app.set_settings_name(user.full_name.clone().into());
             app.set_settings_badges(
                 format!(
@@ -345,9 +338,9 @@ fn apply_user(app: &AppWindow) {
 
 const DOCS: [(&str, &str, &str); 7] = [
     ("What TETHERLAB is (and is not)",
-     "TETHERLAB is an educational for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
+     "TETHERLAB is an educational tool for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
      "USDT and credits are fictional values with no cash value. They cannot be withdrawn, transferred to a wallet, or exchanged for real assets."),
-    ("Local mode",
+    ("Local Mode",
      "Local runs happen entirely on the TETHERLAB server. Starting a package debits fictional credits atomically and produces an educational step log explaining the fee and confirmation model of that network.",
      "A reference (TL-…) is an internal ID. It is not a blockchain transaction hash, and no block confirmation exists for it. Any product claiming otherwise is misleading you."),
     ("Testnet mode",
@@ -355,7 +348,7 @@ const DOCS: [(&str, &str, &str); 7] = [
      "There is no official Tether USDT contract on Sepolia or BSC testnet — tokens labelled USDT there are third-party mocks. TRON provides a test token on Shasta; it is not Tether-issued. Transaction broadcast is unavailable in this build, and TETHERLAB will never ask for your seed phrase or private key."),
     ("Credits",
      "Credits gate packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
-     "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the."),
+     "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the app."),
     ("Crypto subscription payments",
      "Cryptocurrency is the only external payment method, and it buys software access only. An invoice is created per plan and network, expires after 30 minutes, and access is granted only after independent verification — a signed provider webhook matched against the invoice amount, currency and reference.",
      "Manual admin review can reject or mark an invoice refunded; it can never grant access. When the labelled test-double provider is configured, no payment processor is connected, invoices are clearly labelled as test-double records, and no real receiving address exists."),
@@ -363,7 +356,7 @@ const DOCS: [(&str, &str, &str); 7] = [
      "Never enter a seed phrase or private key into any app, support chat or website claiming to 'verify' your wallet. Legitimate software never needs them.",
      "Check the network before any real transfer: sending ERC20 USDT to a TRC20 address (or the reverse) on mainnet can permanently lose funds. Practising that distinction is exactly what this is for."),
     ("Keyboard shortcuts",
-     "Ctrl+K opens and closes page search (arrow keys choose, Enter opens). Ctrl+1 Overview, Ctrl+2, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels. Shortcuts do not fire while you are typing in a text field.",
+     "Ctrl+K opens and closes page search (arrow keys choose, Enter opens). Ctrl+1 Overview, Ctrl+2 USDT, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels. Shortcuts do not fire while you are typing in a text field.",
      ""),
 ];
 
@@ -615,8 +608,8 @@ pub fn load_route(app: &AppWindow) {
                                             &n.network,
                                             "",
                                             &format!(
-                                                "{} runs · {}",
-                                                n.runs,
+                                                "{} · {}",
+                                                pluralize(n.runs, "run"),
                                                 simulated(n.simulated_volume)
                                             ),
                                             "",
@@ -723,6 +716,13 @@ pub fn load_route(app: &AppWindow) {
                     app.set_page_loading(false);
                     let balance = wallet.map(|w| w.wallet.demo_credit_balance).unwrap_or(0.0);
                     let enabled = state().lock().unwrap().flags().simulator_enabled;
+                    let maintenance = state()
+                        .lock()
+                        .unwrap()
+                        .config
+                        .as_ref()
+                        .map(|c| c.settings.maintenance_mode)
+                        .unwrap_or(false);
                     {
                         let st = state();
                         let mut guard = st.lock().unwrap();
@@ -753,14 +753,19 @@ pub fn load_route(app: &AppWindow) {
                                             &p.network.to_uppercase(),
                                             &format_number(p.simulated_usdt_amount),
                                             &format_number(p.demo_credit_cost),
-                                            if !enabled {
-                                                "Disabled"
+                                            &if maintenance {
+                                                "Maintenance".to_owned()
+                                            } else if !enabled {
+                                                "Disabled".to_owned()
                                             } else if !affordable {
-                                                "Insufficient credits"
+                                                format!(
+                                                    "Need {} more credits",
+                                                    format_number(p.demo_credit_cost - balance)
+                                                )
                                             } else {
-                                                "Start"
+                                                "Start".to_owned()
                                             },
-                                            enabled && affordable,
+                                            enabled && affordable && !maintenance,
                                             0.0,
                                         )
                                     })
@@ -880,7 +885,7 @@ pub fn load_route(app: &AppWindow) {
                                             &entry.reason,
                                             "",
                                             &format_number(entry.balance_after),
-                                            &status_label(&entry.entry_type),
+                                            &ledger_entry_label(&entry.entry_type),
                                             &format!(
                                                 "{}{}",
                                                 if entry.amount >= 0.0 { "+" } else { "" },
@@ -945,6 +950,7 @@ pub fn load_route(app: &AppWindow) {
                             items
                                 .items
                                 .into_iter()
+                                .filter(|plan| plan.active)
                                 .map(|plan| {
                                     row(
                                         &plan.id,
@@ -985,7 +991,7 @@ pub fn load_route(app: &AppWindow) {
                                             ),
                                             &format!(
                                                 "Verification: {} · Expires {}",
-                                                status_label(&invoice.verification),
+                                                verification_label(&invoice.verification),
                                                 format_date(&invoice.expires_at)
                                             ),
                                             &status_label(&invoice.status),
@@ -1095,7 +1101,7 @@ pub fn load_route(app: &AppWindow) {
                                         &entry.reason,
                                         "",
                                         "",
-                                        &status_label(&entry.entry_type),
+                                        &ledger_entry_label(&entry.entry_type),
                                         &format!("+{}", credits(entry.amount)),
                                         &format_date(&entry.created_at),
                                         "",
@@ -1657,7 +1663,7 @@ fn open_simulation(app: &AppWindow, id: &str) {
             .into(),
         );
         app.set_drawer_details(format!(
-            "Package: {}\nDemo amount: {}\nDemo credits spent: {}\nReference (not a tx hash): {}\nCreated: {}",
+            "Package: {}\nAmount: {}\nCredits spent: {}\nReference (not a tx hash): {}\nCreated: {}",
             run.product_name,
             simulated(run.simulated_usdt_amount),
             credits(run.demo_credits_spent),
@@ -1823,7 +1829,7 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 app.set_confirm_title(product.name.clone().into());
                 app.set_confirm_body(
                     format!(
-                        "{} · {}\nDemo amount: {}\nDemo credit cost: {}\nBalance after: {}",
+                        "{} · {}\nAmount: {}\nCredit cost: {}\nBalance after: {}",
                         "LOCAL · fictional",
                         product.network.to_uppercase(),
                         simulated(product.simulated_usdt_amount),
@@ -1869,9 +1875,9 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                             toast(
                                 &app,
                                 "success",
-                                "Completed",
+                                "Local run finished",
                                 &format!(
-                                    "{} processed in local. New balance: {}.",
+                                    "{} processed in Local Mode. New balance: {}.",
                                     simulated(envelope.run.simulated_usdt_amount),
                                     credits(envelope.wallet.demo_credit_balance)
                                 ),
@@ -1959,10 +1965,21 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 let weak = app.as_weak();
                 spawn(async move {
                     let result = api.simulate_verified_test_webhook(&invoice_id).await;
+                    // The webhook may have upgraded the plan: refetch the
+                    // current user so "Current plan" does not stay stale.
+                    let me = if result.is_ok() {
+                        api.me().await.ok()
+                    } else {
+                        None
+                    };
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         app.set_busy_id("".into());
                         match result {
                             Ok(_) => {
+                                if let Some(envelope) = me {
+                                    state().lock().unwrap().user = Some(envelope.user);
+                                    apply_user(&app);
+                                }
                                 toast(&app, "success", "Test payment verified",
                                     "Signed test webhook processed through the real verification path. This was not a real payment.");
                                 refresh(&app);
@@ -2106,7 +2123,11 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                             // the local session. Return to sign-in.
                             app.set_settings_current("".into());
                             app.set_settings_new("".into());
-                            end_local_session(&app, Some("Password changed. Sign in again."));
+                            toast(&app, "success", "Password changed - sign in again", "");
+                            end_local_session(
+                                &app,
+                                Some("Password changed - sign in again with your new password."),
+                            );
                         }
                         Err(error) => {
                             toast(&app, "error", "Password change failed", &error.message)
@@ -2118,9 +2139,14 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
         "support-compose" => {
             let subject = app.get_support_subject().to_string();
             let message = app.get_support_message().to_string();
-            if let Err(error) = validate_support(&subject, &message) {
-                toast(app, "error", "Add more detail", &error);
+            if subject.trim().is_empty() {
+                app.set_support_error("Enter a subject before composing your email.".into());
+            } else if message.trim().is_empty() {
+                app.set_support_error("Enter a message before composing your email.".into());
+            } else if let Err(error) = validate_support(&subject, &message) {
+                app.set_support_error(error.into());
             } else {
+                app.set_support_error("".into());
                 // Preserve existing blocked-opener behaviour/copy.
                 toast(app, "warning", "Mail client unavailable",
                     "External links are blocked in this build until an opener permission is separately approved.");
@@ -2292,7 +2318,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
     app.set_unread(2);
     app.set_user_name("User".into());
     app.set_user_email("user@tetherlab.local".into());
-    app.set_user_status("active".into());
+    app.set_user_status("Active".into());
     app.set_user_tier("Free".into());
     app.set_initials("DU".into());
     app.set_version("0.1.0".into());
@@ -2591,7 +2617,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
     app.set_settings_name("User".into());
     app.set_settings_badges(
         format!(
-            "active · Email not verified · {} · Free plan",
+            "Active · Email not verified · {} · Free plan",
             dev_strings::LOCAL_AUTH_LABEL
         )
         .into(),

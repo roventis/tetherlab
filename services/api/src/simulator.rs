@@ -52,7 +52,7 @@ pub fn educational_steps(product: &Product) -> Vec<SimulationStep> {
         SimulationStep {
             label: "Completed".into(),
             detail:
-                "Local finished. Nothing was broadcast to any network; there is no transaction hash."
+                "Local run finished. Nothing was broadcast to any network; there is no transaction hash."
                     .into(),
             at_offset_ms: 1400,
         },

@@ -115,6 +115,11 @@ export type CreditRequestStatus = "pending" | "approved" | "rejected";
 export interface CreditRequest {
   id: string;
   user_id: string;
+  /** Requester identity, when the API provides it (admin listing). */
+  user_name?: string | null;
+  user_email?: string | null;
+  requester_name?: string | null;
+  requester_email?: string | null;
   amount: number;
   reason: string;
   status: CreditRequestStatus;

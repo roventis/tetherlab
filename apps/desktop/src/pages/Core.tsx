@@ -10,7 +10,7 @@ import {
 } from "../components/ui";
 import {
   formatDate, formatDateOnly, formatDemoCredits, formatNumber,
-  formatSimulatedUsdt, newIdempotencyKey, type Product, type SimulationRun,
+  formatSimulatedUsdt, newIdempotencyKey, pluralize, type Product, type SimulationRun,
 } from "@tetherlab/shared";
 import { errorMessage, useApp, useAsync } from "../lib/core";
 import { ModeBadge, NetworkBadge, StatusBadge } from "../components/Shell";
@@ -79,7 +79,8 @@ export function SimulationDrawer({
 /* ---------------- Overview ---------------- */
 
 export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => void }) {
-  const { api, user, refreshTick } = useApp();
+  const { api, user, config, refreshTick } = useApp();
+  const maintenance = config?.settings.maintenance_mode ?? false;
   const [range, setRange] = useState<"daily" | "weekly" | "monthly">("daily");
   const [selected, setSelected] = useState<SimulationRun | null>(null);
   const { data, error, loading, reload } = useAsync(
@@ -112,15 +113,26 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
           </p>
         </div>
         {data.contains_demonstration_data && (
-          <Badge tone="warning">Contains labelled data</Badge>
+          <Badge tone="warning">Contains labelled records</Badge>
         )}
         <div className="ml-auto flex gap-2">
           <Button onClick={() => navigate("wallet")}><Wallet size={15} /> Wallet</Button>
-          <Button variant="primary" onClick={() => navigate("simulator")}>
-            <Play size={15} /> Start
+          <Button
+            variant="primary"
+            disabled={maintenance}
+            aria-describedby={maintenance ? "overview-maintenance" : undefined}
+            onClick={() => navigate("simulator")}
+          >
+            <Play size={15} /> {maintenance ? "Maintenance" : "Start"}
           </Button>
         </div>
       </div>
+
+      {maintenance && (
+        <p id="overview-maintenance" role="alert" className="rounded-lg border border-border bg-surface-elevated px-4 py-3 text-sm text-error">
+          Maintenance mode: {config?.settings.maintenance_message || "Runs are temporarily unavailable."}
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         <Stat
@@ -132,7 +144,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
         <Stat
           label="Runs"
           value={formatNumber(data.total_simulation_runs)}
-          sub="Local only"
+          sub="Local Mode only"
           icon={<Activity size={16} />}
         />
         <Stat
@@ -193,7 +205,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
                   <div className="mb-1.5 flex items-center justify-between text-sm">
                     <NetworkBadge network={n.network} />
                     <span className="font-mono text-text-secondary">
-                      {n.runs} runs · {formatNumber(n.simulated_volume)}
+                      {pluralize(n.runs, "run")} · {formatNumber(n.simulated_volume)}
                     </span>
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-surface-elevated">
@@ -231,7 +243,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
             rowKey={(r) => r.id}
             onRowClick={setSelected}
             emptyTitle="No runs yet"
-            emptyBody="Run your first from USDT."
+            emptyBody="Run your first package from the USDT page."
           />
         </Card>
 
@@ -283,6 +295,8 @@ export function SimulatorPage() {
   const wallet = useAsync(() => api.wallet(), [refreshTick]);
   const balance = wallet.data?.wallet.demo_credit_balance ?? 0;
   const simulatorEnabled = config?.settings.feature_flags.simulator_enabled ?? true;
+  const maintenance = config?.settings.maintenance_mode ?? false;
+  const runsBlocked = !simulatorEnabled || maintenance;
 
   async function run(product: Product) {
     setRunning(true);
@@ -292,8 +306,8 @@ export function SimulatorPage() {
       idempotencyRef.current = "";
       setConfirming(null);
       setResult(res.run);
-      toast("success", "Completed",
-        `${formatSimulatedUsdt(res.run.simulated_usdt_amount)} processed in local. New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)}.`);
+      toast("success", "Local run finished",
+        `${formatSimulatedUsdt(res.run.simulated_usdt_amount)} processed in Local Mode. New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)}.`);
       refresh();
     } catch (e) {
       toast("error", "Failed", errorMessage(e));
@@ -317,7 +331,12 @@ export function SimulatorPage() {
         </div>
       </div>
 
-      {!simulatorEnabled && (
+      {maintenance && (
+        <div role="alert" className="rounded-lg border border-border bg-surface-elevated px-4 py-3 text-sm text-error">
+          Maintenance mode: {config?.settings.maintenance_message || "Runs are temporarily unavailable."} You can browse packages, but starting a run is disabled until maintenance ends.
+        </div>
+      )}
+      {!simulatorEnabled && !maintenance && (
         <div className="rounded-lg border border-border bg-surface-elevated px-4 py-3 text-sm text-warning">
           Currently disabled by the administrator. You can browse packages, but runs are blocked server-side.
         </div>
@@ -392,11 +411,17 @@ export function SimulatorPage() {
                   <Button
                     variant="primary"
                     className="mt-4 w-full"
-                    disabled={!affordable || !simulatorEnabled}
+                    disabled={!affordable || runsBlocked}
                     onClick={() => { idempotencyRef.current = ""; setConfirming(p); }}
                   >
                     <Play size={15} />
-                    {!simulatorEnabled ? "Disabled" : affordable ? "Start" : "Insufficient credits"}
+                    {maintenance
+                      ? "Maintenance"
+                      : !simulatorEnabled
+                        ? "Disabled"
+                        : affordable
+                          ? "Start"
+                          : `Need ${formatNumber(p.demo_credit_cost - balance)} more credits`}
                   </Button>
                 </Card>
               );
@@ -411,7 +436,7 @@ export function SimulatorPage() {
       )}
 
       {confirming && (
-        <Modal title="Confirm local" subtitle={confirming.name} onClose={() => setConfirming(null)}>
+        <Modal title="Confirm local run" subtitle={confirming.name} onClose={() => setConfirming(null)}>
           <div className="space-y-4 text-sm">
             <div className="flex gap-2">
               <ModeBadge mode="local_simulation" />
@@ -436,8 +461,8 @@ export function SimulatorPage() {
             </p>
             <div className="flex justify-end gap-2">
               <Button onClick={() => setConfirming(null)}>Cancel</Button>
-              <Button variant="primary" loading={running} onClick={() => void run(confirming)}>
-                Run
+              <Button variant="primary" loading={running} disabled={runsBlocked} onClick={() => void run(confirming)}>
+                {maintenance ? "Maintenance" : "Run"}
               </Button>
             </div>
           </div>

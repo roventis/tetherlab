@@ -93,7 +93,55 @@ pub fn format_date_only(value: &str) -> String {
 }
 
 pub fn status_label(status: &str) -> String {
-    status.replace('_', " ")
+    let label = status.replace('_', " ");
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => label,
+    }
+}
+
+/// Friendly display label for a wallet ledger entry type.
+pub fn ledger_entry_label(entry_type: &str) -> String {
+    match entry_type {
+        "welcome_grant" => "Welcome grant".to_owned(),
+        "simulation_spend" => "Run spend".to_owned(),
+        "admin_grant" => "Admin grant".to_owned(),
+        "admin_deduct" => "Admin deduction".to_owned(),
+        "credit_request_approved" => "Request approved".to_owned(),
+        "refund_simulation" => "Run refund".to_owned(),
+        other => status_label(other),
+    }
+}
+
+/// Clean display label for an invoice verification state.
+pub fn verification_label(verification: &str) -> String {
+    match verification {
+        "unverified" => "Unverified".to_owned(),
+        "webhook_verified" => "Webhook verified".to_owned(),
+        "provider_requeried" => "Provider re-verified".to_owned(),
+        other => status_label(other),
+    }
+}
+
+/// Avatar initials: first letter of up to two name parts, letters only
+/// (a part starting with punctuation, e.g. "(data)", contributes nothing).
+pub fn avatar_initials(full_name: &str) -> String {
+    full_name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next().filter(|c| c.is_alphabetic()))
+        .take(2)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+/// "1 run" / "2 runs" style pluralisation.
+pub fn pluralize(count: i64, singular: &str) -> String {
+    if count == 1 {
+        format!("{count} {singular}")
+    } else {
+        format!("{count} {singular}s")
+    }
 }
 
 pub fn network_label(network: &str) -> &'static str {
@@ -117,5 +165,18 @@ mod tests {
         assert_eq!(credits(270.0), "270 credits");
         assert_eq!(format_date_only("2026-12-05"), "05 Dec 2026");
         assert_eq!(format_date("not-a-date"), "not-a-date");
+    }
+
+    #[test]
+    fn friendly_labels_initials_and_pluralize() {
+        assert_eq!(ledger_entry_label("simulation_spend"), "Run spend");
+        assert_eq!(ledger_entry_label("admin_deduct"), "Admin deduction");
+        assert_eq!(ledger_entry_label("refund_simulation"), "Run refund");
+        assert_eq!(verification_label("unverified"), "Unverified");
+        assert_eq!(verification_label("webhook_verified"), "Webhook verified");
+        assert_eq!(avatar_initials("User (data)"), "U");
+        assert_eq!(avatar_initials("Ada Lovelace Byron"), "AL");
+        assert_eq!(pluralize(1, "run"), "1 run");
+        assert_eq!(pluralize(2, "run"), "2 runs");
     }
 }
