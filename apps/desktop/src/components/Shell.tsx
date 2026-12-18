@@ -71,7 +71,6 @@ export function Shell({ route, navigate, unread, children }: {
     () => ROUTES.filter((item) => item.label.toLowerCase().includes(paletteQuery.trim().toLowerCase())),
     [paletteQuery],
   );
-  const active = ROUTES.find((item) => item.id === route.id) ?? ROUTES[0]!;
   const banner = config?.settings.announcement_banner;
   const maintenance = config?.settings.maintenance_mode;
   const appName = config?.settings.app_name ?? "TETHERLAB";
@@ -139,10 +138,6 @@ export function Shell({ route, navigate, unread, children }: {
       <main key={route.id ?? "not-found"} className="flex-1">
         <AccountLayout navigation={(
           <div className="space-y-4">
-            <div className="hidden lg:block">
-              <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">TetherLab / {active.label}</p>
-              <p className="mt-2 text-sm text-text-secondary">Fictional local, read-only testnet education.</p>
-            </div>
             <div className="hidden lg:block"><AdapterSidebarNavigation route={route} navigate={navigate} variant="account" ariaLabel="TetherLab sections" /></div>
             <div className="hidden rounded-lg border border-border bg-surface lg:block">{accountFooter}</div>
           </div>

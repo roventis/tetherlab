@@ -761,13 +761,15 @@ export function AdminLayout({
 }) {
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-        <div>
-          {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
-          {identity ? <p className="text-xs text-text-secondary">{identity}</p> : null}
+      {eyebrow || identity || badge ? (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+          <div>
+            {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
+            {identity ? <p className="text-xs text-text-secondary">{identity}</p> : null}
+          </div>
+          {badge}
         </div>
-        {badge}
-      </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-5">
         <aside className="lg:col-span-1">{navigation}</aside>
         <div className="lg:col-span-4">{children}</div>

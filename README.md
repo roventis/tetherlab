@@ -32,11 +32,11 @@ read-only testnet configuration, and security treated as a feature.
 
 | Website — Overview | Website — USDT |
 | --- | --- |
-| ![Website overview](docs/screenshots/website-02-overview-v3.png) | ![Website USDT page](docs/screenshots/website-03-usdt-v3.png) |
+| ![Website overview](docs/screenshots/website-02-overview-v4.png) | ![Website USDT page](docs/screenshots/website-03-usdt-v4.png) |
 
 | Native software — Overview | Website — Sign in |
 | --- | --- |
-| ![Native overview](docs/screenshots/software-02-native-overview-v3.png) | ![Website sign in](docs/screenshots/website-01-login-v3.png) |
+| ![Native overview](docs/screenshots/software-02-native-overview-v4.png) | ![Website sign in](docs/screenshots/website-01-login-v4.png) |
 
 ## Features
 

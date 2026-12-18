@@ -2241,11 +2241,6 @@ pub fn configure(app: &AppWindow) {
     app.set_config_error_hint(dev_strings::CONFIG_ERROR_HINT.into());
     app.set_support_note(dev_strings::SUPPORT_LOCAL_NOTE.into());
     app.set_version_fallback(dev_strings::VERSION_FALLBACK.into());
-    app.set_renderer_label(
-        std::env::var("SLINT_BACKEND")
-            .unwrap_or_else(|_| "winit · FemtoVG/OpenGL (software fallback)".into())
-            .into(),
-    );
     let weak = app.as_weak();
     app.on_action(move |action, value| {
         if let Some(app) = weak.upgrade() {

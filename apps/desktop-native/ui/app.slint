@@ -701,7 +701,6 @@ export component AppWindow inherits Window {
     in property <string> banner: "";
     in property <string> maintenance: "";
     in property <string> config-error: "";
-    in property <string> renderer-label: "";
     // Development-only surfaces: `dev-tools` is true only in debug builds or
     // with the explicit default-off `dev-tools` cargo feature. The seeded
     // account strings are supplied by Rust from cfg-gated constants, so a
@@ -925,8 +924,9 @@ export component AppWindow inherits Window {
             y: 0px;
             width: parent.width;
             height: parent.height;
-            // Custom title bar
-            Rectangle {
+            // Single header (booting / signed-out): logo, drag region, window controls.
+            // Signed-in state uses the merged application header below instead.
+            if root.booting || !root.signed-in: Rectangle {
                 height: 44px;
                 background: Theme.surface;
                 accessible-role: AccessibleRole.window-title-bar;
@@ -952,13 +952,12 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    if root.renderer-label != "": Text { text: root.renderer-label; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 10px; vertical-alignment: center; }
                     IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
                     IconButton { label: "Maximize or restore"; focus-id: "titlebar-maximize"; glyph: "□"; clicked => { root.toggle-maximize-window(); } }
                     IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
                 }
             }
-            Rectangle { height: 1px; background: Theme.border; }
+            if root.booting || !root.signed-in: Rectangle { height: 1px; background: Theme.border; }
 
             if root.booting: VerticalLayout {
                 vertical-stretch: 1;
@@ -978,14 +977,7 @@ export component AppWindow inherits Window {
                     spacing: 24px;
                     alignment: start;
                     HorizontalLayout {
-                        spacing: 12px;
-                        Rectangle { width: 36px; height: 36px; border-radius: 8px; background: Theme.accent; Text { text: "₮"; color: #ffffff; font-family: "Space Grotesk"; font-size: 19px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; } }
-                        VerticalLayout {
-                            alignment: center;
-                            TText { text: "TETHERLAB"; font-family: "Space Grotesk"; font-weight: 700; }
-                            Muted { text: "Educational USDT"; font-size: 12px; }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
+                        alignment: end;
                         Badge { label: root.auth-mode-label; tone: root.firebase-mode ? "accent" : "warning"; }
                     }
                     HorizontalLayout {
@@ -1084,7 +1076,7 @@ export component AppWindow inherits Window {
                         height: 62px;
                         y: 0px;
                         padding-left: 18px;
-                        padding-right: 18px;
+                        padding-right: 6px;
                         spacing: 10px;
                         if root.width < 1100px: IconButton { label: "Open navigation"; focus-id: "header-open-navigation"; glyph: "☰"; clicked => { root.mobile-open = true; } }
                         FocusableRow {
@@ -1112,7 +1104,7 @@ export component AppWindow inherits Window {
                             TButton { label: "Wallet"; a11y-label: root.route == "wallet" ? "Wallet, current page" : "Wallet"; focus-id: "header-nav-wallet"; variant: root.route == "wallet" ? "primary" : "ghost"; clicked => { root.action("navigate", "wallet"); } }
                             TButton { label: "Crypto Payments"; a11y-label: root.route == "payments" ? "Crypto Payments, current page" : "Crypto Payments"; focus-id: "header-nav-crypto-payments"; variant: root.route == "payments" ? "primary" : "ghost"; clicked => { root.action("navigate", "payments"); } }
                         }
-                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle { horizontal-stretch: 1; WindowMoveArea { } }
                         if root.width >= 1280px: Badge { label: "LOCAL · fictional"; tone: "info"; }
                         HorizontalLayout {
                             spacing: 6px;
@@ -1133,6 +1125,9 @@ export component AppWindow inherits Window {
                             width: 38px; height: 38px; y: 12px; border-radius: 19px; background: Theme.elevated; border-width: 1px; border-color: Theme.border;
                             Text { text: root.initials; color: Theme.text; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
                         }
+                        IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
+                        IconButton { label: "Maximize or restore"; focus-id: "titlebar-maximize"; glyph: "□"; clicked => { root.toggle-maximize-window(); } }
+                        IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
@@ -1149,8 +1144,6 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             padding: 16px;
                             spacing: 12px;
-                            Muted { text: "TetherLab"; font-family: "JetBrains Mono"; font-size: 11px; font-weight: 600; }
-                            Muted { text: "Fictional local, read-only testnet education."; font-size: 12px; }
                             Card {
                                 VerticalLayout {
                                     padding: 8px;

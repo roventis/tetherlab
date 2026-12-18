@@ -232,9 +232,6 @@ export function App() {
 
       <main key={route} className="flex-1">
         <AdminLayout
-          eyebrow="TETHERLAB Admin"
-          identity={active ? `${active.label} · Server-enforced RBAC and audit logging` : "Unknown route · Server-enforced RBAC and audit logging"}
-          badge={<Badge tone={connected ? "accent" : "danger"}>{connected ? "Connected to API" : "API offline"}</Badge>}
           navigation={(
             <div className="hidden lg:block">
               {identityCard}
