@@ -69,7 +69,7 @@ service cloud.firestore {
       allow write: if false;
     }
     match /simulationRuns/{runId} {
-      // Local demo records only. Testnet records live separately.
+      // Local records only. Testnet records live separately.
       allow read: if isAdmin() || (signedIn() && resource.data.user_id == request.auth.uid);
       allow write: if false;
     }

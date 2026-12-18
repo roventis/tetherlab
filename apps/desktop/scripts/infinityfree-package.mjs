@@ -3,7 +3,7 @@
  * Phase 6E InfinityFree packaging for the TETHERLAB website (apps/desktop).
  *
  * Builds the production bundle, scans it for material that must never ship
- * (loopback API URLs, seeded dev credentials, test-payment demo,
+ * (loopback API URLs, seeded dev credentials, test-payment,
  * private keys / client secrets), and writes a sha256 manifest.
  * It performs NO upload. Upload is a manual owner step (see the deploy doc
  * in the Phase 6E evidence folder).

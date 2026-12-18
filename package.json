@@ -1,5 +1,5 @@
 {
-  "description": "TETHERLAB \u2014 educational USDT testnet / local demo desktop software + web admin + Rust API. Local development only.",
+  "description": "TETHERLAB \u2014 educational USDT testnet / local desktop software + web admin + Rust API. Local development only.",
   "engines": {
     "node": ">=20"
   },

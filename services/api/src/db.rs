@@ -61,16 +61,16 @@ fn parse_ts_opt(value: Option<String>) -> DbResult<Option<DateTime<Utc>>> {
     value.as_deref().map(parse_ts).transpose()
 }
 
-/// Demo USDT is stored as integer micro-units (6 dp). Values that
+/// USDT is stored as integer micro-units (6 dp). Values that
 /// are not exactly representable are rejected, never silently rounded.
 pub fn amount_to_micro(amount: f64) -> DbResult<i64> {
     if !amount.is_finite() || amount < 0.0 {
-        return Err(format!("invalid demo amount: {amount}"));
+        return Err(format!("invalid amount: {amount}"));
     }
     let micro = amount * 1_000_000.0;
     if (micro - micro.round()).abs() > 0.001 || micro > i64::MAX as f64 {
         return Err(format!(
-            "demo amount {amount} exceeds 6-decimal precision or range"
+            "amount {amount} exceeds 6-decimal precision or range"
         ));
     }
     Ok(micro.round() as i64)
@@ -1868,7 +1868,7 @@ mod tests {
         assert!(!db1.sse_acquire("c3", "u1", "s1", "browser", 2, 45).unwrap());
         db1.sse_release("c1");
         assert!(db2.sse_acquire("c3", "u1", "s1", "browser", 2, 45).unwrap());
-        // Expired lease is reclaimed (demo crash: no release).
+        // Expired lease is reclaimed (crash: no release).
         {
             let conn = db1.conn.lock().unwrap();
             conn.execute(

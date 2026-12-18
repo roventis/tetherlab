@@ -19,7 +19,7 @@
   off-machine storage. Restore only into a new empty target and verify
   with `db-status`.
 - Fail-closed defaults (Phase 6B): seeded dev accounts and test-payment
-  demo require explicit development/test opt-in and are compiled out
+  require explicit development/test opt-in and are compiled out
   of release builds; webhook verification needs an explicitly configured
   secret (no fallback). First production admin: one-time offline bootstrap
   via `TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +

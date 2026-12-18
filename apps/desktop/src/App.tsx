@@ -26,9 +26,9 @@ export function App() {
           <div className="w-full max-w-md space-y-4 text-center">
             <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-md bg-accent font-mono text-lg font-semibold text-white">₮</div>
             <h1 className="font-display text-3xl font-bold text-text-primary">TETHERLAB</h1>
-            <p className="text-sm text-text-secondary">Educational USDT demo</p>
+            <p className="text-sm text-text-secondary">Educational USDT</p>
             <Skeleton className="h-2 w-full" />
-            <p role="status" className="text-sm text-text-secondary">Loading your local demo workspace…</p>
+            <p role="status" className="text-sm text-text-secondary">Loading your local workspace…</p>
           </div>
         </main>
       </div>

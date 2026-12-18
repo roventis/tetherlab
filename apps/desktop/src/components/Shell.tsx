@@ -32,7 +32,7 @@ export const ROUTES: RouteDef[] = TETHERLAB_SECTIONS.map((section) => ({
 
 export function ModeBadge({ mode }: { mode: "local_simulation" | "testnet" }) {
   return mode === "local_simulation"
-    ? <Badge tone="violet">LOCAL DEMO · fictional</Badge>
+    ? <Badge tone="violet">LOCAL · fictional</Badge>
     : <Badge tone="warning">TESTNET · read-only</Badge>;
 }
 export function StatusBadge({ status }: { status: string }) {
@@ -102,7 +102,7 @@ export function Shell({ route, navigate, unread, children }: {
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent font-mono text-lg font-semibold text-white">₮</span>
             <span className="hidden whitespace-nowrap sm:block">
               <span className="block font-display text-lg font-bold text-text-primary">{appName}</span>
-              <span className="block font-mono text-xs font-semibold uppercase tracking-wider text-accent">Educational demo</span>
+              <span className="block font-mono text-xs font-semibold uppercase tracking-wider text-accent">Educational</span>
             </span>
           </button>
         )}
@@ -141,7 +141,7 @@ export function Shell({ route, navigate, unread, children }: {
           <div className="space-y-4">
             <div className="hidden lg:block">
               <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">TetherLab / {active.label}</p>
-              <p className="mt-2 text-sm text-text-secondary">Fictional local demo and read-only testnet education.</p>
+              <p className="mt-2 text-sm text-text-secondary">Fictional local, read-only testnet education.</p>
             </div>
             <div className="hidden lg:block"><AdapterSidebarNavigation route={route} navigate={navigate} variant="account" ariaLabel="TetherLab sections" /></div>
             <div className="hidden rounded-lg border border-border bg-surface lg:block">{accountFooter}</div>
@@ -153,10 +153,10 @@ export function Shell({ route, navigate, unread, children }: {
 
       <Footer
         brand={<p className="font-display text-lg font-bold text-text-primary">{appName}</p>}
-        description="Educational USDT demo. Demo USDT and demo credits are fictional, nonredeemable, and never touch a blockchain."
+        description="Educational USDT. USDT and credits are fictional, nonredeemable, and never touch a blockchain."
         columns={[
-          { title: "Demo", links: [{ label: "Overview", href: "#/overview" }, { label: "USDT Demo", href: "#/simulator" }, { label: "Networks", href: "#/networks" }] },
-          { title: "Account", links: [{ label: "Demo Wallet", href: "#/wallet" }, { label: "Transactions", href: "#/transactions" }, { label: "Settings", href: "#/settings" }] },
+          { title: "Pages", links: [{ label: "Overview", href: "#/overview" }, { label: "USDT", href: "#/simulator" }, { label: "Networks", href: "#/networks" }] },
+          { title: "Account", links: [{ label: "Wallet", href: "#/wallet" }, { label: "Transactions", href: "#/transactions" }, { label: "Settings", href: "#/settings" }] },
           { title: "Help", links: [{ label: "Documentation", href: "#/docs" }, { label: "Help & Support", href: "#/support" }] },
         ]}
         bottomLeft="Not affiliated with Tether. No real USDT is issued, sold, custodied, or redeemed."

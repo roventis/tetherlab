@@ -91,9 +91,9 @@ export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) 
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Registered users" value={formatNumber(data.total_users)} sub={`${data.active_users} active · ${data.suspended_users} suspended`} icon={<Users size={16} />} />
-        <Stat label="Demo records" value={formatNumber(data.total_simulation_runs)} sub="Local demo only" icon={<Package size={16} />} />
+        <Stat label="Records" value={formatNumber(data.total_simulation_runs)} sub="Local only" icon={<Package size={16} />} />
         <Stat label="Payment invoices" value={formatNumber(data.total_invoices)} sub={`${data.pending_payment_reviews} in confirming state`} icon={<CreditCard size={16} />} />
-        <Stat label="Pending credit requests" value={formatNumber(data.pending_credit_requests)} sub="Fictional demo credits" icon={<Coins size={16} />} />
+        <Stat label="Pending credit requests" value={formatNumber(data.pending_credit_requests)} sub="Fictional credits" icon={<Coins size={16} />} />
         <Stat label="Catalogue products" value={`${data.active_product_count}/${data.product_count}`} sub="Active / total packages" />
         <Stat label="Suspended users" value={formatNumber(data.suspended_users)} sub="Blocked at the API" />
         <Stat label="Active users" value={formatNumber(data.active_users)} sub="Can sign in" />
@@ -221,7 +221,7 @@ export function AdminProducts() {
     <div className="space-y-5">
       <PageTitle
         title="Product catalogue"
-        sub="Six seeded packages, fully remote-configurable. Amounts are fictional demo USDT; costs are fictional demo credits."
+        sub="Six seeded packages, fully remote-configurable. Amounts are fictional USDT; costs are fictional credits."
         action={<Button variant="primary" onClick={openCreate}><Plus size={15} /> Add product</Button>}
       />
       <div className="relative max-w-md">
@@ -251,8 +251,8 @@ export function AdminProducts() {
                 </span>
               ) },
               { key: "network", header: "Network", render: (p) => <NetworkBadge network={p.network} /> },
-              { key: "amount", header: "Demo amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
-              { key: "cost", header: "Demo credit cost", render: (p) => <span className="font-mono">{formatNumber(p.demo_credit_cost)}</span> },
+              { key: "amount", header: "Amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
+              { key: "cost", header: "Credit cost", render: (p) => <span className="font-mono">{formatNumber(p.demo_credit_cost)}</span> },
               { key: "active", header: "Active", render: (p) => (
                 <Toggle label={`Toggle ${p.name}`} checked={p.active} onChange={() => void toggleActive(p)} />
               ) },
@@ -269,7 +269,7 @@ export function AdminProducts() {
             rows={items}
             rowKey={(p) => p.id}
             emptyTitle="No products"
-            emptyBody="Add the first demo package."
+            emptyBody="Add the first package."
           />
         )}
       </Card>
@@ -292,11 +292,11 @@ export function AdminProducts() {
                 <option value="bep20">BEP20 · BNB Chain</option>
               </Select>
             </Field>
-            <Field label="Demo USDT amount (fictional)">
+            <Field label="USDT amount (fictional)">
               <Input type="number" min={1} value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })} />
             </Field>
-            <Field label="Demo credit cost (fictional)">
+            <Field label="Credit cost (fictional)">
               <Input type="number" min={0} value={form.cost}
                 onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             </Field>
@@ -329,7 +329,7 @@ export function AdminProducts() {
       {deleting && (
         <ConfirmDialog
           title="Delete product?"
-          body={`"${deleting.name}" will be removed from the catalogue for all desktop clients. Existing demo records keep their snapshot.`}
+          body={`"${deleting.name}" will be removed from the catalogue for all desktop clients. Existing records keep their snapshot.`}
           confirmLabel="Delete product"
           danger
           loading={busy}
@@ -393,7 +393,7 @@ export function AdminUsers() {
     setBusy(true);
     try {
       const res = await api.adminAdjustCredits(selected.id, amount, adjustReason.trim(), newIdempotencyKey());
-      toast("success", "Demo credits adjusted",
+      toast("success", "Credits adjusted",
         `New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)} (fictional).`);
       setAdjustReason("");
       refresh();
@@ -505,7 +505,7 @@ export function AdminUsers() {
             </dl>
 
             <div className="rounded-lg border border-border bg-background p-4">
-              <h4 className="text-sm font-semibold">Adjust demo credits</h4>
+              <h4 className="text-sm font-semibold">Adjust credits</h4>
               <p className="mt-0.5 text-[12px] text-text-secondary">
                 Fictional credits only. Every adjustment needs a reason and is
                 written to the immutable ledger + audit log.
@@ -532,9 +532,9 @@ export function AdminUsers() {
             </div>
 
             <div>
-              <h4 className="mb-2 text-sm font-semibold">Recent demo runs</h4>
+              <h4 className="mb-2 text-sm font-semibold">Recent runs</h4>
               {(userRuns.data?.items ?? []).length === 0 ? (
-                <p className="text-[13px] text-text-secondary">No demo records.</p>
+                <p className="text-[13px] text-text-secondary">No records.</p>
               ) : (
                 <ul className="space-y-2">
                   {userRuns.data?.items.map((r) => (
@@ -580,7 +580,7 @@ export function AdminCredits() {
 
   return (
     <div className="space-y-5">
-      <PageTitle title="Demo credit requests" sub="Approve or reject fictional demo-credit requests. Approval writes an immutable ledger entry." />
+      <PageTitle title="Credit requests" sub="Approve or reject fictional credit requests. Approval writes an immutable ledger entry." />
       <Select className="mt-0 w-48" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
         <option value="">All statuses</option>
         <option value="pending">Pending</option>
@@ -622,7 +622,7 @@ export function AdminCredits() {
               rows={data?.items ?? []}
               rowKey={(r) => r.id}
               emptyTitle="No requests"
-              emptyBody="Demo-credit requests from users will appear here."
+              emptyBody="Credit requests from users will appear here."
             />
             {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
           </>
@@ -872,10 +872,10 @@ export function AdminSystem() {
 
   const flags = current.feature_flags;
   const flagRows: { key: keyof typeof flags; label: string; hint: string }[] = [
-    { key: "simulator_enabled", label: "Demo", hint: "Allow local demo runs" },
+    { key: "simulator_enabled", label: "", hint: "Allow local runs" },
     { key: "testnet_mode_visible", label: "Testnet mode visible", hint: "Show read-only testnet configuration" },
     { key: "crypto_payments_enabled", label: "Crypto payments", hint: "Allow subscription invoice creation" },
-    { key: "credit_requests_enabled", label: "Credit requests", hint: "Allow demo-credit requests" },
+    { key: "credit_requests_enabled", label: "Credit requests", hint: "Allow credit requests" },
     { key: "registrations_open", label: "Registrations open", hint: "Allow new account registration" },
   ];
 
@@ -941,7 +941,7 @@ export function AdminSystem() {
           </Card>
 
           <Card>
-            <CardHeader title="Networks" subtitle="Disabling a network blocks its demo runs server-side" />
+            <CardHeader title="Networks" subtitle="Disabling a network blocks its runs server-side" />
             <div className="divide-y divide-border">
               {(networks.data?.items ?? []).map((n) => (
                 <div key={n.id} className="flex items-center justify-between px-5 py-3.5">

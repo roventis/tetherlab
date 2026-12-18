@@ -87,18 +87,60 @@ pub fn seed_catalogue(db: &mut Db) {
     ];
 
     db.products = vec![
-        product("TRC20 Starter Demo", "trc20", 1000.0, 60, "zap", 1,
-            "Local demo of a 1,000 demo USDT TRC20 transfer flow. Fictional values, no blockchain interaction."),
-        product("TRC20 Volume Demo", "trc20", 5000.0, 250, "layers", 2,
-            "Local demo of a 5,000 demo USDT TRC20 transfer flow with fee and confirmation-step education."),
-        product("ERC20 Starter Demo", "erc20", 1000.0, 75, "hexagon", 3,
-            "Local demo of a 1,000 demo USDT ERC20 transfer flow, including gas-estimation education."),
-        product("ERC20 Volume Demo", "erc20", 5000.0, 320, "boxes", 4,
-            "Local demo of a 5,000 demo USDT ERC20 transfer flow with approval-step education."),
-        product("BEP20 Starter Demo", "bep20", 1000.0, 55, "diamond", 5,
-            "Local demo of a 1,000 demo USDT BEP20 transfer flow. Fictional values, no blockchain interaction."),
-        product("BEP20 Volume Demo", "bep20", 5000.0, 230, "gem", 6,
-            "Local demo of a 5,000 demo USDT BEP20 transfer flow with confirmation-step education."),
+        product(
+            "TRC20 Starter",
+            "trc20",
+            1000.0,
+            60,
+            "zap",
+            1,
+            "A 1,000 USDT TRC20 transfer flow. Fictional values, no blockchain interaction.",
+        ),
+        product(
+            "TRC20 Volume",
+            "trc20",
+            5000.0,
+            250,
+            "layers",
+            2,
+            "A 5,000 USDT TRC20 transfer flow with fee and confirmation-step education.",
+        ),
+        product(
+            "ERC20 Starter",
+            "erc20",
+            1000.0,
+            75,
+            "hexagon",
+            3,
+            "A 1,000 USDT ERC20 transfer flow, including gas-estimation education.",
+        ),
+        product(
+            "ERC20 Volume",
+            "erc20",
+            5000.0,
+            320,
+            "boxes",
+            4,
+            "A 5,000 USDT ERC20 transfer flow with approval-step education.",
+        ),
+        product(
+            "BEP20 Starter",
+            "bep20",
+            1000.0,
+            55,
+            "diamond",
+            5,
+            "A 1,000 USDT BEP20 transfer flow. Fictional values, no blockchain interaction.",
+        ),
+        product(
+            "BEP20 Volume",
+            "bep20",
+            5000.0,
+            230,
+            "gem",
+            6,
+            "A 5,000 USDT BEP20 transfer flow with confirmation-step education.",
+        ),
     ];
 
     db.plans = vec![SubscriptionPlan {
@@ -109,7 +151,7 @@ pub fn seed_catalogue(db: &mut Db) {
         price_amount: "10".into(),
         price_currency: "USDT".into(),
         description:
-            "Software subscription access only. Payment never buys tokens or demo credits. Price is admin-configurable demonstration pricing until a real payment provider is connected."
+            "Software subscription access only. Payment never buys tokens or credits. Price is admin-configurable pricing until a real payment provider is connected."
                 .into(),
         active: true,
     }];
@@ -117,7 +159,7 @@ pub fn seed_catalogue(db: &mut Db) {
     db.settings = Some(SystemSettings {
         app_name: "TETHERLAB".into(),
         maintenance_mode: false,
-        maintenance_message: "Scheduled maintenance. Demo runs are temporarily unavailable.".into(),
+        maintenance_message: "Scheduled maintenance. Runs are temporarily unavailable.".into(),
         announcement_banner: String::new(),
         feature_flags: FeatureFlags {
             simulator_enabled: true,
@@ -133,7 +175,7 @@ pub fn seed_catalogue(db: &mut Db) {
     db.announcements = vec![Announcement {
         id: new_id(),
         title: "Welcome to TETHERLAB (local development)".into(),
-        body: "This is an educational demo. Demo USDT and demo credits are fictional, have no cash value, and never touch a blockchain. Testnet mode is read-only configuration in this build."
+        body: "This is educational. USDT and credits are fictional, have no cash value, and never touch a blockchain. Testnet mode is read-only configuration in this build."
             .into(),
         active: true,
         created_at: now(),
@@ -176,16 +218,16 @@ pub fn seed_dev_accounts(db: &mut Db) {
     });
     db.users.push(admin);
 
-    // Demonstration account with labelled sample activity.
+    // account with labelled sample activity.
     let demo = UserRecord {
         id: new_id(),
-        email: "demo@tetherlab.local".into(),
-        full_name: "Demo User (demonstration data)".into(),
+        email: "user@tetherlab.local".into(),
+        full_name: "User (data)".into(),
         role: Role::User,
         status: "active".into(),
         email_verified: true,
         auth_provider: "local".into(),
-        password_hash: hash_password("TetherLab-Demo-1").ok(),
+        password_hash: hash_password("TetherLab-User-1").ok(),
         firebase_subject: None,
         auth_version: 0,
         subscription_tier: "free".into(),
@@ -205,11 +247,11 @@ pub fn seed_dev_accounts(db: &mut Db) {
         &demo_id,
         1000,
         "welcome_grant",
-        "Demonstration welcome grant (fictional demo credits)",
+        "Welcome grant (fictional credits)",
         None,
         None,
     );
-    // A few labelled demonstration demo runs across recent days.
+    // A few labelled runs across recent days.
     let picks = [0usize, 4, 2, 0, 5, 1];
     for (i, pick) in picks.iter().enumerate() {
         let p = db.products[*pick].clone();
@@ -219,13 +261,13 @@ pub fn seed_dev_accounts(db: &mut Db) {
             &demo_id,
             -p.demo_credit_cost,
             "simulation_spend",
-            &format!("Demonstration run: {}", p.name),
+            &format!("Run: {}", p.name),
             Some(&run_id),
             None,
         );
         db.simulations.push(SimulationRun {
             id: run_id,
-            reference: reference("SIM"),
+            reference: reference("TL"),
             user_id: demo_id.clone(),
             product_id: p.id.clone(),
             product_name: p.name.clone(),
@@ -240,8 +282,8 @@ pub fn seed_dev_accounts(db: &mut Db) {
     }
     db.notify(
         &demo_id,
-        "Demonstration data loaded",
-        "Your account contains labelled demonstration activity so you can explore the interface. All values are fictional.",
+        "Data loaded",
+        "Your account contains labelled activity so you can explore the interface. All values are fictional.",
         "info",
     );
     tracing::info!("seeded development accounts (explicit dev/test opt-in only)");

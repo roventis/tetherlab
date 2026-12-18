@@ -6,7 +6,7 @@
  * - `local_simulation` records are fictional educational values, never real USDT.
  * - `testnet` records are a separate type; broadcast is unavailable in this build,
  *   so no testnet record can carry a fabricated hash or confirmation.
- * - Demo credits have no cash value and are unrelated to subscription payments.
+ * - credits have no cash value and are unrelated to subscription payments.
  */
 
 export type Role = "user" | "admin" | "super_admin";
@@ -54,9 +54,9 @@ export interface Product {
   id: string;
   name: string;
   network: NetworkId;
-  /** Fictional demo amount. Never redeemable, never real USDT. */
+  /** Fictional amount. Never redeemable, never real USDT. */
   simulated_usdt_amount: number;
-  /** Fictional demo credits required. No cash value. */
+  /** Fictional credits required. No cash value. */
   demo_credit_cost: number;
   description: string;
   icon: string;
@@ -84,7 +84,7 @@ export interface NetworkConfig {
 
 export interface Wallet {
   user_id: string;
-  /** Fictional demo credits. No cash value. */
+  /** Fictional credits. No cash value. */
   demo_credit_balance: number;
   updated_at: string;
 }
@@ -101,7 +101,7 @@ export interface LedgerEntry {
   id: string;
   user_id: string;
   entry_type: LedgerEntryType;
-  /** Signed demo-credit delta. */
+  /** Signed credit delta. */
   amount: number;
   balance_after: number;
   reason: string;
@@ -126,7 +126,7 @@ export interface CreditRequest {
 
 export type SimulationStatus = "completed" | "failed" | "refunded";
 
-/** A LOCAL DEMO record. Fictional values; no blockchain interaction. */
+/** A LOCAL record. Fictional values; no blockchain interaction. */
 export interface SimulationRun {
   id: string;
   /** Internal reference, explicitly not a transaction hash. */
@@ -188,7 +188,7 @@ export interface SubscriptionPlan {
 }
 
 /**
- * Crypto subscription invoice. Separate from demo credits / demo USDT:
+ * Crypto subscription invoice. Separate from credits / USDT:
  * paying an invoice buys software access only, never tokens.
  */
 export interface PaymentInvoice {
@@ -270,7 +270,7 @@ export interface DashboardStats {
   network_breakdown: { network: NetworkId; runs: number; simulated_volume: number }[];
   activity: { date: string; runs: number; simulated_volume: number }[];
   recent_simulations: SimulationRun[];
-  /** Seeded demonstration data flag, shown in UI when true. */
+  /** Seeded data flag, shown in UI when true. */
   contains_demonstration_data: boolean;
 }
 

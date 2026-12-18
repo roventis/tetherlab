@@ -85,7 +85,7 @@ export function AuthPage() {
           "Account created",
           firebaseMode
             ? "Check your inbox to verify your email."
-            : "500 fictional demo credits were added to your demo wallet.",
+            : "500 fictional credits were added to your wallet.",
         );
       } else if (view === "forgot") {
         const message = await forgotPassword(email.trim());
@@ -113,7 +113,7 @@ export function AuthPage() {
             <span className="flex h-10 w-10 items-center justify-center rounded-md bg-accent font-mono text-lg font-semibold text-white">₮</span>
             <span>
               <span className="block font-display text-lg font-bold text-text-primary">TETHERLAB</span>
-              <span className="block font-mono text-xs font-semibold uppercase tracking-wider text-accent">Educational USDT demo</span>
+              <span className="block font-mono text-xs font-semibold uppercase tracking-wider text-accent">Educational USDT</span>
             </span>
           </div>
         }
@@ -121,17 +121,17 @@ export function AuthPage() {
       />
       <Container className="grid gap-8 py-10 lg:grid-cols-2 lg:py-16">
         <section className="max-w-xl">
-          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">Local demo · testnet education</p>
+          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">Local · testnet education</p>
           <h1 className="mt-2 font-display text-3xl font-bold text-text-primary sm:text-4xl">
             Learn how USDT transfers work — without risking a cent.
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-text-secondary">
-            Run TRC20, ERC20 and BEP20 transfer demos locally with fictional
-            values, then explore verified testnet configuration. Demo USDT
+            Run TRC20, ERC20 and BEP20 transfers locally with fictional
+            values, then explore verified testnet configuration. USDT
             is never real, never redeemable, and never touches a blockchain.
           </p>
           <div className="mt-8 space-y-3 text-sm text-text-primary">
-            <p className="flex items-center gap-3"><FlaskConical className="h-5 w-5 text-info" /> Local demo mode with fictional demo credits</p>
+            <p className="flex items-center gap-3"><FlaskConical className="h-5 w-5 text-info" /> Local mode with fictional credits</p>
             <p className="flex items-center gap-3"><TestTube2 className="h-5 w-5 text-warning" /> Testnet mode: read-only network configuration, clearly separated</p>
             <p className="flex items-center gap-3"><ShieldCheck className="h-5 w-5 text-accent" /> No seed phrases, no private keys, no counterfeit tokens — ever</p>
           </div>
@@ -143,7 +143,7 @@ export function AuthPage() {
 
         <AuthShell
           title={view === "login" ? "Sign in" : view === "register" ? "Create account" : view === "forgot" ? "Reset password" : "Set a new password"}
-          description="Access your fictional demo wallet and local demo history."
+          description="Access your fictional wallet and local history."
         >
           <div className="mt-6 space-y-4">
             {configError && (
@@ -191,8 +191,8 @@ export function AuthPage() {
                   </Field>
                   <label className="flex items-start gap-3 text-sm leading-relaxed text-text-secondary">
                     <Checkbox className="mt-1" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
-                    I understand TETHERLAB is an educational demo: demo
-                    USDT and demo credits are fictional, have no cash value, and
+                    I understand TETHERLAB is educational:
+                    USDT and credits are fictional, have no cash value, and
                     are not redeemable for real USDT.
                   </label>
                 </>
@@ -227,10 +227,10 @@ export function AuthPage() {
               <Card className="p-4">
                 <p className="text-sm font-semibold text-text-primary">Local development accounts</p>
                 <p className="mt-2 font-mono text-xs leading-relaxed text-text-secondary">
-                  demo@tetherlab.local / TetherLab-Demo-1<br />
+                  user@tetherlab.local / TetherLab-User-1<br />
                   admin@tetherlab.local / TetherLab-Dev-Admin-1
                 </p>
-                <p className="mt-2 text-xs text-text-secondary">Seeded demonstration data only. Change these before any shared use.</p>
+                <p className="mt-2 text-xs text-text-secondary">Seeded data only. Change these before any shared use.</p>
               </Card>
             )}
           </div>

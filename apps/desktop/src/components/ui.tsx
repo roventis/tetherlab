@@ -432,7 +432,7 @@ export function ActivityChart({
         viewBox={`0 0 ${w} ${height}`}
         className="w-full"
         role="img"
-        aria-label="Demo activity chart"
+        aria-label="Activity chart"
         onMouseLeave={() => setHover(null)}
       >
         {[0.25, 0.5, 0.75, 1].map((f) => (
@@ -453,7 +453,7 @@ export function ActivityChart({
       {active ? (
         <div className={cn(cardClasses.compact, "pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 px-3 py-1.5 text-sm shadow-lg")}>
           <span className="font-semibold">{active.label}</span>{" "}
-          <span className="font-mono text-text-secondary">{active.runs} runs · {active.volume.toLocaleString()} demo USDT</span>
+          <span className="font-mono text-text-secondary">{active.runs} runs · {active.volume.toLocaleString()} USDT</span>
         </div>
       ) : null}
     </div>

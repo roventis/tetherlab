@@ -63,7 +63,7 @@ status, reg = call("POST", "/auth/register",
                     "password": "Integration-1"})
 check("register", status == 200 and reg["token"], str(reg))
 token = reg["token"]
-check("welcome grant 500 demo credits via wallet",
+check("welcome grant 500 credits via wallet",
       call("GET", "/wallet", token=token)[1]["wallet"]["demo_credit_balance"] == 500)
 
 # Weak password + duplicate email rejected
@@ -85,13 +85,13 @@ check("seeded prices match brief",
                  ("erc20", 1000): 75, ("erc20", 5000): 320,
                  ("bep20", 1000): 55, ("bep20", 5000): 230}, str(by_key))
 
-# Demo + idempotency
+# + idempotency
 product = products["items"][0]
 key = str(uuid.uuid4())
 status, run1 = call("POST", "/simulations", {"product_id": product["id"]},
                     token=token, headers={"idempotency-key": key})
-check("demo runs", status == 200 and run1["run"]["mode"] == "local_simulation")
-check("reference is not a hash", run1["run"]["reference"].startswith("SIM-"))
+check("runs", status == 200 and run1["run"]["mode"] == "local_simulation")
+check("reference is not a hash", run1["run"]["reference"].startswith("TL-"))
 balance_after = run1["wallet"]["demo_credit_balance"]
 status, run2 = call("POST", "/simulations", {"product_id": product["id"]},
                     token=token, headers={"idempotency-key": key})

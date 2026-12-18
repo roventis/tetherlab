@@ -173,11 +173,11 @@ test("runtime detection, external opening, clipboard, and breakpoints are safe",
   );
   assert.equal(openExternalLink("javascript:alert(1)", { runtime: "browser" }).opened, false);
   let copied = "";
-  const result = await copyText("SIM-REFERENCE", {
+  const result = await copyText("TL-REFERENCE", {
     clipboard: { writeText: async (value: string) => { copied = value; } },
   } as Navigator);
   assert.deepEqual(result, { copied: true });
-  assert.equal(copied, "SIM-REFERENCE");
+  assert.equal(copied, "TL-REFERENCE");
   assert.equal(breakpointForWidth(390), "base");
   assert.equal(breakpointForWidth(640), "sm");
   assert.equal(breakpointForWidth(1024), "lg");

@@ -39,9 +39,9 @@ import {
 
 const sections = [
   "Overview",
-  "USDT Demo",
+  "USDT",
   "Networks",
-  "Demo Wallet",
+  "Wallet",
   "Crypto Payments",
   "Transactions",
   "Deposit History",
@@ -126,7 +126,7 @@ export function Catalogue() {
             eyebrow="Phase 1 · Design system only"
             title="Original design, separate product"
             description="TetherLab catalogue fixture using the extracted SWIPECHAIN tokens, typography, components, states, spacing, and responsive conventions. No marketplace content or branding is included."
-            action={<Badge variant="warning">LOCAL DEMO · FICTIONAL</Badge>}
+            action={<Badge variant="warning">LOCAL · FICTIONAL</Badge>}
           />
 
           <Section eyebrow="Tokens" title="Colour and typography">
@@ -151,11 +151,11 @@ export function Catalogue() {
               <p className="font-display text-3xl font-bold sm:text-4xl">Page heading</p>
               <p className="font-display text-2xl font-bold">Section heading</p>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Plus Jakarta Sans body text for demo guidance, settings, documentation, and
+                Plus Jakarta Sans body text for guidance, settings, documentation, and
                 support content.
               </p>
               <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">
-                JetBrains Mono · SIM-REFERENCE · 1,000
+                JetBrains Mono · TL-REFERENCE · 1,000
               </p>
             </Card>
           </Section>
@@ -210,10 +210,10 @@ export function Catalogue() {
                     <option>BEP20</option>
                   </Select>
                 </Field>
-                <Field label="Demo reference" htmlFor="catalogue-reference" labelSize="compact">
-                  <Input id="catalogue-reference" variant="backgroundMono" defaultValue="SIM-2026-001" />
+                <Field label="Reference" htmlFor="catalogue-reference" labelSize="compact">
+                  <Input id="catalogue-reference" variant="backgroundMono" defaultValue="TL-2026-001" />
                 </Field>
-                <Field label="Demo credits" htmlFor="catalogue-credits" labelSize="compact">
+                <Field label="Credits" htmlFor="catalogue-credits" labelSize="compact">
                   <Input id="catalogue-credits" variant="backgroundMono" defaultValue="60" />
                 </Field>
               </div>
@@ -221,7 +221,7 @@ export function Catalogue() {
                 <Textarea id="catalogue-message" variant="background" rows={3} placeholder="Describe the issue" />
               </Field>
               <label className="flex items-center gap-2 text-sm text-text-secondary">
-                <Checkbox defaultChecked /> I understand demo values are fictional.
+                <Checkbox defaultChecked /> I understand values are fictional.
               </label>
               <div className="flex flex-wrap gap-3">
                 <Button size="small" type="submit">Save settings</Button>
@@ -232,9 +232,9 @@ export function Catalogue() {
 
           <Section eyebrow="Data" title="Cards, statistics, and table">
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <StatCard label="Demo credits" value="1,250" />
-              <StatCard label="Demo runs" value="42" />
-              <StatCard label="Demo volume" value="25,000" />
+              <StatCard label="Credits" value="1,250" />
+              <StatCard label="Runs" value="42" />
+              <StatCard label="Volume" value="25,000" />
               <StatCard label="Account status" value="ACTIVE" />
             </div>
             <TableWrapper>
@@ -244,14 +244,14 @@ export function Catalogue() {
                     <TableHeaderCell>Reference</TableHeaderCell>
                     <TableHeaderCell>Network</TableHeaderCell>
                     <TableHeaderCell>Status</TableHeaderCell>
-                    <TableHeaderCell align="right">Demo amount</TableHeaderCell>
+                    <TableHeaderCell align="right">Amount</TableHeaderCell>
                   </tr>
                 </TableHead>
                 <TableBody>
                   {[
-                    ["SIM-2026-001", "TRC20", "COMPLETED", "1,000"],
-                    ["SIM-2026-002", "ERC20", "COMPLETED", "5,000"],
-                    ["SIM-2026-003", "BEP20", "PENDING", "1,000"],
+                    ["TL-2026-001", "TRC20", "COMPLETED", "1,000"],
+                    ["TL-2026-002", "ERC20", "COMPLETED", "5,000"],
+                    ["TL-2026-003", "BEP20", "PENDING", "1,000"],
                   ].map(([reference, network, status, amount]) => (
                     <tr key={reference}>
                       <TableCell className="font-mono font-semibold text-accent">{reference}</TableCell>
@@ -281,19 +281,19 @@ export function Catalogue() {
               <div className="space-y-6">
                 <PageHeader
                   titleSize="section"
-                  title="USDT Demo"
+                  title="USDT"
                   description="All eleven TetherLab sections use the original card-sidebar conventions."
                 />
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <StatCard accountPadding label="TRC20 package" value="1,000" detail="60 demo credits" />
-                  <StatCard accountPadding label="ERC20 package" value="1,000" detail="75 demo credits" />
-                  <StatCard accountPadding label="BEP20 package" value="1,000" detail="55 demo credits" />
+                  <StatCard accountPadding label="TRC20 package" value="1,000" detail="60 credits" />
+                  <StatCard accountPadding label="ERC20 package" value="1,000" detail="75 credits" />
+                  <StatCard accountPadding label="BEP20 package" value="1,000" detail="55 credits" />
                 </div>
                 <EmptyState
                   compact
-                  title="No demo selected"
+                  title="No selected"
                   description="Empty states preserve the original flat bordered surface."
-                  action={<Button size="medium">Start demo</Button>}
+                  action={<Button size="medium">Start</Button>}
                 />
               </div>
             </AdminLayout>
@@ -319,13 +319,13 @@ export function Catalogue() {
         brand={
           <p className="font-display text-xl font-bold tracking-tight text-text-primary">TETHERLAB</p>
         }
-        description="Educational USDT testnet and local demo software. Demo values are fictional and have no cash value."
+        description="Educational USDT testnet and local software. values are fictional and have no cash value."
         columns={[
           {
             title: "Product",
             links: [
               { label: "Overview", href: "#overview" },
-              { label: "USDT Demo", href: "#usdt-simulator" },
+              { label: "USDT", href: "#usdt-simulator" },
               { label: "Networks", href: "#networks" },
             ],
           },
@@ -340,14 +340,14 @@ export function Catalogue() {
           {
             title: "Modes",
             links: [
-              { label: "Local Demo", href: "#overview" },
+              { label: "Local", href: "#overview" },
               { label: "Testnet", href: "#networks" },
-              { label: "Demo Wallet", href: "#demo-wallet" },
+              { label: "Wallet", href: "#wallet" },
             ],
           },
         ]}
         bottomLeft="© 2026 TETHERLAB. All rights reserved."
-        bottomRight="LOCAL DEMO · FICTIONAL VALUES"
+        bottomRight="LOCAL · FICTIONAL VALUES"
       />
     </div>
   );

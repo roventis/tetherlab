@@ -1,90 +1,206 @@
+<div align="center">
+
 # TETHERLAB
 
-Premium educational **USDT testnet / local demo** software:
-Slint native Windows desktop app (Phase 5B) + connected web admin + Rust Axum API,
-Firebase-ready auth/data layer.
+### Learn how USDT transfers work — without risking a cent.
 
-> **Truth rules.** Demo USDT and demo credits are fictional, have no
-> cash value and are never redeemable. Testnet mode is separate and
-> read-only in this build (broadcast unavailable; no fabricated hashes,
-> confirmations, balances, contracts or payment addresses). Crypto
-> subscription payments buy software access only and are granted solely
-> after independent webhook verification. No seed phrases or private keys
-> are ever requested. TETHERLAB is not affiliated with Tether.
+Educational USDT testnet software: a native desktop app, a connected web
+interface and admin platform, and a Rust API — with fictional local values,
+read-only testnet configuration, and security treated as a feature.
 
-**Status: local development build.** No deployment, Firebase project,
-payment processor or production launch is configured or authorized.
-See `docs/STATUS.md` for honest PASS/PARTIAL/BLOCKED per phase and
-`docs/phase-01-architecture.md` for research + decisions.
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
+[![Slint](https://img.shields.io/badge/Slint-1.19.1-blue)](https://slint.dev/)
+[![React](https://img.shields.io/badge/React-19-61dafb?logo=react)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript)](https://www.typescriptlang.org/)
+[![Axum](https://img.shields.io/badge/Axum-0.8-black)](https://github.com/tokio-rs/axum)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-003b57?logo=sqlite)](https://www.sqlite.org/)
+[![Status](https://img.shields.io/badge/status-PARTIAL-yellow)](#status)
+[![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)](#license)
 
-## Layout
+</div>
 
+> **Truth rules.** USDT and credits in TETHERLAB are fictional, have no cash
+> value, and are never redeemable. Testnet mode is separate and read-only in
+> this build: no broadcast, and no fabricated hashes, confirmations,
+> balances, contracts, or payment addresses. Subscription payments buy
+> software access only, granted solely after independent webhook
+> verification. No seed phrases or private keys are ever requested.
+> TETHERLAB is not affiliated with Tether and does not issue, sell, custody,
+> or redeem USDT.
+
+## Screenshots
+
+| Website — Overview | Website — USDT |
+| --- | --- |
+| ![Website overview](docs/screenshots/website-02-overview-v3.png) | ![Website USDT page](docs/screenshots/website-03-usdt-v3.png) |
+
+| Native software — Overview | Website — Sign in |
+| --- | --- |
+| ![Native overview](docs/screenshots/software-02-native-overview-v3.png) | ![Website sign in](docs/screenshots/website-01-login-v3.png) |
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Native desktop** | Slint 1.19.1 + Rust, Winit, FemtoVG/OpenGL with CPU software fallback. No WebView2, Chromium, Electron, or WebKit. 11 routes, light-first with OS dark mode, bundled fonts. |
+| **Web interface** | React 19 + TypeScript + Tailwind CSS 4, shared design system, hash routing, live catalogue/config updates over SSE. |
+| **Admin platform** | 8 routes: dashboard, products, users, credits, payments, content, system, audit log. Remote catalogue, pricing, announcements, feature flags — no desktop release needed. |
+| **Rust API** | Axum 0.8 authoritative backend. Every balance change is server-side, atomic, and idempotent. |
+| **Database** | Relational SQLite (WAL) with versioned migrations, constraints, append-only ledger/audit, backup/restore, and a checksum-gated legacy importer. |
+| **Auth & sessions** | Argon2id passwords, 15-minute access tokens, opaque rotating refresh tokens with reuse detection, logout/logout-all, password reset tokens, server-side RBAC. |
+| **Networks** | TRC20 (TRON), ERC20 (Ethereum), BEP20 (BNB Smart Chain) — six configurable packages, fetched live from the server catalogue. |
+| **Payments** | Provider-adapter architecture with HMAC webhook verification and a labelled local test double. Paid access requires independent verification; manual approval cannot grant it. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        N["Native desktop<br/>Slint + Rust"]
+        W["Web interface<br/>React + TypeScript"]
+        A["Admin platform<br/>React + TypeScript"]
+    end
+    API["Rust API<br/>Axum"]
+    DB[("SQLite<br/>WAL, migrations")]
+    N -->|HTTPS JSON + SSE| API
+    W -->|HTTPS JSON + SSE| API
+    A -->|HTTPS JSON + SSE| API
+    API --> DB
 ```
-apps/desktop-native/ Slint 1.19.1 + Rust native desktop (no WebView2/browser engine)
-apps/desktop/     Tauri 2 + React/TypeScript/Tailwind desktop (rollback, isolated)
-apps/admin/       Web administration platform (remote catalogue/users/credits/…)
-packages/shared/  Typed contracts + API client (mirrors Rust serde models)
-packages/design-system/ Extracted design system (tokens, fonts, primitives)
-packages/ui/      Legacy UI package (no longer used by desktop or admin)
-services/api/     Rust Axum API — authoritative backend
-firebase/         Firestore rules, emulator config, rules tests
-scripts/          Dev runners, integration tests, Firestore seed
-docs/             Architecture, status, operations, security
-```
 
-## Run locally
+One account works across the native software, the web interface, and admin.
+Clients never modify balances directly; the API validates, transacts, and
+audits every credit and run operation.
 
-Prerequisites: Node ≥20, Rust stable (`~/.cargo/bin` on PATH).
+## Tech stack
+
+- **Native:** Rust, Slint 1.19.1, Winit, FemtoVG/OpenGL + CPU fallback, OS credential store
+- **Web/Admin:** React 19, TypeScript 5.9, Tailwind CSS 4, Vite 8
+- **API:** Rust, Axum 0.8, Tokio, Argon2id, JWT access tokens
+- **Data:** SQLite (bundled, WAL) via rusqlite; integer micro-unit amounts, no float money
+- **Design:** shared `@tetherlab/design-system` package — tokens, typography, primitives
+
+## Quickstart
+
+Prerequisites: Node ≥ 20, Rust stable.
 
 ```bash
 npm install
-npm run dev          # API :8787 + desktop UI :5173 + admin :5174
-# or individually:
-npm run dev:api
-npm run dev:desktop
-npm run dev:admin
+npm run dev            # API :8787 + web interface :5173 + admin :5174
 ```
 
-Native desktop (Phase 5B): `cd apps/desktop-native && cargo run --release`
-(Slint + Winit, FemtoVG/OpenGL primary, CPU software fallback; no
-WebView2/Chromium/Electron/WebKit in this app). Windows launch without
-WebView2 installed remains UNVERIFIED until tested on actual Windows.
-The retained Tauri shell (`apps/desktop`) is rollback only and is **not**
-WebView2-free.
+Or run pieces individually:
 
-### Local development accounts
+```bash
+npm run dev:api        # Rust API on http://127.0.0.1:8787
+npm run dev:desktop    # web interface on http://127.0.0.1:5173
+npm run dev:admin      # admin on http://127.0.0.1:5174
+npm run dev:native     # native Slint desktop (release build)
+```
 
-Known development accounts exist only in debug/`dev-tools` builds started
-through `scripts/dev-api.sh` (explicit `TETHERLAB_ENV=development` +
-`TETHERLAB_SEED_DEV_ACCOUNTS=1`); the sign-in screen shows them only in
-Vite dev builds. Production builds contain neither the accounts nor their
-passwords, and a fresh production store seeds no administrator. The first
-production administrator is created offline, once, via
-`TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
-`TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE` (see `.env.example`); remove both
-after use. There is no public admin registration and no default password.
+Local development accounts are seeded only in explicit development mode
+(`scripts/dev-api.sh`) and shown on the sign-in screen only in Vite dev
+builds. Production builds contain neither the accounts nor their passwords,
+and a fresh production store seeds no administrator — the first admin is
+created offline, once, via `TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
+`TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE` (see `.env.example`).
 
 ## Verify
 
 ```bash
-npm run typecheck
-npm test                       # shared/design/adapter/desktop+admin migration tests
-npm run build                  # desktop + admin production builds
-npm run test:api               # Rust unit tests
-# API integration (fresh store, explicit test mode + disposable credentials):
-# start the API with TETHERLAB_ENV=test TETHERLAB_SEED_DEV_ACCOUNTS=1
-# ALLOW_TEST_PAYMENTS=1 PAYMENT_WEBHOOK_SECRET=<disposable>
-# SEED_ADMIN_EMAIL/SEED_ADMIN_PASSWORD=<disposable>, then:
-# TEST_ADMIN_EMAIL=... TEST_ADMIN_PASSWORD=... \
-#   API_BASE=http://127.0.0.1:8799 python3 scripts/integration_test.py
+npm run typecheck      # 5 workspaces
+npm test               # shared / design-system / adapter / migration tests
+npm run build          # web interface + admin production builds
+npm run test:api       # Rust API tests
+npm run test:native    # native desktop tests
 ```
 
-## Configuration
+## Project structure
 
-Copy `.env.example` to `.env`. Defaults fail closed: local auth, local
-JSON store under `services/api/data/`, labelled payment test double with
-test payments disabled and webhook verification unconfigured until a secret
-is explicitly set.
-Firebase mode (`AUTH_MODE=firebase`) and a real payment provider require
-accounts/credentials that this build does not create — see
-`docs/operations.md` for the approval gates.
+```
+apps/desktop-native/   Slint + Rust native desktop (no browser engine)
+apps/desktop/          Web interface (also retained Tauri shell, rollback only)
+apps/admin/            Web administration platform
+packages/shared/       Typed contracts + API client
+packages/design-system/ Design tokens, fonts, primitives
+services/api/          Rust Axum API — authoritative backend
+firebase/              Firestore rules + emulator config (inactive boundary)
+docs/                  Architecture, status, operations, security, screenshots
+scripts/               Dev runners and integration/security tests
+```
+
+## Security model
+
+- Fail-closed configuration: unset environment means production; missing
+  secrets refuse startup instead of falling back.
+- Sessions are durable and revocable; refresh-token reuse revokes the
+  session. Browser access tokens live in memory only; refresh uses an
+  HttpOnly cookie with CSRF and origin checks. Native refresh tokens live in
+  the OS credential store.
+- Server-side RBAC on every privileged route; hiding admin UI is never
+  treated as access control.
+- Rate limiting, generic auth errors, dummy-hash login timing, and bounded
+  SSE connections.
+- Append-only ledger, audit, and payment-event records enforced in the
+  database.
+- No seed phrases, private keys, or wallet credentials are ever requested,
+  stored, or handled.
+
+## Status
+
+**PARTIAL — local development build, not production-ready.**
+
+Working and tested locally: native + web + admin clients, Rust API, SQLite
+database with migrations/backup/restore, auth/sessions/RBAC, catalogue and
+credit ledger, security regression suites.
+
+Open blockers, stated plainly:
+
+- No verified zero-cost persistent API hosting route yet; nothing is deployed.
+- Cross-site web refresh-cookie compatibility needs an owned domain with a
+  same-site API subdomain.
+- Windows launch (including without WebView2) is unverified on real Windows.
+- Firebase and real payment providers are inactive adapter boundaries, not
+  live integrations.
+- PostgreSQL / multi-instance operation is not implemented or tested.
+
+See [`docs/STATUS.md`](docs/STATUS.md) for per-phase PASS / PARTIAL / BLOCKED.
+
+## Roadmap
+
+- [ ] API hosting decision and deployment preparation
+- [ ] Owned domain + same-site cookie architecture
+- [ ] Windows runtime verification on real hardware
+- [ ] PostgreSQL backend with migration and concurrency verification
+- [ ] Independent security review before any production launch
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep changes scoped, run the
+verify commands above, and never commit secrets, real credentials, or
+production data. Security reports: open a private report via GitHub if
+available, otherwise an issue without exploit details.
+
+## FAQ
+
+**Is this real USDT?**
+No. All USDT and credit values are fictional, educational, and never
+redeemable. References such as `TL-0001` are internal IDs, not transaction
+hashes.
+
+**Does it touch a blockchain?**
+Local mode never does. Testnet mode in this build is read-only configuration
+education; broadcast is unavailable.
+
+**Why a native desktop app instead of a web wrapper?**
+The Slint app renders natively with no browser engine, so it does not depend
+on WebView2 or Chromium being installed.
+
+**Can I deploy this today?**
+Not as a production service — see the blockers under [Status](#status).
+
+## License
+
+All rights reserved. No license is granted for use, copying, modification,
+or distribution without written permission from the owner. Bundled fonts and
+third-party libraries remain under their own licenses (see package notices).

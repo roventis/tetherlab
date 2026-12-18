@@ -49,7 +49,7 @@ export function NotificationsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-text-primary">Notifications</h2>
           <p className="text-sm text-text-secondary">
-            Account events, demo results and admin announcements.
+            Account events, results and admin announcements.
           </p>
         </div>
         <Button className="ml-auto" onClick={() => void markAll()} disabled={unread === 0}>
@@ -69,7 +69,7 @@ export function NotificationsPage() {
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
         ) : data && data.items.length === 0 ? (
-          <EmptyState title="No notifications" body="Demo results and announcements will appear here." />
+          <EmptyState title="No notifications" body="Results and announcements will appear here." />
         ) : (
           <>
             <ul className="divide-y divide-border">
@@ -108,15 +108,15 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "What TETHERLAB is (and is not)",
     body: [
-      "TETHERLAB is an educational demo for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
-      "Demo USDT and demo credits are fictional values with no cash value. They cannot be withdrawn, transferred to a wallet, or exchanged for real assets.",
+      "TETHERLAB is an educational for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
+      "USDT and credits are fictional values with no cash value. They cannot be withdrawn, transferred to a wallet, or exchanged for real assets.",
     ],
   },
   {
-    title: "Local demo mode",
+    title: "Local mode",
     body: [
-      "Local demo runs happen entirely on the TETHERLAB server. Starting a package debits fictional demo credits atomically and produces an educational step log explaining the fee and confirmation model of that network.",
-      "A demo reference (SIM-…) is an internal ID. It is not a blockchain transaction hash, and no block confirmation exists for it. Any product claiming otherwise for a demo is misleading you.",
+      "Local runs happen entirely on the TETHERLAB server. Starting a package debits fictional credits atomically and produces an educational step log explaining the fee and confirmation model of that network.",
+      "A reference (TL-…) is an internal ID. It is not a blockchain transaction hash, and no block confirmation exists for it. Any product claiming otherwise is misleading you.",
     ],
   },
   {
@@ -127,10 +127,10 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
     ],
   },
   {
-    title: "Demo credits",
+    title: "Credits",
     body: [
-      "Demo credits gate demo packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
-      "Demo credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the demo.",
+      "Credits gate packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
+      "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the.",
     ],
   },
   {
@@ -143,14 +143,14 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "Safety rules",
     body: [
-      "Never enter a seed phrase or private key into any demo app, support chat or website claiming to 'verify' your wallet. Legitimate software never needs them.",
-      "Check the network before any real transfer: sending ERC20 USDT to a TRC20 address (or the reverse) on mainnet can permanently lose funds. Practising that distinction is exactly what this demo is for.",
+      "Never enter a seed phrase or private key into any app, support chat or website claiming to 'verify' your wallet. Legitimate software never needs them.",
+      "Check the network before any real transfer: sending ERC20 USDT to a TRC20 address (or the reverse) on mainnet can permanently lose funds. Practising that distinction is exactly what this is for.",
     ],
   },
   {
     title: "Keyboard shortcuts",
     body: [
-      "Ctrl+K opens page search. Ctrl+1 Overview, Ctrl+2 Demo, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels.",
+      "Ctrl+K opens page search. Ctrl+1 Overview, Ctrl+2, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels.",
     ],
   },
 ];
@@ -168,7 +168,7 @@ export function DocsPage() {
       <div>
         <h2 className="font-display text-2xl font-bold text-text-primary">Documentation</h2>
         <p className="text-sm text-text-secondary">
-          How the demo, testnet mode, demo credits and payments work.
+          How the, testnet mode, credits and payments work.
         </p>
       </div>
       <div className="relative max-w-md">
@@ -363,7 +363,7 @@ export function SupportPage() {
       return;
     }
     const body = encodeURIComponent(
-      `${message}\n\n---\nTETHERLAB ${config?.settings.version ?? ""} · educational demo (fictional values)`,
+      `${message}\n\n---\nTETHERLAB ${config?.settings.version ?? ""} · educational (fictional values)`,
     );
     const result = openExternalLink(
       `mailto:support@tetherlab.local?subject=${encodeURIComponent(subject)}&body=${body}`,

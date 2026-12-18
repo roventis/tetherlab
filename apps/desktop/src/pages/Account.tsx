@@ -12,7 +12,7 @@ import { errorMessage, useApp, useAsync } from "../lib/core";
 import { ModeBadge, NetworkBadge, StatusBadge } from "../components/Shell";
 import { SimulationDrawer } from "./Core";
 
-/* ---------------- Demo Wallet ---------------- */
+/* ---------------- Wallet ---------------- */
 
 export function WalletPage() {
   const { api, config, refreshTick, refresh } = useApp();
@@ -35,13 +35,13 @@ export function WalletPage() {
   async function submitRequest() {
     const parsed = Number.parseInt(amount, 10);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      toast("error", "Invalid amount", "Enter a positive number of demo credits.");
+      toast("error", "Invalid amount", "Enter a positive number of credits.");
       return;
     }
     setBusy(true);
     try {
       await api.requestCredits(parsed, reason.trim(), newIdempotencyKey());
-      toast("success", "Request submitted", "An administrator will review your demo-credit request.");
+      toast("success", "Request submitted", "An administrator will review your credit request.");
       setRequestOpen(false);
       setReason("");
       refresh();
@@ -56,9 +56,9 @@ export function WalletPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <div>
-          <h2 className="font-display text-2xl font-bold text-text-primary">Demo Wallet</h2>
+          <h2 className="font-display text-2xl font-bold text-text-primary">Wallet</h2>
           <p className="text-sm text-text-secondary">
-            Fictional demo credits for local demo runs. No cash value, not
+            Fictional credits for local runs. No cash value, not
             purchasable with real money, not redeemable.
           </p>
         </div>
@@ -68,13 +68,13 @@ export function WalletPage() {
           disabled={!requestsEnabled}
           onClick={() => setRequestOpen(true)}
         >
-          <Plus size={15} /> Request demo credits
+          <Plus size={15} /> Request credits
         </Button>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
         <Stat
-          label="Demo credit balance"
+          label="Credit balance"
           value={wallet.data ? formatNumber(wallet.data.wallet.demo_credit_balance) : "—"}
           sub="Server-authoritative · atomic updates"
           icon={<Coins size={16} />}
@@ -99,7 +99,7 @@ export function WalletPage() {
             <Select className="w-52" aria-label="Filter credit history by entry type" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
               <option value="">All entry types</option>
               <option value="welcome_grant">Welcome grant</option>
-              <option value="simulation_spend">Demo spend</option>
+              <option value="simulation_spend">Spend</option>
               <option value="admin_grant">Admin grant</option>
               <option value="admin_deduct">Admin deduction</option>
               <option value="credit_request_approved">Request approved</option>
@@ -123,7 +123,7 @@ export function WalletPage() {
               rows={ledger.data?.items ?? []}
               rowKey={(e) => e.id}
               emptyTitle="No credit history"
-              emptyBody="Grants and demo spends will appear here."
+              emptyBody="Grants and spends will appear here."
             />
             {ledger.data && (
               <Pagination page={ledger.data.page} pageSize={ledger.data.page_size} total={ledger.data.total} onPage={setPage} />
@@ -145,18 +145,18 @@ export function WalletPage() {
           rows={requests.data?.items ?? []}
           rowKey={(r) => r.id}
           emptyTitle="No requests yet"
-          emptyBody="Request fictional demo credits when you need more for demo runs."
+          emptyBody="Request fictional credits when you need more for runs."
         />
       </Card>
 
       {requestOpen && (
-        <Modal title="Request demo credits" subtitle="Fictional credits for local demo only" onClose={() => setRequestOpen(false)}>
+        <Modal title="Request credits" subtitle="Fictional credits for local only" onClose={() => setRequestOpen(false)}>
           <div className="space-y-4">
-            <Field label="Amount (demo credits)">
+            <Field label="Amount (credits)">
               <Input type="number" min={1} max={100000} value={amount} onChange={(e) => setAmount(e.target.value)} />
             </Field>
             <Field label="Reason">
-              <Textarea placeholder="Why do you need more demo credits?" value={reason} onChange={(e) => setReason(e.target.value)} />
+              <Textarea placeholder="Why do you need more credits?" value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>
             <div className="flex justify-end gap-2">
               <Button onClick={() => setRequestOpen(false)}>Cancel</Button>
@@ -237,7 +237,7 @@ export function PaymentsPage() {
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-accent" />
           <span>
             A subscription payment buys <strong className="text-text-primary">software access only</strong> —
-            never USDT, never demo USDT and never demo credits. Access is
+            never USDT, never USDT and never credits. Access is
             granted only after independent payment verification (signed provider
             webhook matched to your invoice). We will never ask for a seed
             phrase or private key.
@@ -378,7 +378,7 @@ export function TransactionsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-text-primary">Transactions</h2>
           <p className="text-sm text-text-secondary">
-            Local demo records. References are internal IDs, not
+            Local records. References are internal IDs, not
             blockchain transaction hashes.
           </p>
         </div>
@@ -419,8 +419,8 @@ export function TransactionsPage() {
                 { key: "reference", header: "Reference", render: (r) => <span className="font-mono text-xs">{r.reference}</span> },
                 { key: "product", header: "Package", render: (r) => r.product_name },
                 { key: "network", header: "Network", render: (r) => <NetworkBadge network={r.network} /> },
-                { key: "amount", header: "Demo amount", sortable: true, render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
-                { key: "cost", header: "Demo credits", sortable: true, render: (r) => <span className="font-mono">{formatNumber(r.demo_credits_spent)}</span> },
+                { key: "amount", header: "Amount", sortable: true, render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
+                { key: "cost", header: "Credits", sortable: true, render: (r) => <span className="font-mono">{formatNumber(r.demo_credits_spent)}</span> },
                 { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
                 { key: "created", header: "Date", sortable: true, render: (r) => <span className="text-text-secondary">{formatDate(r.created_at)}</span> },
               ]}
@@ -431,7 +431,7 @@ export function TransactionsPage() {
               onSort={onSort}
               onRowClick={setSelected}
               emptyTitle="No transactions match"
-              emptyBody="Local demo records will appear here after your first run."
+              emptyBody="Local records will appear here after your first run."
             />
             {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
           </>
@@ -457,19 +457,19 @@ export function DepositsPage() {
       <div>
         <h2 className="font-display text-2xl font-bold text-text-primary">Deposit History</h2>
         <p className="text-sm text-text-secondary">
-          Two separate histories: fictional demo-credit grants, and crypto
+          Two separate histories: fictional credit grants, and crypto
           subscription invoices. Neither is a USDT deposit — TETHERLAB never
           custodies funds.
         </p>
       </div>
 
       <Card>
-        <CardHeader title="Demo-credit grants" subtitle="Fictional credits added to your demo wallet" />
+        <CardHeader title="credit grants" subtitle="Fictional credits added to your wallet" />
         <DataTable
           columns={[
             { key: "type", header: "Source", render: (e) => <Badge tone="accent">{e.entry_type.replaceAll("_", " ")}</Badge> },
             { key: "reason", header: "Reason", render: (e) => <span className="text-text-secondary">{e.reason}</span> },
-            { key: "amount", header: "Amount", render: (e) => <span className="font-mono font-medium text-accent">+{formatNumber(e.amount)} demo credits</span> },
+            { key: "amount", header: "Amount", render: (e) => <span className="font-mono font-medium text-accent">+{formatNumber(e.amount)} credits</span> },
             { key: "date", header: "Date", render: (e) => <span className="text-text-secondary">{formatDate(e.created_at)}</span> },
           ]}
           rows={grants}

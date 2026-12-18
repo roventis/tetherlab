@@ -27,15 +27,15 @@ independent audit. Production use requires the gates in
   collections; owner-scoped reads only; locked-mode default.
 
 **Money-like integrity (fictional values, real controls)**
-- Atomic demo-credit debits/credits under one write lock; negative
+- Atomic credit debits/credits under one write lock; negative
   balances impossible; ledger entry with `balance_after` per movement.
-- Idempotency-Key required for demo runs, credit requests, invoices,
+- Idempotency-Key required for runs, credit requests, invoices,
   admin credit adjustments; replays return the stored response.
 - Subscription entitlement only via HMAC-verified webhook matched on
   reference/amount/currency, idempotent; admin manual approve impossible
   (400); closed-invoice payments conflict instead of granting.
 - Test-double provider labelled end-to-end; invents no payment address;
-  test webhook demo gated by provider type + env flag.
+  test webhook gated by provider type + env flag.
 
 **Platform**
 - Tauri least-privilege capability (window controls only), strict CSP,
@@ -47,7 +47,7 @@ independent audit. Production use requires the gates in
   credentials server-side only by design.
 
 **Product-truth controls**
-- Schema separation of local demo vs testnet records;
+- Schema separation of local vs testnet records;
   `broadcast_available: false`; no hash/confirmation fields populated;
   no contract/payment address invented; Sepolia/BSC "no official USDT"
   stated in UI; fictional-value labelling on every surface.

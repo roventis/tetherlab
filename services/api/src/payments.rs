@@ -1,7 +1,7 @@
 //! Crypto subscription payments — provider adapter architecture.
 //!
 //! Rules enforced here:
-//! - Payments buy software access only; they never buy tokens or demo credits.
+//! - Payments buy software access only; they never buy tokens or credits.
 //! - Entitlement is granted ONLY after independent verification: a webhook
 //!   whose HMAC signature validates against the provider secret, matched to
 //!   an open invoice by reference, amount and currency, processed

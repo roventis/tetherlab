@@ -55,7 +55,7 @@ async fn native_client_full_flow() {
     let first = api.run_simulation(&product.id, &key).await.unwrap();
     let replay = api.run_simulation(&product.id, &key).await.unwrap();
     assert_eq!(first.run.id, replay.run.id, "idempotent replay");
-    assert!(first.run.reference.starts_with("SIM-"));
+    assert!(first.run.reference.starts_with("TL-"));
     assert_eq!(
         first.wallet.demo_credit_balance,
         wallet.demo_credit_balance - product.demo_credit_cost

@@ -2,8 +2,7 @@
 
 Date: 2026-12-15 · Status: PASS (local architecture; production gates open)
 Scope guardrails: local development only, strict ₹0, no Firebase project,
-no payment-processor account, no deployment/publication. Educational
-demo: demo USDT / demo credits are fictional; testnet mode is
+no payment-processor account, no deployment/publication. Educational: USDT / credits are fictional; testnet mode is
 separate and read-only in this build; nothing is fabricated (no hashes,
 confirmations, balances, contract or payment addresses).
 
@@ -95,7 +94,7 @@ signing, verified contracts, faucet-funded test wallets).
    provided (`services/api/src/firestore.rs`, `firebase/`,
    `scripts/seed-firestore.mjs`) and activate only with server-side
    credentials; status PARTIAL until verified against the emulator with a
-   real/demo project. The API reports its backend honestly (`/health`,
+   real project. The API reports its backend honestly (`/health`,
    admin stats).
 3. **Auth:** two providers, one contract. `local` (default): Argon2id
    password hashes, HS256 JWT, server-only secret (env or generated file
@@ -129,10 +128,10 @@ signing, verified contracts, faucet-funded test wallets).
    verification path; the test double fires signed test events through it
    only when `ALLOW_TEST_PAYMENTS=1`. Admin review can reject/mark-refunded
    only — manual approve returns 400 by design.
-7. **Demo vs testnet separation:** distinct schemas
+7. **vs testnet separation:** distinct schemas
    (`SimulationRun` vs `TestnetRecord`), distinct UI badges
-   (LOCAL DEMO · fictional / TESTNET · read-only), distinct history
-   surfaces. Demo references are `SIM-…` internal IDs, explicitly
+   (LOCAL · fictional / TESTNET · read-only), distinct history
+   surfaces. references are `TL-…` internal IDs, explicitly
    "not a tx hash".
 8. **Updater:** architecture only. Tauri updater requires a signing
    keypair + HTTPS endpoint; shipping unsigned auto-update is refused.
@@ -157,8 +156,8 @@ signing, verified contracts, faucet-funded test wallets).
 users, userProfiles, roles, products, networks, demoWallets, creditLedger,
 simulationRuns, testnetRecords, paymentInvoices, paymentEvents,
 notifications, announcements, systemSettings, featureFlags, auditLogs
-(+ idempotency records server-side). Money-like values: demo credits are
-integers; demo amounts are display numbers; subscription price is a
+(+ idempotency records server-side). Money-like values: credits are
+integers; amounts are display numbers; subscription price is a
 decimal string. Ledger entries carry `balance_after`; audit entries are
 append-only.
 
@@ -166,7 +165,7 @@ append-only.
 
 Public: `GET /health`, `GET /config/public`.
 Auth: register/login/session/forgot-password/me/change-password.
-User: catalogue, networks, announcements, dashboard, demo runs (POST
+User: catalogue, networks, announcements, dashboard, runs (POST
 requires `Idempotency-Key`), testnet records, wallet/ledger/credit
 requests, notifications, payment plans/invoices, provider webhook, SSE
 `/events`. Admin (RBAC): stats, product CRUD+reorder, users
@@ -181,7 +180,7 @@ mutations; feature flags enforced server-side.
 | Risk | Control |
 |---|---|
 | Client grants itself credits/Pro | Server-authoritative balances/entitlements; rules deny client writes; webhook-only entitlement |
-| Replay/double-spend of demo or invoice | Idempotency-Key required + stored response replay; atomic debit under write lock |
+| Replay/double-spend of or invoice | Idempotency-Key required + stored response replay; atomic debit under write lock |
 | Forged payment webhook | HMAC signature over raw body, constant-time compare, amount/currency/reference match, closed-invoice conflict |
 | Admin privilege escalation | RBAC in API per request; super_admin grant restricted; self-suspend/demote blocked |
 | Credential leakage | Argon2id hashes; secrets in env/`data/` only; no Admin SDK keys in clients; secret scan in QA |

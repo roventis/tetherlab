@@ -5,7 +5,7 @@ Base (local): `http://127.0.0.1:8787` · Auth: `Authorization: Bearer <token>`
 Errors: `{ "error": { "code": "...", "message": "..." } }`.
 Mutations marked † require an `Idempotency-Key` header; replays return the
 stored response. Lists accept `search, network, status, sort, dir, page,
-page_size` (demo runs also `from, to` as YYYY-MM-DD) and return
+page_size` (runs also `from, to` as YYYY-MM-DD) and return
 `{items, total, page, page_size}`.
 
 ## Public
@@ -25,8 +25,8 @@ page_size` (demo runs also `from, to` as YYYY-MM-DD) and return
 - `GET /networks` — verified testnet config, `broadcast_available:false`
 - `GET /announcements`
 - `GET /dashboard?range=daily|weekly|monthly`
-- `POST /simulations` † `{product_id}` — atomic demo-credit debit +
-  LOCAL DEMO record (reference is not a tx hash)
+- `POST /simulations` † `{product_id}` — atomic credit debit +
+  LOCAL record (reference is not a tx hash)
 - `GET /simulations`, `GET /testnet/records` (separate schema)
 - `GET /wallet`, `GET /wallet/ledger`
 - `GET|POST /wallet/credit-requests` †
@@ -63,5 +63,5 @@ page_size` (demo runs also `from, to` as YYYY-MM-DD) and return
   disabled networks are enforced server-side.
 - Suspended accounts are rejected on login and every request.
 - Rate limits on auth endpoints (per email/minute window).
-- Every privileged action writes an audit-log entry; every demo-credit
+- Every privileged action writes an audit-log entry; every credit
   movement writes a ledger entry with `balance_after`.

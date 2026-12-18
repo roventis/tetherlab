@@ -33,11 +33,11 @@ pub fn format_number(value: f64) -> String {
 }
 
 pub fn simulated(value: f64) -> String {
-    format!("{} demo USDT", format_number(value))
+    format!("{} USDT", format_number(value))
 }
 
 pub fn credits(value: f64) -> String {
-    format!("{} demo credits", format_number(value))
+    format!("{} credits", format_number(value))
 }
 
 const MONTHS: [&str; 12] = [
@@ -113,8 +113,8 @@ mod tests {
     fn number_and_date_formatting() {
         assert_eq!(format_number(18_000.0), "18,000");
         assert_eq!(format_number(1234.5), "1,234.5");
-        assert_eq!(simulated(1000.0), "1,000 demo USDT");
-        assert_eq!(credits(270.0), "270 demo credits");
+        assert_eq!(simulated(1000.0), "1,000 USDT");
+        assert_eq!(credits(270.0), "270 credits");
         assert_eq!(format_date_only("2026-12-05"), "05 Dec 2026");
         assert_eq!(format_date("not-a-date"), "not-a-date");
     }

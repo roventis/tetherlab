@@ -2,7 +2,7 @@
 name = "tetherlab-api"
 version = "0.1.0"
 edition = "2021"
-description = "TETHERLAB Rust API — authoritative backend for the educational USDT testnet/local demo product. Local development build."
+description = "TETHERLAB Rust API — authoritative backend for the educational USDT testnet/local product. Local development build."
 
 [[bin]]
 name = "tetherlab-api"
@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 # Explicit test/development-only surfaces (seeded dev accounts, test-payment
-# demo). Never enable for a production release build.
+#). Never enable for a production release build.
 dev-tools = []
 
 [dependencies]

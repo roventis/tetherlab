@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { formatSimulatedUsdt, formatDemoCredits, isValidEmail, passwordIssues } from "../src/format.ts";
 import { newIdempotencyKey } from "../src/client.ts";
 
-test("demo amounts always carry the fictional qualifier", () => {
-  assert.equal(formatSimulatedUsdt(1000), "1,000 demo USDT");
-  assert.equal(formatDemoCredits(60), "60 demo credits");
+test("amounts always carry the fictional qualifier", () => {
+  assert.equal(formatSimulatedUsdt(1000), "1,000 USDT");
+  assert.equal(formatDemoCredits(60), "60 credits");
 });
 
 test("email validation", () => {

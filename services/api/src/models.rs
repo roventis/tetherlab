@@ -152,9 +152,9 @@ pub struct Product {
     pub id: String,
     pub name: String,
     pub network: String, // trc20 | erc20 | bep20
-    /// Fictional demo amount. Never redeemable, never real USDT.
+    /// Fictional amount. Never redeemable, never real USDT.
     pub simulated_usdt_amount: f64,
-    /// Fictional demo credits. No cash value.
+    /// Fictional credits. No cash value.
     pub demo_credit_cost: i64,
     pub description: String,
     pub icon: String,
@@ -184,7 +184,7 @@ pub struct NetworkConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wallet {
     pub user_id: String,
-    /// Fictional demo credits. No cash value.
+    /// Fictional credits. No cash value.
     pub demo_credit_balance: i64,
     pub updated_at: DateTime<Utc>,
 }
@@ -222,7 +222,7 @@ pub struct SimulationStep {
     pub at_offset_ms: i64,
 }
 
-/// LOCAL DEMO record. Fictional values; no blockchain interaction.
+/// LOCAL record. Fictional values; no blockchain interaction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SimulationRun {
     pub id: String,
@@ -269,7 +269,7 @@ pub struct SubscriptionPlan {
 }
 
 /// Crypto subscription invoice. Buys software access only — never tokens,
-/// never demo credits.
+/// never credits.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PaymentInvoice {
     pub id: String,

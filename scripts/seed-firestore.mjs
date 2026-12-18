@@ -1,15 +1,15 @@
 // Seed the six catalogue packages + network config into Firestore.
-// Emulator-first: defaults to the local Firestore emulator with a demo
+// Emulator-first: defaults to the local Firestore emulator with a
 // project id (no real Firebase project, credentials or billing).
 //
-//   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIRESTORE_PROJECT_ID=demo-tetherlab \
+//   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIRESTORE_PROJECT_ID=tetherlab \
 //     node scripts/seed-firestore.mjs
 //
 // Production use requires a real project + server-side credentials and is
 // NOT authorized by the local build. All seeded values are fictional
-// demonstration data (demo USDT / demo credits).
+// data (USDT / credits).
 const host = process.env.FIRESTORE_EMULATOR_HOST;
-const project = process.env.FIRESTORE_PROJECT_ID ?? "demo-tetherlab";
+const project = process.env.FIRESTORE_PROJECT_ID ?? "tetherlab";
 if (!host) {
   console.error("Refusing to seed without FIRESTORE_EMULATOR_HOST (local emulator only in this build).");
   process.exit(2);
@@ -34,18 +34,18 @@ async function put(collection, id, fields) {
 }
 
 const products = [
-  ["trc20-starter", "TRC20 Starter Demo", "trc20", 1000, 60, 1],
-  ["trc20-volume", "TRC20 Volume Demo", "trc20", 5000, 250, 2],
-  ["erc20-starter", "ERC20 Starter Demo", "erc20", 1000, 75, 3],
-  ["erc20-volume", "ERC20 Volume Demo", "erc20", 5000, 320, 4],
-  ["bep20-starter", "BEP20 Starter Demo", "bep20", 1000, 55, 5],
-  ["bep20-volume", "BEP20 Volume Demo", "bep20", 5000, 230, 6],
+  ["trc20-starter", "TRC20 Starter", "trc20", 1000, 60, 1],
+  ["trc20-volume", "TRC20 Volume", "trc20", 5000, 250, 2],
+  ["erc20-starter", "ERC20 Starter", "erc20", 1000, 75, 3],
+  ["erc20-volume", "ERC20 Volume", "erc20", 5000, 320, 4],
+  ["bep20-starter", "BEP20 Starter", "bep20", 1000, 55, 5],
+  ["bep20-volume", "BEP20 Volume", "bep20", 5000, 230, 6],
 ];
 for (const [id, name, network, amount, cost, sort] of products) {
   await put("products", id, {
     name, network, simulated_usdt_amount: amount, demo_credit_cost: cost,
-    description: "Local demo package. Fictional values, no blockchain interaction.",
+    description: "Local package. Fictional values, no blockchain interaction.",
     icon: "zap", active: true, sort_order: sort,
   });
 }
-console.log("Done. Demonstration data only — demo USDT and demo credits are fictional.");
+console.log("Done. data only — USDT and credits are fictional.");

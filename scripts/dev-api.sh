@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local development only: explicit dev environment, seeded dev accounts and
-# test-payment demo are opt-in here and never production defaults.
+# test-payment are opt-in here and never production defaults.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"

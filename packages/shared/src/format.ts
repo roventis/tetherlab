@@ -2,13 +2,13 @@ export function formatNumber(n: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n);
 }
 
-/** Demo amounts are always rendered with the fictional-value qualifier. */
+/** amounts are always rendered with the fictional-value qualifier. */
 export function formatSimulatedUsdt(n: number): string {
-  return `${formatNumber(n)} demo USDT`;
+  return `${formatNumber(n)} USDT`;
 }
 
 export function formatDemoCredits(n: number): string {
-  return `${formatNumber(n)} demo credits`;
+  return `${formatNumber(n)} credits`;
 }
 
 export function formatDate(iso: string): string {

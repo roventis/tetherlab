@@ -43,7 +43,7 @@ try {
         cargo test --test api_contract -- --ignored --nocapture
         if ($LASTEXITCODE -ne 0) { throw "native API contract failed" }
     } finally { Pop-Location }
-    Write-Output "PASS - isolated loopback API, integration, demo idempotency"
+    Write-Output "PASS - isolated loopback API, integration, idempotency"
 } finally {
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force }
     foreach ($name in $old.Keys) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }

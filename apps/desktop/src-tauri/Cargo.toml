@@ -2,7 +2,7 @@
 name = "tetherlab-desktop"
 version = "0.1.0"
 edition = "2021"
-description = "TETHERLAB — educational USDT testnet/local demo desktop software (Tauri 2)"
+description = "TETHERLAB — educational USDT testnet/local desktop software (Tauri 2)"
 
 [lib]
 name = "tetherlab_desktop_lib"

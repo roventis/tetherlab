@@ -74,9 +74,9 @@ pub fn parse_credit_amount(value: &str) -> Result<i64, String> {
     }
     let parsed: i64 = trimmed[..end]
         .parse()
-        .map_err(|_| "Enter a positive number of demo credits.".to_owned())?;
+        .map_err(|_| "Enter a positive number of credits.".to_owned())?;
     if parsed <= 0 {
-        return Err("Enter a positive number of demo credits.".into());
+        return Err("Enter a positive number of credits.".into());
     }
     Ok(parsed)
 }

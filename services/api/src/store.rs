@@ -333,7 +333,7 @@ impl Db {
             .unwrap()
     }
 
-    /// Apply a signed demo-credit delta atomically (caller holds write lock).
+    /// Apply a signed credit delta atomically (caller holds write lock).
     /// Returns Err when the resulting balance would go negative.
     pub fn apply_credit_delta(
         &mut self,
@@ -347,10 +347,10 @@ impl Db {
         let balance = self.wallet_mut(user_id).demo_credit_balance;
         let new_balance = balance
             .checked_add(delta)
-            .ok_or_else(|| "demo credit balance overflow".to_string())?;
+            .ok_or_else(|| "credit balance overflow".to_string())?;
         if new_balance < 0 {
             return Err(format!(
-                "insufficient demo credits: balance {balance}, required {}",
+                "insufficient credits: balance {balance}, required {}",
                 -delta
             ));
         }
@@ -424,7 +424,7 @@ impl Db {
 pub fn is_reserved_seeded_email(email: &str) -> bool {
     matches!(
         email.to_lowercase().as_str(),
-        "admin@tetherlab.local" | "demo@tetherlab.local"
+        "admin@tetherlab.local" | "user@tetherlab.local"
     )
 }
 
@@ -541,7 +541,7 @@ mod tests {
     #[test]
     fn reserved_seeded_emails_recognized() {
         assert!(is_reserved_seeded_email("admin@tetherlab.local"));
-        assert!(is_reserved_seeded_email("Demo@TetherLab.Local"));
+        assert!(is_reserved_seeded_email("User@TetherLab.Local"));
         assert!(!is_reserved_seeded_email("owner@example.com"));
     }
 
@@ -574,7 +574,7 @@ mod tests {
             drop(db);
             store.persist().unwrap();
         }
-        // Demo restart: reload from the same file.
+        // restart: reload from the same file.
         let store = Store::load(path.clone());
         let db = store.db.read().unwrap();
         let user = db.users.iter().find(|u| u.id == "u-restart").unwrap();
@@ -632,7 +632,7 @@ mod tests_phase6d {
         let (store_a, path) = seeded_store("overspend");
         let store_a = Arc::new(store_a);
         let store_b = Arc::new(Store::load(path));
-        // Two instances (running demo two API processes), 20 concurrent
+        // Two instances (running two API processes), 20 concurrent
         // debits of 10 against a balance of 100: exactly 10 succeed.
         let mut handles = Vec::new();
         for i in 0..20 {

@@ -94,7 +94,7 @@ impl AppState {
     }
 }
 
-/// Test-payment demo requires BOTH an explicit development/test
+/// Test-payment requires BOTH an explicit development/test
 /// environment AND explicit opt-in. Missing/unknown/production values fail
 /// closed. Release builds additionally compile the endpoint out entirely
 /// (unless the `dev-tools` feature is explicitly enabled).
@@ -740,7 +740,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/payments/invoices",
             get(list_invoices).post(create_invoice),
         );
-    // Test-payment demo endpoint exists only in debug builds or with
+    // Test-payment endpoint exists only in debug builds or with
     // the explicit `dev-tools` feature; production release builds do not
     // expose it at all.
     #[cfg(any(debug_assertions, feature = "dev-tools"))]
@@ -1088,12 +1088,12 @@ async fn register(
             &user_id,
             500,
             "welcome_grant",
-            "Welcome grant — fictional demo credits, no cash value",
+            "Welcome grant — fictional credits, no cash value",
             None,
             None,
         );
         db.notify(&user_id, "Welcome to TETHERLAB",
-            "You received 500 fictional demo credits for local demo runs. Demo USDT is educational only and never real.",
+            "You received 500 fictional credits for local runs. USDT is educational only and never real.",
             "success");
         db.audit(
             Some(&user),
@@ -1351,7 +1351,7 @@ async fn session_sync(
                     &user_id,
                     500,
                     "welcome_grant",
-                    "Welcome grant — fictional demo credits, no cash value",
+                    "Welcome grant — fictional credits, no cash value",
                     None,
                     None,
                 );
@@ -2185,7 +2185,7 @@ async fn dashboard(
     })))
 }
 
-/* ---------------- demo runs ---------------- */
+/* ---------------- runs ---------------- */
 
 #[derive(Deserialize)]
 struct RunSimulationBody {
@@ -2201,10 +2201,10 @@ async fn run_simulation(
     let session_id = claims.sid.clone();
     maintenance_block(&state, &user)?;
     let key = idempotency_key(&headers)
-        .ok_or_else(|| bad("Idempotency-Key header is required for demo runs"))?;
+        .ok_or_else(|| bad("Idempotency-Key header is required for runs"))?;
     let fingerprint = crate::db::sha256_hex(format!("simulation:{}", body.product_id).as_bytes());
     // One SQL transaction: idempotency check, balance debit, ledger entry,
-    // demo record, notification and idempotency record commit or
+    // record, notification and idempotency record commit or
     // roll back together. Concurrent duplicates serialize on BEGIN
     // IMMEDIATE, so a second request replays instead of double-spending.
     let response = transact(&state, |db| {
@@ -2216,9 +2216,7 @@ async fn run_simulation(
         }
         if let Some(settings) = &db.settings {
             if !settings.feature_flags.simulator_enabled && !user.role.is_admin() {
-                return Err(forbidden(
-                    "the demo is currently disabled by the administrator",
-                ));
+                return Err(forbidden("currently disabled by the administrator"));
             }
         }
         let product = db
@@ -2242,14 +2240,14 @@ async fn run_simulation(
             &user.id,
             -product.demo_credit_cost,
             "simulation_spend",
-            &format!("Local demo: {} (fictional demo credits)", product.name),
+            &format!("Local: {} (fictional credits)", product.name),
             Some(&run_id),
             Some(&user.id),
         )
         .map_err(|e| err(StatusCode::PAYMENT_REQUIRED, "insufficient_demo_credits", e))?;
         let run = SimulationRun {
             id: run_id,
-            reference: reference("SIM"),
+            reference: reference("TL"),
             user_id: user.id.clone(),
             product_id: product.id.clone(),
             product_name: product.name.clone(),
@@ -2264,9 +2262,9 @@ async fn run_simulation(
         db.simulations.push(run.clone());
         db.notify(
             &user.id,
-            "Demo completed",
+            "Completed",
             &format!(
-                "{} — {} demo USDT (fictional, local only). Reference {}",
+                "{} — {} USDT (fictional, local only). Reference {}",
                 product.name, product.simulated_usdt_amount, run.reference
             ),
             "success",
@@ -2426,7 +2424,7 @@ async fn create_credit_request(
     let session_id = claims.sid.clone();
     let key = idempotency_key(&headers).ok_or_else(|| bad("Idempotency-Key header is required"))?;
     if body.amount <= 0 || body.amount > 100_000 {
-        return Err(bad("amount must be between 1 and 100,000 demo credits"));
+        return Err(bad("amount must be between 1 and 100,000 credits"));
     }
     if body.reason.trim().len() < 4 {
         return Err(bad("give a short reason for the request"));
@@ -2783,7 +2781,7 @@ fn process_verified_payment(state: &AppState, payload: &WebhookBody) -> ApiResul
             user.subscription_expires_at = Some(base + Duration::days(plan_days));
         }
         db.notify(&user_id, "Subscription activated",
-            &format!("Payment for {} was independently verified; Pro access is active. This bought software access only — no tokens or demo credits.",
+            &format!("Payment for {} was independently verified; Pro access is active. This bought software access only — no tokens or credits.",
                 invoice.plan_name),
             "success");
         db.audit(
@@ -2826,7 +2824,7 @@ async fn simulate_verified_webhook(
     let user = authenticate(&state, &headers).await?;
     if !state.provider.is_test_double() || !state.allow_test_payments {
         return Err(forbidden(
-            "test payment demo is disabled (requires local test-double provider and ALLOW_TEST_PAYMENTS=1)"));
+            "test payment is disabled (requires local test-double provider and ALLOW_TEST_PAYMENTS=1)"));
     }
     let invoice = {
         let db = state.store.read_db();
@@ -2849,7 +2847,7 @@ async fn simulate_verified_webhook(
     .unwrap();
     let Some(secret) = state.webhook_secret.as_deref() else {
         return Err(forbidden(
-            "test payment demo requires an explicitly configured webhook secret",
+            "test payment requires an explicitly configured webhook secret",
         ));
     };
     let signature = crate::payments::sign_hmac_sha256(secret, &raw);
@@ -2945,11 +2943,11 @@ fn validate_product(candidate: &Product) -> Result<(), ApiErr> {
         || candidate.simulated_usdt_amount > 1_000_000_000.0
     {
         return Err(bad(
-            "demo amount must be finite, greater than 0 and at most 1,000,000,000",
+            "amount must be finite, greater than 0 and at most 1,000,000,000",
         ));
     }
     if !(0..=1_000_000).contains(&candidate.demo_credit_cost) {
-        return Err(bad("demo credit cost must be between 0 and 1,000,000"));
+        return Err(bad("credit cost must be between 0 and 1,000,000"));
     }
     if candidate.description.len() > 2000 {
         return Err(bad("description is too long"));
@@ -3358,13 +3356,11 @@ async fn admin_adjust_credits(
     let admin = require_super(&state, &headers).await?;
     admin_rate_ok(&state, &admin)?;
     if body.user_id == admin.id {
-        return Err(forbidden("you cannot adjust your own demo credits"));
+        return Err(forbidden("you cannot adjust your own credits"));
     }
     let key = idempotency_key(&headers).ok_or_else(|| bad("Idempotency-Key header is required"))?;
     if body.amount == 0 || body.amount.abs() > 1_000_000 {
-        return Err(bad(
-            "amount must be non-zero and within ±1,000,000 demo credits",
-        ));
+        return Err(bad("amount must be non-zero and within ±1,000,000 credits"));
     }
     if body.reason.trim().len() < 4 || body.reason.len() > 500 {
         return Err(bad("an adjustment reason is required for the audit log"));
@@ -3405,9 +3401,9 @@ async fn admin_adjust_credits(
             .map_err(|e| err(StatusCode::PAYMENT_REQUIRED, "insufficient_demo_credits", e))?;
         db.notify(
             &body.user_id,
-            "Demo credits adjusted",
+            "Credits adjusted",
             &format!(
-                "An administrator {} {} fictional demo credits. Reason: {}",
+                "An administrator {} {} fictional credits. Reason: {}",
                 if body.amount > 0 {
                     "granted"
                 } else {
@@ -3423,7 +3419,7 @@ async fn admin_adjust_credits(
             "admin.credit_adjust",
             "demo_wallet",
             Some(&body.user_id),
-            format!("{} demo credits: {}", body.amount, body.reason.trim()),
+            format!("{} credits: {}", body.amount, body.reason.trim()),
         );
         let wallet = db
             .wallets
@@ -3523,7 +3519,7 @@ async fn admin_review_credit_request(
                 "Credit request rejected"
             },
             &format!(
-                "{} fictional demo credits — {}",
+                "{} fictional credits — {}",
                 request.amount,
                 body.note
                     .clone()
@@ -3536,7 +3532,7 @@ async fn admin_review_credit_request(
             "admin.credit_request_review",
             "credit_request",
             Some(&id),
-            format!("{} {} demo credits", updated.status, request.amount),
+            format!("{} {} credits", updated.status, request.amount),
         );
         Ok(updated)
     })?;
