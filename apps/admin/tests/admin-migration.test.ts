@@ -71,7 +71,7 @@ test("no SWIPECHAIN branding or marketplace surfaces entered admin", () => {
     adminSource,
     /SWIPECHAIN|gift[ -]?cards?|shopping cart|checkout|shipping|marketplace|promotions?|youtube/i,
   );
-  assert.match(app, /Simulated USDT and demo credits are fictional and nonredeemable/);
+  assert.match(app, /Demo USDT and demo credits are fictional and nonredeemable/);
 });
 
 test("Phase 6C auth/session and SSE: memory token, cookie refresh, header SSE", () => {
@@ -136,8 +136,8 @@ test("payment review cannot manually approve or fabricate verification", () => {
   assert.match(pages, /there is no approve button, by design/);
 });
 
-test("demo-credit and simulation safety copy remains explicit", () => {
-  assert.match(pages, /Amounts are fictional simulated USDT; costs are fictional demo credits/);
+test("demo-credit and demo safety copy remains explicit", () => {
+  assert.match(pages, /Amounts are fictional demo USDT; costs are fictional demo credits/);
   assert.match(pages, /Fictional credits only/);
   assert.match(pages, /immutable ledger \+ audit log/);
   assert.match(pages, /broadcast unavailable/);

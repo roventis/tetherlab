@@ -19,7 +19,7 @@
   off-machine storage. Restore only into a new empty target and verify
   with `db-status`.
 - Fail-closed defaults (Phase 6B): seeded dev accounts and test-payment
-  simulation require explicit development/test opt-in and are compiled out
+  demo require explicit development/test opt-in and are compiled out
   of release builds; webhook verification needs an explicitly configured
   secret (no fallback). First production admin: one-time offline bootstrap
   via `TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
@@ -77,7 +77,7 @@ supply-chain hole. Enabling it is a separate approved phase.
    fee review, India eligibility unverified).
 2. Implement `PaymentProvider` for it server-side; credentials in env/
    secret manager; test payments stay disabled (default) and the test-double
-   simulate endpoint is absent from release builds.
+   run endpoint is absent from release builds.
 3. Public HTTPS webhook endpoint; verify signatures per provider docs;
    re-query provider status before granting; reconcile amount/currency.
 4. Renewals are new invoices (no auto-debit from self-custody wallets);

@@ -29,7 +29,7 @@ export function SimulationDrawer({
   run, onClose,
 }: { run: SimulationRun; onClose: () => void }) {
   return (
-    <Drawer title="Simulation detail" subtitle={run.reference} onClose={onClose}>
+    <Drawer title="Demo detail" subtitle={run.reference} onClose={onClose}>
       <div className="space-y-5">
         <div className="flex flex-wrap gap-2">
           <ModeBadge mode="local_simulation" />
@@ -39,7 +39,7 @@ export function SimulationDrawer({
         <dl className="space-y-2.5 text-sm">
           {[
             ["Package", run.product_name],
-            ["Simulated amount", formatSimulatedUsdt(run.simulated_usdt_amount)],
+            ["Demo amount", formatSimulatedUsdt(run.simulated_usdt_amount)],
             ["Demo credits spent", formatDemoCredits(run.demo_credits_spent)],
             ["Reference (not a tx hash)", run.reference],
             ["Created", formatDate(run.created_at)],
@@ -108,7 +108,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
             Welcome back, {user?.full_name.split(" ")[0]}
           </h2>
           <p className="text-sm text-text-secondary">
-            All values below are fictional local-simulation data.
+            All values below are fictional local demo data.
           </p>
         </div>
         {data.contains_demonstration_data && (
@@ -117,7 +117,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
         <div className="ml-auto flex gap-2">
           <Button onClick={() => navigate("wallet")}><Wallet size={15} /> Demo wallet</Button>
           <Button variant="primary" onClick={() => navigate("simulator")}>
-            <Play size={15} /> Start simulation
+            <Play size={15} /> Start demo
           </Button>
         </div>
       </div>
@@ -130,15 +130,15 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
           icon={<Coins size={16} />}
         />
         <Stat
-          label="Simulation runs"
+          label="Demo runs"
           value={formatNumber(data.total_simulation_runs)}
-          sub="Local simulation only"
+          sub="Local demo only"
           icon={<Activity size={16} />}
         />
         <Stat
-          label="Simulated volume"
+          label="Demo volume"
           value={formatNumber(data.total_simulated_usdt_volume)}
-          sub="Simulated USDT (fictional)"
+          sub="Demo USDT (fictional)"
           icon={<Layers size={16} />}
         />
         <Stat
@@ -152,7 +152,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
       <div className="grid gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader
-            title="Simulation activity"
+            title="Demo activity"
             subtitle="Runs per period, from your server-side records"
             action={
               <div className="flex rounded-lg border border-border p-0.5">
@@ -182,7 +182,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
         </Card>
 
         <Card>
-          <CardHeader title="Network breakdown" subtitle="Simulated volume by network" />
+          <CardHeader title="Network breakdown" subtitle="Demo volume by network" />
           <div className="space-y-4 px-5 py-4">
             {data.network_breakdown.map((n) => {
               const pct = data.total_simulated_usdt_volume > 0
@@ -215,23 +215,23 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
       <div className="grid gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader
-            title="Recent simulations"
-            subtitle="Local simulation records — references are not transaction hashes"
+            title="Recent demo runs"
+            subtitle="Local demo records — references are not transaction hashes"
             action={<Button variant="ghost" onClick={() => navigate("transactions")}>View all</Button>}
           />
           <DataTable
             columns={[
               { key: "reference", header: "Reference", render: (r) => <span className="font-mono text-xs">{r.reference}</span> },
               { key: "network", header: "Network", render: (r) => <NetworkBadge network={r.network} /> },
-              { key: "amount", header: "Simulated amount", render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
+              { key: "amount", header: "Demo amount", render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
               { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
               { key: "date", header: "Date", render: (r) => <span className="text-text-secondary">{formatDate(r.created_at)}</span> },
             ]}
             rows={data.recent_simulations}
             rowKey={(r) => r.id}
             onRowClick={setSelected}
-            emptyTitle="No simulations yet"
-            emptyBody="Run your first local simulation from the USDT Simulator."
+            emptyTitle="No demo runs yet"
+            emptyBody="Run your first local demo from the USDT Demo."
           />
         </Card>
 
@@ -257,7 +257,7 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
   );
 }
 
-/* ---------------- Simulator ---------------- */
+/* ---------------- Demo ---------------- */
 
 export function SimulatorPage() {
   const { api, config, refreshTick, refresh } = useApp();
@@ -292,11 +292,11 @@ export function SimulatorPage() {
       idempotencyRef.current = "";
       setConfirming(null);
       setResult(res.run);
-      toast("success", "Simulation completed",
-        `${formatSimulatedUsdt(res.run.simulated_usdt_amount)} simulated locally. New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)}.`);
+      toast("success", "Demo completed",
+        `${formatSimulatedUsdt(res.run.simulated_usdt_amount)} processed in local demo. New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)}.`);
       refresh();
     } catch (e) {
-      toast("error", "Simulation failed", errorMessage(e));
+      toast("error", "Demo failed", errorMessage(e));
     } finally {
       setRunning(false);
     }
@@ -306,7 +306,7 @@ export function SimulatorPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <div>
-          <h2 className="font-display text-2xl font-bold text-text-primary">USDT Simulator</h2>
+          <h2 className="font-display text-2xl font-bold text-text-primary">USDT Demo</h2>
           <p className="text-sm text-text-secondary">
             Six configurable packages, fetched live from the server catalogue.
           </p>
@@ -319,7 +319,7 @@ export function SimulatorPage() {
 
       {!simulatorEnabled && (
         <div className="rounded-lg border border-border bg-surface-elevated px-4 py-3 text-sm text-warning">
-          The simulator is currently disabled by the administrator. You can browse packages, but runs are blocked server-side.
+          The demo is currently disabled by the administrator. You can browse packages, but runs are blocked server-side.
         </div>
       )}
 
@@ -341,7 +341,7 @@ export function SimulatorPage() {
         </Select>
         <Select className="w-48" aria-label="Sort packages" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="catalogue">Catalogue order</option>
-          <option value="amount">Simulated amount</option>
+          <option value="amount">Demo amount</option>
           <option value="cost">Demo credit cost</option>
           <option value="name">Name</option>
         </Select>
@@ -380,7 +380,7 @@ export function SimulatorPage() {
                       <p className="font-mono text-2xl leading-none font-semibold">
                         {formatNumber(p.simulated_usdt_amount)}
                       </p>
-                      <p className="mt-1 text-xs text-text-secondary">simulated USDT (fictional)</p>
+                      <p className="mt-1 text-xs text-text-secondary">demo USDT (fictional)</p>
                     </div>
                     <div className="text-right">
                       <p className="font-mono font-display text-lg font-semibold text-text-primary text-accent">
@@ -396,7 +396,7 @@ export function SimulatorPage() {
                     onClick={() => { idempotencyRef.current = ""; setConfirming(p); }}
                   >
                     <Play size={15} />
-                    {!simulatorEnabled ? "Simulator disabled" : affordable ? "Start simulation" : "Insufficient demo credits"}
+                    {!simulatorEnabled ? "Demo disabled" : affordable ? "Start demo" : "Insufficient demo credits"}
                   </Button>
                 </Card>
               );
@@ -411,7 +411,7 @@ export function SimulatorPage() {
       )}
 
       {confirming && (
-        <Modal title="Confirm local simulation" subtitle={confirming.name} onClose={() => setConfirming(null)}>
+        <Modal title="Confirm local demo" subtitle={confirming.name} onClose={() => setConfirming(null)}>
           <div className="space-y-4 text-sm">
             <div className="flex gap-2">
               <ModeBadge mode="local_simulation" />
@@ -419,7 +419,7 @@ export function SimulatorPage() {
             </div>
             <dl className="space-y-2">
               {[
-                ["Simulated amount", formatSimulatedUsdt(confirming.simulated_usdt_amount)],
+                ["Demo amount", formatSimulatedUsdt(confirming.simulated_usdt_amount)],
                 ["Demo credit cost", formatDemoCredits(confirming.demo_credit_cost)],
                 ["Balance after", formatDemoCredits(balance - confirming.demo_credit_cost)],
               ].map(([k, v]) => (
@@ -431,13 +431,13 @@ export function SimulatorPage() {
             </dl>
             <p className="rounded-lg border border-border bg-surface-elevated px-3.5 py-2.5 text-xs leading-relaxed text-info">
               This runs entirely locally on the server. No blockchain transaction
-              is created, no hash is generated, and the simulated amount is
+              is created, no hash is generated, and the demo amount is
               fictional educational value.
             </p>
             <div className="flex justify-end gap-2">
               <Button onClick={() => setConfirming(null)}>Cancel</Button>
               <Button variant="primary" loading={running} onClick={() => void run(confirming)}>
-                Run simulation
+                Run demo
               </Button>
             </div>
           </div>
@@ -463,7 +463,7 @@ export function NetworksPage() {
           <h2 className="font-display text-2xl font-bold text-text-primary">Networks</h2>
           <p className="text-sm text-text-secondary">
             Verified testnet configuration. Testnet records are kept strictly
-            separate from local simulation records.
+            separate from local demo records.
           </p>
         </div>
         <ModeBadge mode="testnet" />
@@ -540,7 +540,7 @@ export function NetworksPage() {
       <Card>
         <CardHeader
           title="Your testnet records"
-          subtitle="Separate from local simulation history"
+          subtitle="Separate from local demo history"
         />
         {records.data && records.data.items.length === 0 ? (
           <EmptyState

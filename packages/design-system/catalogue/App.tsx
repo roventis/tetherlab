@@ -39,7 +39,7 @@ import {
 
 const sections = [
   "Overview",
-  "USDT Simulator",
+  "USDT Demo",
   "Networks",
   "Demo Wallet",
   "Crypto Payments",
@@ -126,7 +126,7 @@ export function Catalogue() {
             eyebrow="Phase 1 · Design system only"
             title="Original design, separate product"
             description="TetherLab catalogue fixture using the extracted SWIPECHAIN tokens, typography, components, states, spacing, and responsive conventions. No marketplace content or branding is included."
-            action={<Badge variant="warning">LOCAL SIMULATION · FICTIONAL</Badge>}
+            action={<Badge variant="warning">LOCAL DEMO · FICTIONAL</Badge>}
           />
 
           <Section eyebrow="Tokens" title="Colour and typography">
@@ -151,7 +151,7 @@ export function Catalogue() {
               <p className="font-display text-3xl font-bold sm:text-4xl">Page heading</p>
               <p className="font-display text-2xl font-bold">Section heading</p>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Plus Jakarta Sans body text for simulator guidance, settings, documentation, and
+                Plus Jakarta Sans body text for demo guidance, settings, documentation, and
                 support content.
               </p>
               <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">
@@ -210,7 +210,7 @@ export function Catalogue() {
                     <option>BEP20</option>
                   </Select>
                 </Field>
-                <Field label="Simulation reference" htmlFor="catalogue-reference" labelSize="compact">
+                <Field label="Demo reference" htmlFor="catalogue-reference" labelSize="compact">
                   <Input id="catalogue-reference" variant="backgroundMono" defaultValue="SIM-2026-001" />
                 </Field>
                 <Field label="Demo credits" htmlFor="catalogue-credits" labelSize="compact">
@@ -221,7 +221,7 @@ export function Catalogue() {
                 <Textarea id="catalogue-message" variant="background" rows={3} placeholder="Describe the issue" />
               </Field>
               <label className="flex items-center gap-2 text-sm text-text-secondary">
-                <Checkbox defaultChecked /> I understand simulated values are fictional.
+                <Checkbox defaultChecked /> I understand demo values are fictional.
               </label>
               <div className="flex flex-wrap gap-3">
                 <Button size="small" type="submit">Save settings</Button>
@@ -233,8 +233,8 @@ export function Catalogue() {
           <Section eyebrow="Data" title="Cards, statistics, and table">
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <StatCard label="Demo credits" value="1,250" />
-              <StatCard label="Simulation runs" value="42" />
-              <StatCard label="Simulated volume" value="25,000" />
+              <StatCard label="Demo runs" value="42" />
+              <StatCard label="Demo volume" value="25,000" />
               <StatCard label="Account status" value="ACTIVE" />
             </div>
             <TableWrapper>
@@ -244,7 +244,7 @@ export function Catalogue() {
                     <TableHeaderCell>Reference</TableHeaderCell>
                     <TableHeaderCell>Network</TableHeaderCell>
                     <TableHeaderCell>Status</TableHeaderCell>
-                    <TableHeaderCell align="right">Simulated amount</TableHeaderCell>
+                    <TableHeaderCell align="right">Demo amount</TableHeaderCell>
                   </tr>
                 </TableHead>
                 <TableBody>
@@ -281,7 +281,7 @@ export function Catalogue() {
               <div className="space-y-6">
                 <PageHeader
                   titleSize="section"
-                  title="USDT Simulator"
+                  title="USDT Demo"
                   description="All eleven TetherLab sections use the original card-sidebar conventions."
                 />
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -291,9 +291,9 @@ export function Catalogue() {
                 </div>
                 <EmptyState
                   compact
-                  title="No simulation selected"
+                  title="No demo selected"
                   description="Empty states preserve the original flat bordered surface."
-                  action={<Button size="medium">Start simulation</Button>}
+                  action={<Button size="medium">Start demo</Button>}
                 />
               </div>
             </AdminLayout>
@@ -319,13 +319,13 @@ export function Catalogue() {
         brand={
           <p className="font-display text-xl font-bold tracking-tight text-text-primary">TETHERLAB</p>
         }
-        description="Educational USDT testnet and local-simulation software. Simulated values are fictional and have no cash value."
+        description="Educational USDT testnet and local demo software. Demo values are fictional and have no cash value."
         columns={[
           {
             title: "Product",
             links: [
               { label: "Overview", href: "#overview" },
-              { label: "USDT Simulator", href: "#usdt-simulator" },
+              { label: "USDT Demo", href: "#usdt-simulator" },
               { label: "Networks", href: "#networks" },
             ],
           },
@@ -340,14 +340,14 @@ export function Catalogue() {
           {
             title: "Modes",
             links: [
-              { label: "Local Simulation", href: "#overview" },
+              { label: "Local Demo", href: "#overview" },
               { label: "Testnet", href: "#networks" },
               { label: "Demo Wallet", href: "#demo-wallet" },
             ],
           },
         ]}
         bottomLeft="© 2026 TETHERLAB. All rights reserved."
-        bottomRight="LOCAL SIMULATION · FICTIONAL VALUES"
+        bottomRight="LOCAL DEMO · FICTIONAL VALUES"
       />
     </div>
   );

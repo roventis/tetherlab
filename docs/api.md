@@ -5,7 +5,7 @@ Base (local): `http://127.0.0.1:8787` · Auth: `Authorization: Bearer <token>`
 Errors: `{ "error": { "code": "...", "message": "..." } }`.
 Mutations marked † require an `Idempotency-Key` header; replays return the
 stored response. Lists accept `search, network, status, sort, dir, page,
-page_size` (simulations also `from, to` as YYYY-MM-DD) and return
+page_size` (demo runs also `from, to` as YYYY-MM-DD) and return
 `{items, total, page, page_size}`.
 
 ## Public
@@ -26,7 +26,7 @@ page_size` (simulations also `from, to` as YYYY-MM-DD) and return
 - `GET /announcements`
 - `GET /dashboard?range=daily|weekly|monthly`
 - `POST /simulations` † `{product_id}` — atomic demo-credit debit +
-  LOCAL SIMULATION record (reference is not a tx hash)
+  LOCAL DEMO record (reference is not a tx hash)
 - `GET /simulations`, `GET /testnet/records` (separate schema)
 - `GET /wallet`, `GET /wallet/ledger`
 - `GET|POST /wallet/credit-requests` †

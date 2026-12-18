@@ -54,7 +54,7 @@ export interface Product {
   id: string;
   name: string;
   network: NetworkId;
-  /** Fictional simulated amount. Never redeemable, never real USDT. */
+  /** Fictional demo amount. Never redeemable, never real USDT. */
   simulated_usdt_amount: number;
   /** Fictional demo credits required. No cash value. */
   demo_credit_cost: number;
@@ -126,7 +126,7 @@ export interface CreditRequest {
 
 export type SimulationStatus = "completed" | "failed" | "refunded";
 
-/** A LOCAL SIMULATION record. Fictional values; no blockchain interaction. */
+/** A LOCAL DEMO record. Fictional values; no blockchain interaction. */
 export interface SimulationRun {
   id: string;
   /** Internal reference, explicitly not a transaction hash. */
@@ -188,7 +188,7 @@ export interface SubscriptionPlan {
 }
 
 /**
- * Crypto subscription invoice. Separate from demo credits / simulated USDT:
+ * Crypto subscription invoice. Separate from demo credits / demo USDT:
  * paying an invoice buys software access only, never tokens.
  */
 export interface PaymentInvoice {

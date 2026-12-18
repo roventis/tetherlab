@@ -2,8 +2,8 @@
 
 Updated: 2026-12-15 (Phase 5B Slint native desktop migration; awaiting user acceptance)
 Mode: LOCAL DEVELOPMENT ONLY. No deployment, no Firebase project, no payment
-processor account, no spend (strict ₹0). Educational simulator: all simulated
-USDT / demo credits are fictional, labelled LOCAL SIMULATION. Testnet mode is
+processor account, no spend (strict ₹0). Educational demo: all demo
+USDT / demo credits are fictional, labelled LOCAL DEMO. Testnet mode is
 read-only configuration/status; transaction broadcast is unavailable and never
 faked.
 
@@ -15,7 +15,7 @@ faked.
 | 4 | Authentication | PARTIAL | Local Argon2+JWT PASS (integration); Firebase Auth + JWKS verification coded, untested without project |
 | 5 | Dashboard | PASS | Server data, chart ranges, network breakdown, recent runs, announcements |
 | 6 | Six-product catalogue | PASS | API-fetched; seeded prices match brief; admin edit reflected without rebuild (integration) |
-| 7 | Simulation engine | PASS | Atomic debit, idempotent, educational step log, no hash fabricated |
+| 7 | Demo engine | PASS | Atomic debit, idempotent, educational step log, no hash fabricated |
 | 8 | Demo wallet + ledger | PASS | Atomic/idempotent, requests + admin review, immutable ledger |
 | 9 | Crypto subscription payments | PARTIAL | Adapter + HMAC webhook verification + labelled test double PASS; no real provider/address (not authorized) |
 | 10 | Rust Axum backend | PASS | fmt clean, clippy clean, 8 unit tests, 34 integration tests |
@@ -34,7 +34,7 @@ faked.
 - `cargo test` (services/api) — 8/8 PASS (incl. x509 RSA extraction vs openssl)
 - `cargo fmt` + `cargo clippy --all-targets` — clean, 0 warnings
 - API integration (`scripts/integration_test.py`, fresh seeded store) — 34/34 PASS
-  (auth, catalogue prices, idempotent simulation, RBAC, remote catalogue edit,
+  (auth, catalogue prices, idempotent demo, RBAC, remote catalogue edit,
   credit request approval, invoice/test-webhook entitlement, manual-approve
   impossibility, bad-signature rejection, suspension, audit log)
 - UI smoke (headless Chromium, real login flows) — 8 screenshots, desktop
@@ -92,7 +92,7 @@ faked.
 - Phase 6E Google sign-in removed completely: web GIS buttons, native
   system-browser PKCE flow, server Google endpoints/JWKS/config, shared
   Google client code, GIS CSP origins. Local email/password auth, sessions,
-  RBAC, simulator and payments test-double unchanged. Firebase adapter
+  RBAC, demo and payments test-double unchanged. Firebase adapter
   boundary (pre-existing, inactive) is separate and untouched.
 - Migration `0004_external_identities.sql` file retained (applied migrations
   are immutable); existing databases keep the now-unused

@@ -574,7 +574,7 @@ mod tests {
             drop(db);
             store.persist().unwrap();
         }
-        // Simulated restart: reload from the same file.
+        // Demo restart: reload from the same file.
         let store = Store::load(path.clone());
         let db = store.db.read().unwrap();
         let user = db.users.iter().find(|u| u.id == "u-restart").unwrap();
@@ -632,7 +632,7 @@ mod tests_phase6d {
         let (store_a, path) = seeded_store("overspend");
         let store_a = Arc::new(store_a);
         let store_b = Arc::new(Store::load(path));
-        // Two instances (simulating two API processes), 20 concurrent
+        // Two instances (running demo two API processes), 20 concurrent
         // debits of 10 against a balance of 100: exactly 10 succeed.
         let mut handles = Vec::new();
         for i in 0..20 {

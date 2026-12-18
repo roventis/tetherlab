@@ -43,7 +43,7 @@ unverified on a real Windows machine.
 
 ## Safety
 
-Simulated USDT and demo credits are fictional, nonredeemable educational
+Demo USDT and demo credits are fictional, nonredeemable educational
 values. Testnet configuration is read-only; broadcast is unavailable and no
 hash/confirmation is fabricated. Crypto subscription payments buy software
 access only and require independent signed-webhook verification; the local
@@ -80,7 +80,7 @@ native app; the support form's local-build note is gated the same way.
 - Every button, nav item, filter chip, checkbox and clickable row is
   Tab-focusable with a visible focus ring, Enter/Space activation, and
   disabled/loading controls are excluded from Tab order.
-- Modals (command palette, confirm, credit request, simulation drawer,
+- Modals (command palette, confirm, credit request, demo drawer,
   mobile navigation) trap Tab/Shift+Tab among their enabled controls,
   focus a safe first control on open (Cancel for the credit-spending
   confirm), close predictably with Escape (ignored while a request is

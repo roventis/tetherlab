@@ -41,7 +41,7 @@ test("Phase 3 preserves all eleven route IDs and labels", () => {
     "deposits", "notifications", "docs", "settings", "support",
   ]);
   assert.deepEqual(TETHERLAB_SECTIONS.map((section) => section.label), [
-    "Overview", "USDT Simulator", "Networks", "Demo Wallet", "Crypto Payments",
+    "Overview", "USDT Demo", "Networks", "Demo Wallet", "Crypto Payments",
     "Transactions", "Deposit History", "Notifications", "Documentation",
     "Settings", "Help & Support",
   ]);
@@ -85,7 +85,7 @@ test("no marketplace branding or commerce surfaces entered the desktop", () => {
     desktopSource,
     /SWIPECHAIN|gift[ -]?cards?|shopping cart|checkout|shipping|marketplace|promotions?|youtube/i,
   );
-  assert.match(shell, /Simulated USDT and demo credits are fictional, nonredeemable/);
+  assert.match(shell, /Demo USDT and demo credits are fictional, nonredeemable/);
   assert.match(shell, /Not affiliated with Tether/);
 });
 
@@ -149,7 +149,7 @@ test("settings explains OS appearance instead of offering a manual switch", () =
   assert.doesNotMatch(miscPages, /Light theme|Sidebar preference|tl-sidebar/);
 });
 
-test("P0: seeded credentials and test-payment simulation are dev-only", () => {
+test("P0: seeded credentials and test-payment demo are dev-only", () => {
   const auth = read("apps/desktop/src/pages/Auth.tsx");
   assert.match(auth, /import\.meta\.env\.DEV && !firebaseMode/);
   assert.match(accountPages, /import\.meta\.env\.DEV && config\?\.test_payments_enabled/);

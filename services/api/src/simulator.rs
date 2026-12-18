@@ -1,4 +1,4 @@
-//! LOCAL SIMULATION engine.
+//! LOCAL DEMO engine.
 //!
 //! Produces an educational step log for a fictional transfer. It performs no
 //! blockchain interaction, creates no hashes, and claims no confirmations.
@@ -10,23 +10,23 @@ use crate::models::{Product, SimulationStep};
 pub fn educational_steps(product: &Product) -> Vec<SimulationStep> {
     let (fee_note, confirm_note) = match product.network.as_str() {
         "trc20" => (
-            "On TRON, transfers consume bandwidth/energy instead of a gas auction; TRC-20 USDT moves on mainnet would need TRX for fees. This simulation charges fictional demo credits only.",
+            "On TRON, transfers consume bandwidth/energy instead of a gas auction; TRC-20 USDT moves on mainnet would need TRX for fees. This demo charges fictional demo credits only.",
             "A real TRC-20 transfer is typically confirmed by solidified blocks in about a minute. No block exists here — this is a local step log, not a confirmation.",
         ),
         "erc20" => (
-            "On Ethereum, an ERC-20 transfer pays gas priced in gwei; the sender needs ETH, not USDT, for fees. This simulation charges fictional demo credits only.",
+            "On Ethereum, an ERC-20 transfer pays gas priced in gwei; the sender needs ETH, not USDT, for fees. This demo charges fictional demo credits only.",
             "A real ERC-20 transfer finalizes after block confirmations on-chain. No block exists here — this is a local step log, not a confirmation.",
         ),
         _ => (
-            "On BNB Smart Chain, a BEP-20 transfer pays gas in BNB. This simulation charges fictional demo credits only.",
+            "On BNB Smart Chain, a BEP-20 transfer pays gas in BNB. This demo charges fictional demo credits only.",
             "A real BEP-20 transfer confirms within seconds on-chain. No block exists here — this is a local step log, not a confirmation.",
         ),
     };
     vec![
         SimulationStep {
-            label: "Simulation created (local only)".into(),
+            label: "Demo created (local only)".into(),
             detail: format!(
-                "{} simulated USDT on {} — fictional educational value, not real USDT and not redeemable.",
+                "{} demo USDT on {} — fictional educational value, not real USDT and not redeemable.",
                 product.simulated_usdt_amount, product.network.to_uppercase()
             ),
             at_offset_ms: 0,
@@ -50,9 +50,9 @@ pub fn educational_steps(product: &Product) -> Vec<SimulationStep> {
             at_offset_ms: 900,
         },
         SimulationStep {
-            label: "Simulation completed".into(),
+            label: "Demo completed".into(),
             detail:
-                "Local simulation finished. Nothing was broadcast to any network; there is no transaction hash."
+                "Local demo finished. Nothing was broadcast to any network; there is no transaction hash."
                     .into(),
             at_offset_ms: 1400,
         },

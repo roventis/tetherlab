@@ -85,12 +85,12 @@ check("seeded prices match brief",
                  ("erc20", 1000): 75, ("erc20", 5000): 320,
                  ("bep20", 1000): 55, ("bep20", 5000): 230}, str(by_key))
 
-# Simulation + idempotency
+# Demo + idempotency
 product = products["items"][0]
 key = str(uuid.uuid4())
 status, run1 = call("POST", "/simulations", {"product_id": product["id"]},
                     token=token, headers={"idempotency-key": key})
-check("simulation runs", status == 200 and run1["run"]["mode"] == "local_simulation")
+check("demo runs", status == 200 and run1["run"]["mode"] == "local_simulation")
 check("reference is not a hash", run1["run"]["reference"].startswith("SIM-"))
 balance_after = run1["wallet"]["demo_credit_balance"]
 status, run2 = call("POST", "/simulations", {"product_id": product["id"]},

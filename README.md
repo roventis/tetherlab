@@ -1,10 +1,10 @@
 # TETHERLAB
 
-Premium educational **USDT testnet / local-simulation** software:
+Premium educational **USDT testnet / local demo** software:
 Slint native Windows desktop app (Phase 5B) + connected web admin + Rust Axum API,
 Firebase-ready auth/data layer.
 
-> **Truth rules.** Simulated USDT and demo credits are fictional, have no
+> **Truth rules.** Demo USDT and demo credits are fictional, have no
 > cash value and are never redeemable. Testnet mode is separate and
 > read-only in this build (broadcast unavailable; no fabricated hashes,
 > confirmations, balances, contracts or payment addresses). Crypto

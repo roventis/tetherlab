@@ -1,5 +1,5 @@
 //! Typed models mirroring `packages/shared/src/types.ts` / Rust API serde
-//! models exactly (snake_case on the wire). Simulated USDT and demo credits
+//! models exactly (snake_case on the wire). Demo USDT and demo credits
 //! are fictional, nonredeemable educational values.
 
 use serde::{Deserialize, Serialize};

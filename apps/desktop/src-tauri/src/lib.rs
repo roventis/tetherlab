@@ -22,7 +22,7 @@ fn get_app_info() -> AppInfo {
     AppInfo {
         name: "TETHERLAB",
         version: env!("CARGO_PKG_VERSION"),
-        mode_notice: "Educational simulator: simulated USDT and demo credits are fictional.",
+        mode_notice: "Educational demo: demo USDT and demo credits are fictional.",
     }
 }
 

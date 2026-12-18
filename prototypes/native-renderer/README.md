@@ -2,7 +2,7 @@
 
 Isolated feasibility prototype. It is **not** the production desktop app and
 does not connect to the Rust API, Firebase, or any payment provider. All
-values are fixtures. Simulated USDT and demo credits are fictional and
+values are fixtures. Demo USDT and demo credits are fictional and
 nonredeemable.
 
 ## What it proves
@@ -12,9 +12,9 @@ nonredeemable.
 - OS light/dark via `Palette.color-scheme` (no manual theme switch in the
   UI; `--light`/`--dark` CLI flags exist only for evidence screenshots).
 - Sidebar with all 11 route labels plus top navigation; Overview,
-  USDT Simulator and Transactions are representative screens, the other
+  USDT Demo and Transactions are representative screens, the other
   routes are shells. Full migration is Phase 5B.
-- Dashboard stat cards, simulator form with Rust validation, scrollable
+- Dashboard stat cards, demo form with Rust validation, scrollable
   selectable `StandardTableView`.
 - Local fonts (Space Grotesk, Plus Jakarta Sans, JetBrains Mono, OFL)
   converted from the design-system WOFF2 files to TTF and embedded.
@@ -47,4 +47,4 @@ TETHERLAB_HEADLESS=1 ./target/release/tetherlab-native-renderer-prototype \
   --page 0 --light --snapshot overview.png
 ```
 
-Pages: 0 Overview, 1 USDT Simulator, 5 Transactions (others are shells).
+Pages: 0 Overview, 1 USDT Demo, 5 Transactions (others are shells).

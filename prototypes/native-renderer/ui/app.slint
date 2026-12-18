@@ -119,7 +119,7 @@ export component AppWindow inherits Window {
         if (scheme-mirror == 0) { Palette.color-scheme = ColorScheme.light; }
     }
 
-    property <[string]> routes: ["Overview", "USDT Simulator", "Networks", "Demo Wallet", "Crypto Payments", "Transactions", "Deposit History", "Notifications", "Documentation", "Settings", "Help & Support"];
+    property <[string]> routes: ["Overview", "USDT Demo", "Networks", "Demo Wallet", "Crypto Payments", "Transactions", "Deposit History", "Notifications", "Documentation", "Settings", "Help & Support"];
 
     FocusScope {
         key-pressed(event) => {
@@ -153,7 +153,7 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 Text { text: "TETHERLAB"; color: Theme.text; font-family: "Space Grotesk"; font-size: 15px; font-weight: 700; }
-                                Text { text: "Native renderer prototype · fictional simulation only"; color: Theme.secondary; font-size: 11px; }
+                                Text { text: "Native renderer prototype · fictional demo only"; color: Theme.secondary; font-size: 11px; }
                             }
                         }
                     }
@@ -175,7 +175,7 @@ export component AppWindow inherits Window {
                     spacing: 8px;
                     alignment: start;
                     Button { text: "Overview"; primary: root.page == 0; clicked => { root.page = 0; } }
-                    Button { text: "USDT Simulator"; primary: root.page == 1; clicked => { root.page = 1; } }
+                    Button { text: "USDT Demo"; primary: root.page == 1; clicked => { root.page = 1; } }
                     Button { text: "Networks"; primary: root.page == 2; clicked => { root.page = 2; } }
                     Button { text: "Transactions"; primary: root.page == 5; clicked => { root.page = 5; } }
                     Rectangle { horizontal-stretch: 1; }
@@ -230,15 +230,15 @@ export component AppWindow inherits Window {
                             spacing: 20px;
                             VerticalLayout {
                                 spacing: 6px;
-                                Text { text: "EDUCATIONAL SIMULATOR"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
+                                Text { text: "EDUCATIONAL DEMO"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
                                 Text { text: "Overview"; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
                                 Text { text: "Representative native dashboard using the extracted tokens and local fonts. Values are prototype fixtures, not account data."; color: Theme.secondary; wrap: word-wrap; }
                             }
                             HorizontalLayout {
                                 spacing: 16px;
                                 StatCard { label: "Demo credit balance"; value: "270"; detail: "Fictional and nonredeemable"; horizontal-stretch: 1; }
-                                StatCard { label: "Simulation runs"; value: "12"; detail: "Local educational records"; horizontal-stretch: 1; }
-                                StatCard { label: "Simulated volume"; value: "18,000"; detail: "Simulated USDT, never real USDT"; horizontal-stretch: 1; }
+                                StatCard { label: "Demo runs"; value: "12"; detail: "Local educational records"; horizontal-stretch: 1; }
+                                StatCard { label: "Demo volume"; value: "18,000"; detail: "Demo USDT, never real USDT"; horizontal-stretch: 1; }
                                 StatCard { label: "Account status"; value: "Active"; detail: "Prototype session state"; horizontal-stretch: 1; }
                             }
                             Card {
@@ -252,7 +252,7 @@ export component AppWindow inherits Window {
                                         alignment: start;
                                         Button { text: "Copy summary"; clicked => { root.copy-summary(); } }
                                         Button { text: "Native dialog"; clicked => { root.show-native-dialog(); } }
-                                        Button { text: "Open simulator"; primary: true; clicked => { root.page = 1; } }
+                                        Button { text: "Open demo"; primary: true; clicked => { root.page = 1; } }
                                     }
                                     Text { text: root.status; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 12px; }
                                 }
@@ -263,15 +263,15 @@ export component AppWindow inherits Window {
                             spacing: 20px;
                             VerticalLayout {
                                 spacing: 6px;
-                                Text { text: "LOCAL SIMULATION · FICTIONAL"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
-                                Text { text: "USDT Simulator"; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
+                                Text { text: "LOCAL DEMO · FICTIONAL"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 12px; font-weight: 600; }
+                                Text { text: "USDT Demo"; color: Theme.text; font-family: "Space Grotesk"; font-size: 34px; font-weight: 700; }
                                 Text { text: "Validation runs in Rust. This prototype never broadcasts, signs, or creates a blockchain transaction."; color: Theme.secondary; wrap: word-wrap; }
                             }
                             Card {
                                 VerticalLayout {
                                     padding: 22px;
                                     spacing: 16px;
-                                    Text { text: "Simulation form"; color: Theme.text; font-family: "Space Grotesk"; font-size: 20px; font-weight: 600; }
+                                    Text { text: "Demo form"; color: Theme.text; font-family: "Space Grotesk"; font-size: 20px; font-weight: 600; }
                                     HorizontalLayout {
                                         spacing: 16px;
                                         VerticalLayout {
@@ -281,17 +281,17 @@ export component AppWindow inherits Window {
                                             ComboBox {
                                                 model: ["TRC20", "ERC20", "BEP20"];
                                                 current-value <=> root.network;
-                                                accessible-label: "Simulation network";
+                                                accessible-label: "Demo network";
                                             }
                                         }
                                         VerticalLayout {
                                             spacing: 6px;
                                             horizontal-stretch: 1;
-                                            Text { text: "Simulated amount"; color: Theme.text; font-weight: 600; }
+                                            Text { text: "Demo amount"; color: Theme.text; font-weight: 600; }
                                             LineEdit {
                                                 text <=> root.amount;
                                                 placeholder-text: "1000";
-                                                accessible-label: "Simulated amount";
+                                                accessible-label: "Demo amount";
                                             }
                                         }
                                     }
@@ -305,7 +305,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     CheckBox {
-                                        text: "I understand this is fictional, nonredeemable educational simulation";
+                                        text: "I understand this is fictional, nonredeemable educational demo";
                                         checked <=> root.acknowledged;
                                     }
                                     if root.validation != "": Text {
@@ -317,7 +317,7 @@ export component AppWindow inherits Window {
                                         spacing: 10px;
                                         alignment: start;
                                         Button {
-                                            text: "Validate simulation";
+                                            text: "Validate demo";
                                             primary: true;
                                             clicked => {
                                                 root.validation = root.validate-form(root.network, root.amount, root.recipient-label, root.acknowledged);
@@ -348,7 +348,7 @@ export component AppWindow inherits Window {
                                         columns: [
                                             { title: "Reference", min-width: 150px },
                                             { title: "Network", min-width: 110px },
-                                            { title: "Simulated USDT", min-width: 150px },
+                                            { title: "Demo USDT", min-width: 150px },
                                             { title: "Status", min-width: 120px },
                                             { title: "Date", min-width: 150px },
                                         ];
@@ -398,7 +398,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding-left: 16px;
                     padding-right: 16px;
-                    Text { text: "Simulated USDT and demo credits are fictional, nonredeemable educational values."; color: Theme.secondary; font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Demo USDT and demo credits are fictional, nonredeemable educational values."; color: Theme.secondary; font-size: 11px; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: root.status; color: Theme.secondary; font-family: "JetBrains Mono"; font-size: 11px; vertical-alignment: center; }
                 }

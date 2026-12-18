@@ -18,7 +18,7 @@ use crate::{AppWindow, RowData};
 
 pub const ROUTES: [(&str, &str, &str); 11] = [
     ("overview", "Overview", "Ctrl+1"),
-    ("simulator", "USDT Simulator", "Ctrl+2"),
+    ("simulator", "USDT Demo", "Ctrl+2"),
     ("networks", "Networks", ""),
     ("wallet", "Demo Wallet", ""),
     ("payments", "Crypto Payments", ""),
@@ -345,25 +345,25 @@ fn apply_user(app: &AppWindow) {
 
 const DOCS: [(&str, &str, &str); 7] = [
     ("What TETHERLAB is (and is not)",
-     "TETHERLAB is an educational simulator for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
-     "Simulated USDT and demo credits are fictional values with no cash value. They cannot be withdrawn, transferred to a wallet, or exchanged for real assets."),
-    ("Local simulation mode",
-     "Local simulations run entirely on the TETHERLAB server. Starting a package debits fictional demo credits atomically and produces an educational step log explaining the fee and confirmation model of that network.",
-     "A simulation reference (SIM-…) is an internal ID. It is not a blockchain transaction hash, and no block confirmation exists for it. Any product claiming otherwise for a simulation is misleading you."),
+     "TETHERLAB is an educational demo for learning how USDT-style transfers work on TRC20 (TRON), ERC20 (Ethereum) and BEP20 (BNB Smart Chain). It is not affiliated with Tether, does not issue or redeem USDT, and never custodies funds.",
+     "Demo USDT and demo credits are fictional values with no cash value. They cannot be withdrawn, transferred to a wallet, or exchanged for real assets."),
+    ("Local demo mode",
+     "Local demo runs happen entirely on the TETHERLAB server. Starting a package debits fictional demo credits atomically and produces an educational step log explaining the fee and confirmation model of that network.",
+     "A demo reference (SIM-…) is an internal ID. It is not a blockchain transaction hash, and no block confirmation exists for it. Any product claiming otherwise for a demo is misleading you."),
     ("Testnet mode",
      "Testnets are public test blockchains with valueless test assets. TETHERLAB shows verified configuration for TRON Shasta, Ethereum Sepolia and BSC testnet, with links to official explorers and faucets.",
      "There is no official Tether USDT contract on Sepolia or BSC testnet — tokens labelled USDT there are third-party mocks. TRON provides a test token on Shasta; it is not Tether-issued. Transaction broadcast is unavailable in this build, and TETHERLAB will never ask for your seed phrase or private key."),
     ("Demo credits",
-     "Demo credits gate simulation packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
-     "Demo credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the simulator."),
+     "Demo credits gate demo packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
+     "Demo credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the demo."),
     ("Crypto subscription payments",
      "Cryptocurrency is the only external payment method, and it buys software access only. An invoice is created per plan and network, expires after 30 minutes, and access is granted only after independent verification — a signed provider webhook matched against the invoice amount, currency and reference.",
      "Manual admin review can reject or mark an invoice refunded; it can never grant access. When the labelled test-double provider is configured, no payment processor is connected, invoices are clearly labelled as test-double records, and no real receiving address exists."),
     ("Safety rules",
-     "Never enter a seed phrase or private key into any simulator, support chat or website claiming to 'verify' your wallet. Legitimate software never needs them.",
-     "Check the network before any real transfer: sending ERC20 USDT to a TRC20 address (or the reverse) on mainnet can permanently lose funds. Practising that distinction is exactly what this simulator is for."),
+     "Never enter a seed phrase or private key into any demo app, support chat or website claiming to 'verify' your wallet. Legitimate software never needs them.",
+     "Check the network before any real transfer: sending ERC20 USDT to a TRC20 address (or the reverse) on mainnet can permanently lose funds. Practising that distinction is exactly what this demo is for."),
     ("Keyboard shortcuts",
-     "Ctrl+K opens and closes page search (arrow keys choose, Enter opens). Ctrl+1 Overview, Ctrl+2 Simulator, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels. Shortcuts do not fire while you are typing in a text field.",
+     "Ctrl+K opens and closes page search (arrow keys choose, Enter opens). Ctrl+1 Overview, Ctrl+2 Demo, Ctrl+3 Transactions, Ctrl+, Settings. Esc closes dialogs and panels. Shortcuts do not fire while you are typing in a text field.",
      ""),
 ];
 
@@ -754,11 +754,11 @@ pub fn load_route(app: &AppWindow) {
                                             &format_number(p.simulated_usdt_amount),
                                             &format_number(p.demo_credit_cost),
                                             if !enabled {
-                                                "Simulator disabled"
+                                                "Demo disabled"
                                             } else if !affordable {
                                                 "Insufficient demo credits"
                                             } else {
-                                                "Start simulation"
+                                                "Start demo"
                                             },
                                             enabled && affordable,
                                             0.0,
@@ -1646,7 +1646,7 @@ fn open_simulation(app: &AppWindow, id: &str) {
     let run = state().lock().unwrap().simulations.get(id).cloned();
     if let Some(run) = run {
         state().lock().unwrap().drawer_reference = run.reference.clone();
-        app.set_drawer_title("Simulation detail".into());
+        app.set_drawer_title("Demo detail".into());
         app.set_drawer_subtitle(run.reference.clone().into());
         app.set_drawer_badge(
             format!(
@@ -1657,7 +1657,7 @@ fn open_simulation(app: &AppWindow, id: &str) {
             .into(),
         );
         app.set_drawer_details(format!(
-            "Package: {}\nSimulated amount: {}\nDemo credits spent: {}\nReference (not a tx hash): {}\nCreated: {}",
+            "Package: {}\nDemo amount: {}\nDemo credits spent: {}\nReference (not a tx hash): {}\nCreated: {}",
             run.product_name,
             simulated(run.simulated_usdt_amount),
             credits(run.demo_credits_spent),
@@ -1787,7 +1787,7 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                     app,
                     "success",
                     "Reference copied",
-                    "Internal simulation reference copied to the clipboard.",
+                    "Internal demo reference copied to the clipboard.",
                 ),
                 Err(error) => toast(app, "error", "Clipboard unavailable", &error.to_string()),
             }
@@ -1823,8 +1823,8 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 app.set_confirm_title(product.name.clone().into());
                 app.set_confirm_body(
                     format!(
-                        "{} · {}\nSimulated amount: {}\nDemo credit cost: {}\nBalance after: {}",
-                        "LOCAL SIMULATION · fictional",
+                        "{} · {}\nDemo amount: {}\nDemo credit cost: {}\nBalance after: {}",
+                        "LOCAL DEMO · fictional",
                         product.network.to_uppercase(),
                         simulated(product.simulated_usdt_amount),
                         credits(product.demo_credit_cost),
@@ -1869,16 +1869,16 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                             toast(
                                 &app,
                                 "success",
-                                "Simulation completed",
+                                "Demo completed",
                                 &format!(
-                                    "{} simulated locally. New balance: {}.",
+                                    "{} processed in local demo. New balance: {}.",
                                     simulated(envelope.run.simulated_usdt_amount),
                                     credits(envelope.wallet.demo_credit_balance)
                                 ),
                             );
                             refresh(&app);
                         }
-                        Err(error) => toast(&app, "error", "Simulation failed", &error.message),
+                        Err(error) => toast(&app, "error", "Demo failed", &error.message),
                     }
                 });
             });
@@ -1976,7 +1976,7 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                     app,
                     "warning",
                     "Unavailable in this build",
-                    "Test payment simulation is a development-only control and is not included in this build.",
+                    "Test payment demo is a development-only control and is not included in this build.",
                 );
             }
         }
@@ -1995,7 +1995,7 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                     guard.tx_dir = "desc".into();
                 }
                 let label = match guard.tx_sort.as_str() {
-                    "amount" => "Simulated amount",
+                    "amount" => "Demo amount",
                     "cost" => "Demo credits",
                     _ => "Date",
                 };
@@ -2329,7 +2329,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
         row(
             "trc20",
             "",
-            "5 runs · 6,000 simulated USDT",
+            "5 runs · 6,000 demo USDT",
             "",
             "TRC20",
             "",
@@ -2341,7 +2341,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
         row(
             "erc20",
             "",
-            "4 runs · 7,000 simulated USDT",
+            "4 runs · 7,000 demo USDT",
             "",
             "ERC20",
             "",
@@ -2353,7 +2353,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
         row(
             "bep20",
             "",
-            "3 runs · 5,000 simulated USDT",
+            "3 runs · 5,000 demo USDT",
             "",
             "BEP20",
             "",
@@ -2370,7 +2370,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
             "",
             "completed",
             "TRC20",
-            "1,000 simulated USDT",
+            "1,000 demo USDT",
             "15 Dec 2026, 10:00",
             "",
             false,
@@ -2382,7 +2382,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
             "",
             "completed",
             "ERC20",
-            "5,000 simulated USDT",
+            "5,000 demo USDT",
             "15 Dec 2026, 09:00",
             "",
             false,
@@ -2442,7 +2442,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
                 row(
                     &i.to_string(),
                     name,
-                    "Fictional local simulation package (demonstration fixture).",
+                    "Fictional local demo package (demonstration fixture).",
                     "⚡",
                     &network.to_uppercase(),
                     amount,
@@ -2450,7 +2450,7 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
                     if *cost == "320" {
                         "Insufficient demo credits"
                     } else {
-                        "Start simulation"
+                        "Start demo"
                     },
                     *cost != "320",
                     0.0,
@@ -2488,10 +2488,10 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
         ),
         row(
             "2",
-            "Simulation spend",
+            "Demo spend",
             "",
             "440",
-            "simulation spend",
+            "demo spend",
             "-60",
             "15 Dec 2026, 10:00",
             "",
@@ -2564,8 +2564,8 @@ pub fn evidence_fixture(app: &AppWindow, route: &str) {
     app.set_notif_rows(model(vec![
         row(
             "1",
-            "Simulation completed",
-            "1,000 simulated USDT locally. Fictional value only.",
+            "Demo completed",
+            "1,000 demo USDT locally. Fictional value only.",
             "",
             "success",
             "",

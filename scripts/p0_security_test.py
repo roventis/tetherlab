@@ -7,7 +7,7 @@ Usage:
   API_BASE=... P0_EMAIL=... P0_PASSWORD=... python3 scripts/p0_security_test.py login
 
 `default` expects a fresh store started with NO dev/test opt-ins (production
-defaults): seeded logins must fail, test-payment simulation must be
+defaults): seeded logins must fail, test-payment demo must be
 unavailable, and webhook verification must fail closed. Optional env
 P0_OLD_WEBHOOK_SECRET / P0_SEEDED_ADMIN_PASSWORD / P0_SEEDED_DEMO_PASSWORD
 let a harness replay the exact pre-fix values without hard-coding them here.
@@ -100,7 +100,7 @@ def default_checks():
 
     status, _ = call("POST", f"/payments/invoices/{invoice['id']}/simulate-verified-webhook",
                      {}, token=token)
-    check("test-payment simulation unavailable by default", status in (403, 404), str(status))
+    check("test-payment demo unavailable by default", status in (403, 404), str(status))
 
     payload = json.dumps({"reference": invoice["reference"], "status": "paid",
                           "amount": invoice["amount"], "currency": invoice["currency"]}).encode()

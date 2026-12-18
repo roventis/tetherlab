@@ -3,7 +3,7 @@
  * Phase 6E InfinityFree packaging for the TETHERLAB website (apps/desktop).
  *
  * Builds the production bundle, scans it for material that must never ship
- * (loopback API URLs, seeded dev credentials, test-payment simulation,
+ * (loopback API URLs, seeded dev credentials, test-payment demo,
  * private keys / client secrets), and writes a sha256 manifest.
  * It performs NO upload. Upload is a manual owner step (see the deploy doc
  * in the Phase 6E evidence folder).
@@ -77,7 +77,7 @@ const files = walk(distDir).sort();
 const SCAN = [
   ["loopback-url", /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])/i],
   ["seeded-dev-credential", /TetherLab-(?:Demo|Dev-Admin)-1|demo@tetherlab\.local|admin@tetherlab\.local/],
-  ["test-payment-simulation", /simulate-verified-webhook|Simulate verified test webhook/],
+  ["test-payment-demo", /simulate-verified-webhook|Run verified test webhook/],
   ["private-key-material", /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/],
   ["google-client-secret", /GOCSPX-[A-Za-z0-9_-]+/],
   ["aws-style-secret", /AKIA[0-9A-Z]{16}/],

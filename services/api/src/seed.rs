@@ -87,18 +87,18 @@ pub fn seed_catalogue(db: &mut Db) {
     ];
 
     db.products = vec![
-        product("TRC20 Starter Simulation", "trc20", 1000.0, 60, "zap", 1,
-            "Local simulation of a 1,000 simulated USDT TRC20 transfer flow. Fictional values, no blockchain interaction."),
-        product("TRC20 Volume Simulation", "trc20", 5000.0, 250, "layers", 2,
-            "Local simulation of a 5,000 simulated USDT TRC20 transfer flow with fee and confirmation-step education."),
-        product("ERC20 Starter Simulation", "erc20", 1000.0, 75, "hexagon", 3,
-            "Local simulation of a 1,000 simulated USDT ERC20 transfer flow, including gas-estimation education."),
-        product("ERC20 Volume Simulation", "erc20", 5000.0, 320, "boxes", 4,
-            "Local simulation of a 5,000 simulated USDT ERC20 transfer flow with approval-step education."),
-        product("BEP20 Starter Simulation", "bep20", 1000.0, 55, "diamond", 5,
-            "Local simulation of a 1,000 simulated USDT BEP20 transfer flow. Fictional values, no blockchain interaction."),
-        product("BEP20 Volume Simulation", "bep20", 5000.0, 230, "gem", 6,
-            "Local simulation of a 5,000 simulated USDT BEP20 transfer flow with confirmation-step education."),
+        product("TRC20 Starter Demo", "trc20", 1000.0, 60, "zap", 1,
+            "Local demo of a 1,000 demo USDT TRC20 transfer flow. Fictional values, no blockchain interaction."),
+        product("TRC20 Volume Demo", "trc20", 5000.0, 250, "layers", 2,
+            "Local demo of a 5,000 demo USDT TRC20 transfer flow with fee and confirmation-step education."),
+        product("ERC20 Starter Demo", "erc20", 1000.0, 75, "hexagon", 3,
+            "Local demo of a 1,000 demo USDT ERC20 transfer flow, including gas-estimation education."),
+        product("ERC20 Volume Demo", "erc20", 5000.0, 320, "boxes", 4,
+            "Local demo of a 5,000 demo USDT ERC20 transfer flow with approval-step education."),
+        product("BEP20 Starter Demo", "bep20", 1000.0, 55, "diamond", 5,
+            "Local demo of a 1,000 demo USDT BEP20 transfer flow. Fictional values, no blockchain interaction."),
+        product("BEP20 Volume Demo", "bep20", 5000.0, 230, "gem", 6,
+            "Local demo of a 5,000 demo USDT BEP20 transfer flow with confirmation-step education."),
     ];
 
     db.plans = vec![SubscriptionPlan {
@@ -117,8 +117,7 @@ pub fn seed_catalogue(db: &mut Db) {
     db.settings = Some(SystemSettings {
         app_name: "TETHERLAB".into(),
         maintenance_mode: false,
-        maintenance_message: "Scheduled maintenance. Simulations are temporarily unavailable."
-            .into(),
+        maintenance_message: "Scheduled maintenance. Demo runs are temporarily unavailable.".into(),
         announcement_banner: String::new(),
         feature_flags: FeatureFlags {
             simulator_enabled: true,
@@ -134,7 +133,7 @@ pub fn seed_catalogue(db: &mut Db) {
     db.announcements = vec![Announcement {
         id: new_id(),
         title: "Welcome to TETHERLAB (local development)".into(),
-        body: "This is an educational simulator. Simulated USDT and demo credits are fictional, have no cash value, and never touch a blockchain. Testnet mode is read-only configuration in this build."
+        body: "This is an educational demo. Demo USDT and demo credits are fictional, have no cash value, and never touch a blockchain. Testnet mode is read-only configuration in this build."
             .into(),
         active: true,
         created_at: now(),
@@ -210,7 +209,7 @@ pub fn seed_dev_accounts(db: &mut Db) {
         None,
         None,
     );
-    // A few labelled demonstration simulation runs across recent days.
+    // A few labelled demonstration demo runs across recent days.
     let picks = [0usize, 4, 2, 0, 5, 1];
     for (i, pick) in picks.iter().enumerate() {
         let p = db.products[*pick].clone();

@@ -94,7 +94,7 @@ impl AppState {
     }
 }
 
-/// Test-payment simulation requires BOTH an explicit development/test
+/// Test-payment demo requires BOTH an explicit development/test
 /// environment AND explicit opt-in. Missing/unknown/production values fail
 /// closed. Release builds additionally compile the endpoint out entirely
 /// (unless the `dev-tools` feature is explicitly enabled).
@@ -740,7 +740,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/payments/invoices",
             get(list_invoices).post(create_invoice),
         );
-    // Test-payment simulation endpoint exists only in debug builds or with
+    // Test-payment demo endpoint exists only in debug builds or with
     // the explicit `dev-tools` feature; production release builds do not
     // expose it at all.
     #[cfg(any(debug_assertions, feature = "dev-tools"))]
@@ -1093,7 +1093,7 @@ async fn register(
             None,
         );
         db.notify(&user_id, "Welcome to TETHERLAB",
-            "You received 500 fictional demo credits for local simulations. Simulated USDT is educational only and never real.",
+            "You received 500 fictional demo credits for local demo runs. Demo USDT is educational only and never real.",
             "success");
         db.audit(
             Some(&user),
@@ -2185,7 +2185,7 @@ async fn dashboard(
     })))
 }
 
-/* ---------------- simulations ---------------- */
+/* ---------------- demo runs ---------------- */
 
 #[derive(Deserialize)]
 struct RunSimulationBody {
@@ -2201,10 +2201,10 @@ async fn run_simulation(
     let session_id = claims.sid.clone();
     maintenance_block(&state, &user)?;
     let key = idempotency_key(&headers)
-        .ok_or_else(|| bad("Idempotency-Key header is required for simulation runs"))?;
+        .ok_or_else(|| bad("Idempotency-Key header is required for demo runs"))?;
     let fingerprint = crate::db::sha256_hex(format!("simulation:{}", body.product_id).as_bytes());
     // One SQL transaction: idempotency check, balance debit, ledger entry,
-    // simulation record, notification and idempotency record commit or
+    // demo record, notification and idempotency record commit or
     // roll back together. Concurrent duplicates serialize on BEGIN
     // IMMEDIATE, so a second request replays instead of double-spending.
     let response = transact(&state, |db| {
@@ -2217,7 +2217,7 @@ async fn run_simulation(
         if let Some(settings) = &db.settings {
             if !settings.feature_flags.simulator_enabled && !user.role.is_admin() {
                 return Err(forbidden(
-                    "the simulator is currently disabled by the administrator",
+                    "the demo is currently disabled by the administrator",
                 ));
             }
         }
@@ -2242,10 +2242,7 @@ async fn run_simulation(
             &user.id,
             -product.demo_credit_cost,
             "simulation_spend",
-            &format!(
-                "Local simulation: {} (fictional demo credits)",
-                product.name
-            ),
+            &format!("Local demo: {} (fictional demo credits)", product.name),
             Some(&run_id),
             Some(&user.id),
         )
@@ -2267,9 +2264,9 @@ async fn run_simulation(
         db.simulations.push(run.clone());
         db.notify(
             &user.id,
-            "Simulation completed",
+            "Demo completed",
             &format!(
-                "{} — {} simulated USDT (fictional, local only). Reference {}",
+                "{} — {} demo USDT (fictional, local only). Reference {}",
                 product.name, product.simulated_usdt_amount, run.reference
             ),
             "success",
@@ -2829,7 +2826,7 @@ async fn simulate_verified_webhook(
     let user = authenticate(&state, &headers).await?;
     if !state.provider.is_test_double() || !state.allow_test_payments {
         return Err(forbidden(
-            "test payment simulation is disabled (requires local test-double provider and ALLOW_TEST_PAYMENTS=1)"));
+            "test payment demo is disabled (requires local test-double provider and ALLOW_TEST_PAYMENTS=1)"));
     }
     let invoice = {
         let db = state.store.read_db();
@@ -2852,7 +2849,7 @@ async fn simulate_verified_webhook(
     .unwrap();
     let Some(secret) = state.webhook_secret.as_deref() else {
         return Err(forbidden(
-            "test payment simulation requires an explicitly configured webhook secret",
+            "test payment demo requires an explicitly configured webhook secret",
         ));
     };
     let signature = crate::payments::sign_hmac_sha256(secret, &raw);
@@ -2948,7 +2945,7 @@ fn validate_product(candidate: &Product) -> Result<(), ApiErr> {
         || candidate.simulated_usdt_amount > 1_000_000_000.0
     {
         return Err(bad(
-            "simulated amount must be finite, greater than 0 and at most 1,000,000,000",
+            "demo amount must be finite, greater than 0 and at most 1,000,000,000",
         ));
     }
     if !(0..=1_000_000).contains(&candidate.demo_credit_cost) {

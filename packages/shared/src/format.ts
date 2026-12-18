@@ -2,9 +2,9 @@ export function formatNumber(n: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n);
 }
 
-/** Simulated amounts are always rendered with the fictional-value qualifier. */
+/** Demo amounts are always rendered with the fictional-value qualifier. */
 export function formatSimulatedUsdt(n: number): string {
-  return `${formatNumber(n)} simulated USDT`;
+  return `${formatNumber(n)} demo USDT`;
 }
 
 export function formatDemoCredits(n: number): string {

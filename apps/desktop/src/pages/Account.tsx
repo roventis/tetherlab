@@ -58,7 +58,7 @@ export function WalletPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-text-primary">Demo Wallet</h2>
           <p className="text-sm text-text-secondary">
-            Fictional demo credits for local simulations. No cash value, not
+            Fictional demo credits for local demo runs. No cash value, not
             purchasable with real money, not redeemable.
           </p>
         </div>
@@ -99,7 +99,7 @@ export function WalletPage() {
             <Select className="w-52" aria-label="Filter credit history by entry type" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
               <option value="">All entry types</option>
               <option value="welcome_grant">Welcome grant</option>
-              <option value="simulation_spend">Simulation spend</option>
+              <option value="simulation_spend">Demo spend</option>
               <option value="admin_grant">Admin grant</option>
               <option value="admin_deduct">Admin deduction</option>
               <option value="credit_request_approved">Request approved</option>
@@ -123,7 +123,7 @@ export function WalletPage() {
               rows={ledger.data?.items ?? []}
               rowKey={(e) => e.id}
               emptyTitle="No credit history"
-              emptyBody="Grants and simulation spends will appear here."
+              emptyBody="Grants and demo spends will appear here."
             />
             {ledger.data && (
               <Pagination page={ledger.data.page} pageSize={ledger.data.page_size} total={ledger.data.total} onPage={setPage} />
@@ -145,12 +145,12 @@ export function WalletPage() {
           rows={requests.data?.items ?? []}
           rowKey={(r) => r.id}
           emptyTitle="No requests yet"
-          emptyBody="Request fictional demo credits when you need more for simulations."
+          emptyBody="Request fictional demo credits when you need more for demo runs."
         />
       </Card>
 
       {requestOpen && (
-        <Modal title="Request demo credits" subtitle="Fictional credits for local simulation only" onClose={() => setRequestOpen(false)}>
+        <Modal title="Request demo credits" subtitle="Fictional credits for local demo only" onClose={() => setRequestOpen(false)}>
           <div className="space-y-4">
             <Field label="Amount (demo credits)">
               <Input type="number" min={1} max={100000} value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -202,7 +202,7 @@ export function PaymentsPage() {
     }
   }
 
-  async function simulate(invoice: PaymentInvoice) {
+  async function run(invoice: PaymentInvoice) {
     setBusyInvoice(invoice.id);
     try {
       await api.request("POST", `/payments/invoices/${invoice.id}/simulate-verified-webhook`, {});
@@ -237,7 +237,7 @@ export function PaymentsPage() {
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-accent" />
           <span>
             A subscription payment buys <strong className="text-text-primary">software access only</strong> —
-            never USDT, never simulated USDT and never demo credits. Access is
+            never USDT, never demo USDT and never demo credits. Access is
             granted only after independent payment verification (signed provider
             webhook matched to your invoice). We will never ask for a seed
             phrase or private key.
@@ -320,9 +320,9 @@ export function PaymentsPage() {
                       variant="outline"
                       className="px-2.5 py-1 text-xs"
                       loading={busyInvoice === i.id}
-                      onClick={() => void simulate(i)}
+                      onClick={() => void run(i)}
                     >
-                      <FlaskConical size={13} /> Simulate verified test webhook
+                      <FlaskConical size={13} /> Run verified test webhook
                     </Button>
                   ) : null },
               ]}
@@ -378,7 +378,7 @@ export function TransactionsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-text-primary">Transactions</h2>
           <p className="text-sm text-text-secondary">
-            Local simulation records. References are internal IDs, not
+            Local demo records. References are internal IDs, not
             blockchain transaction hashes.
           </p>
         </div>
@@ -419,7 +419,7 @@ export function TransactionsPage() {
                 { key: "reference", header: "Reference", render: (r) => <span className="font-mono text-xs">{r.reference}</span> },
                 { key: "product", header: "Package", render: (r) => r.product_name },
                 { key: "network", header: "Network", render: (r) => <NetworkBadge network={r.network} /> },
-                { key: "amount", header: "Simulated amount", sortable: true, render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
+                { key: "amount", header: "Demo amount", sortable: true, render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
                 { key: "cost", header: "Demo credits", sortable: true, render: (r) => <span className="font-mono">{formatNumber(r.demo_credits_spent)}</span> },
                 { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
                 { key: "created", header: "Date", sortable: true, render: (r) => <span className="text-text-secondary">{formatDate(r.created_at)}</span> },
@@ -431,7 +431,7 @@ export function TransactionsPage() {
               onSort={onSort}
               onRowClick={setSelected}
               emptyTitle="No transactions match"
-              emptyBody="Local simulation records will appear here after your first run."
+              emptyBody="Local demo records will appear here after your first run."
             />
             {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
           </>

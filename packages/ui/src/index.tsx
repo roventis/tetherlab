@@ -387,7 +387,7 @@ export function ActivityChart({
   const active = hover !== null ? points[hover] : undefined;
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${w} ${height}`} className="w-full" role="img" aria-label="Simulation activity chart"
+      <svg viewBox={`0 0 ${w} ${height}`} className="w-full" role="img" aria-label="Demo activity chart"
         onMouseLeave={() => setHover(null)}>
         {[0.25, 0.5, 0.75, 1].map((f) => (
           <line key={f} x1={pad} x2={w - pad} y1={12 + innerH * (1 - f)} y2={12 + innerH * (1 - f)}
@@ -409,7 +409,7 @@ export function ActivityChart({
       {active ? (
         <div className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 rounded-lg border border-tl-border bg-tl-elevated px-3 py-1.5 text-[12px] shadow-tl">
           <span className="font-medium">{active.label}</span>{" "}
-          <span className="tl-num text-tl-muted">{active.runs} runs · {active.volume.toLocaleString()} simulated USDT</span>
+          <span className="tl-num text-tl-muted">{active.runs} runs · {active.volume.toLocaleString()} demo USDT</span>
         </div>
       ) : null}
     </div>

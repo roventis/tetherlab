@@ -21,11 +21,11 @@ impl ValidationError {
     fn message(&self) -> &'static str {
         match self {
             Self::UnsupportedNetwork => "Choose TRC20, ERC20, or BEP20.",
-            Self::InvalidAmount => "Enter a whole simulated amount, for example 1000.",
-            Self::AmountOutOfRange => "Simulated amount must be between 1 and 100,000.",
-            Self::MissingRecipient => "Enter a recipient label for this practice simulation.",
+            Self::InvalidAmount => "Enter a whole demo amount, for example 1000.",
+            Self::AmountOutOfRange => "Demo amount must be between 1 and 100,000.",
+            Self::MissingRecipient => "Enter a recipient label for this practice demo.",
             Self::NotAcknowledged => {
-                "Confirm that the simulated USDT is fictional and nonredeemable."
+                "Confirm that the demo USDT is fictional and nonredeemable."
             }
         }
     }
@@ -55,7 +55,7 @@ fn validate_simulation(
         return Err(ValidationError::NotAcknowledged);
     }
     Ok(format!(
-        "Valid prototype input: {parsed} simulated USDT on {network} for {}. No transaction was created or broadcast.",
+        "Valid prototype input: {parsed} demo USDT on {network} for {}. No transaction was created or broadcast.",
         recipient_label.trim()
     ))
 }
@@ -66,7 +66,7 @@ fn renderer_label() -> String {
 
 fn summary_text(app: &AppWindow) -> String {
     format!(
-        "TETHERLAB native renderer prototype\nNetwork: {}\nSimulated amount: {}\nRecipient label: {}\nSimulated USDT and demo credits are fictional and nonredeemable.",
+        "TETHERLAB native renderer prototype\nNetwork: {}\nDemo amount: {}\nRecipient label: {}\nDemo USDT and demo credits are fictional and nonredeemable.",
         app.get_network(),
         app.get_amount(),
         app.get_recipient_label()
@@ -108,7 +108,7 @@ fn configure(app: &AppWindow) {
             rfd::MessageDialog::new()
                 .set_title("TETHERLAB native prototype")
                 .set_description(
-                    "This is an isolated Phase 5A feasibility prototype. Simulated USDT and demo credits are fictional and nonredeemable.",
+                    "This is an isolated Phase 5A feasibility prototype. Demo USDT and demo credits are fictional and nonredeemable.",
                 )
                 .set_level(rfd::MessageLevel::Info)
                 .show();
@@ -290,7 +290,7 @@ mod tests {
     fn valid_simulation_is_explicitly_fictional() {
         let result = validate_simulation("TRC20", "1,000", "Practice recipient", true)
             .expect("valid fixture");
-        assert!(result.contains("simulated USDT"));
+        assert!(result.contains("demo USDT"));
         assert!(result.contains("No transaction was created or broadcast"));
     }
 

@@ -32,7 +32,7 @@ pub mod dev_strings {
         "Seeded demonstration data only. Change these before any shared use.";
     pub const LOCAL_AUTH_LABEL: &str = "Local dev auth";
     pub const CONFIG_ERROR_HINT: &str = " Start the local API (npm run dev:api) and reload.";
-    pub const SIMULATE_WEBHOOK_LABEL: &str = "Simulate verified test webhook";
+    pub const SIMULATE_WEBHOOK_LABEL: &str = "Run verified test webhook";
     pub const SUPPORT_LOCAL_NOTE: &str = "Opens your mail client (local build)";
     pub const VERSION_FALLBACK: &str = "Local development";
 }
@@ -153,7 +153,7 @@ pub fn global_shortcut_allowed(text_editing: bool, blocking_modal_open: bool) ->
 mod tests {
     use super::*;
 
-    const LABELS: [&str; 4] = ["Overview", "USDT Simulator", "Networks", "Notifications"];
+    const LABELS: [&str; 4] = ["Overview", "USDT Demo", "Networks", "Notifications"];
 
     #[test]
     fn palette_filter_is_case_insensitive_and_ordered() {

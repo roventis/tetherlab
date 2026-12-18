@@ -147,7 +147,7 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
     );
     duplicates(
         db.simulations.iter().map(|s| s.reference.clone()),
-        "simulation reference",
+        "demo reference",
         &mut errors,
     );
     let mut emails = HashSet::new();
@@ -205,10 +205,10 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
     }
     for run in &db.simulations {
         if !user_ids.contains(run.user_id.as_str()) {
-            errors.push(format!("simulation {} references missing user", run.id));
+            errors.push(format!("demo {} references missing user", run.id));
         }
         if let Err(e) = amount_to_micro(run.simulated_usdt_amount) {
-            errors.push(format!("simulation {} amount: {e}", run.id));
+            errors.push(format!("demo {} amount: {e}", run.id));
         }
     }
     for plan in &db.plans {

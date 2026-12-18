@@ -77,10 +77,10 @@ function LoginPage() {
       <main>
         <AuthShell
           title="Administrator sign in"
-          description="Remote control for the educational USDT simulator. Administrator role is verified by the Rust API on every request."
+          description="Remote control for the educational USDT demo. Administrator role is verified by the Rust API on every request."
           footer={(
             <p className="mt-4 text-center text-sm leading-relaxed text-text-secondary">
-              Hiding this page is not the security boundary. Simulated USDT and demo credits are fictional and nonredeemable.
+              Hiding this page is not the security boundary. Demo USDT and demo credits are fictional and nonredeemable.
             </p>
           )}
         >
@@ -135,7 +135,7 @@ function LoginPage() {
       </main>
       <Footer
         brand={<Brand />}
-        description="Educational local-simulation and testnet software administration. No simulated asset is real or redeemable."
+        description="Educational local demo and testnet software administration. No demo asset is real or redeemable."
         bottomLeft="TETHERLAB Admin"
         bottomRight="LOCAL / TESTNET ONLY"
       />
@@ -283,7 +283,7 @@ export function App() {
 
       <Footer
         brand={<Brand />}
-        description="Educational local-simulation and testnet software administration. Simulated USDT and demo credits are fictional and nonredeemable."
+        description="Educational local demo and testnet software administration. Demo USDT and demo credits are fictional and nonredeemable."
         columns={[
           {
             title: "Administration",

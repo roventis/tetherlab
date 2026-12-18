@@ -12,7 +12,7 @@ export const TETHERLAB_SECTIONS: ReadonlyArray<{
   parent?: DesktopRouteId;
 }> = [
   { id: "overview", label: "Overview" },
-  { id: "simulator", label: "USDT Simulator" },
+  { id: "simulator", label: "USDT Demo" },
   { id: "networks", label: "Networks" },
   { id: "wallet", label: "Demo Wallet" },
   { id: "payments", label: "Crypto Payments" },

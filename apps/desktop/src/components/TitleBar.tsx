@@ -24,7 +24,7 @@ export function TitleBar() {
       <div data-tauri-drag-region className="flex items-center gap-3">
         <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent font-mono text-xs font-semibold text-white">₮</span>
         <span data-tauri-drag-region className="font-display text-sm font-bold">TETHERLAB</span>
-        <span data-tauri-drag-region className="hidden text-xs text-text-secondary sm:inline">Educational USDT Simulator</span>
+        <span data-tauri-drag-region className="hidden text-xs text-text-secondary sm:inline">Educational USDT Demo</span>
       </div>
       <div className="ml-auto flex h-full">
         <button type="button" aria-label="Minimize" className={buttonClass} onClick={() => void windowAction("minimize")}>

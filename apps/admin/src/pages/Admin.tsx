@@ -91,7 +91,7 @@ export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) 
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Registered users" value={formatNumber(data.total_users)} sub={`${data.active_users} active · ${data.suspended_users} suspended`} icon={<Users size={16} />} />
-        <Stat label="Simulation records" value={formatNumber(data.total_simulation_runs)} sub="Local simulation only" icon={<Package size={16} />} />
+        <Stat label="Demo records" value={formatNumber(data.total_simulation_runs)} sub="Local demo only" icon={<Package size={16} />} />
         <Stat label="Payment invoices" value={formatNumber(data.total_invoices)} sub={`${data.pending_payment_reviews} in confirming state`} icon={<CreditCard size={16} />} />
         <Stat label="Pending credit requests" value={formatNumber(data.pending_credit_requests)} sub="Fictional demo credits" icon={<Coins size={16} />} />
         <Stat label="Catalogue products" value={`${data.active_product_count}/${data.product_count}`} sub="Active / total packages" />
@@ -221,7 +221,7 @@ export function AdminProducts() {
     <div className="space-y-5">
       <PageTitle
         title="Product catalogue"
-        sub="Six seeded packages, fully remote-configurable. Amounts are fictional simulated USDT; costs are fictional demo credits."
+        sub="Six seeded packages, fully remote-configurable. Amounts are fictional demo USDT; costs are fictional demo credits."
         action={<Button variant="primary" onClick={openCreate}><Plus size={15} /> Add product</Button>}
       />
       <div className="relative max-w-md">
@@ -251,7 +251,7 @@ export function AdminProducts() {
                 </span>
               ) },
               { key: "network", header: "Network", render: (p) => <NetworkBadge network={p.network} /> },
-              { key: "amount", header: "Simulated amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
+              { key: "amount", header: "Demo amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
               { key: "cost", header: "Demo credit cost", render: (p) => <span className="font-mono">{formatNumber(p.demo_credit_cost)}</span> },
               { key: "active", header: "Active", render: (p) => (
                 <Toggle label={`Toggle ${p.name}`} checked={p.active} onChange={() => void toggleActive(p)} />
@@ -269,7 +269,7 @@ export function AdminProducts() {
             rows={items}
             rowKey={(p) => p.id}
             emptyTitle="No products"
-            emptyBody="Add the first simulation package."
+            emptyBody="Add the first demo package."
           />
         )}
       </Card>
@@ -292,7 +292,7 @@ export function AdminProducts() {
                 <option value="bep20">BEP20 · BNB Chain</option>
               </Select>
             </Field>
-            <Field label="Simulated USDT amount (fictional)">
+            <Field label="Demo USDT amount (fictional)">
               <Input type="number" min={1} value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })} />
             </Field>
@@ -329,7 +329,7 @@ export function AdminProducts() {
       {deleting && (
         <ConfirmDialog
           title="Delete product?"
-          body={`"${deleting.name}" will be removed from the catalogue for all desktop clients. Existing simulation records keep their snapshot.`}
+          body={`"${deleting.name}" will be removed from the catalogue for all desktop clients. Existing demo records keep their snapshot.`}
           confirmLabel="Delete product"
           danger
           loading={busy}
@@ -532,9 +532,9 @@ export function AdminUsers() {
             </div>
 
             <div>
-              <h4 className="mb-2 text-sm font-semibold">Recent simulations</h4>
+              <h4 className="mb-2 text-sm font-semibold">Recent demo runs</h4>
               {(userRuns.data?.items ?? []).length === 0 ? (
-                <p className="text-[13px] text-text-secondary">No simulation records.</p>
+                <p className="text-[13px] text-text-secondary">No demo records.</p>
               ) : (
                 <ul className="space-y-2">
                   {userRuns.data?.items.map((r) => (
@@ -872,7 +872,7 @@ export function AdminSystem() {
 
   const flags = current.feature_flags;
   const flagRows: { key: keyof typeof flags; label: string; hint: string }[] = [
-    { key: "simulator_enabled", label: "Simulator", hint: "Allow local simulation runs" },
+    { key: "simulator_enabled", label: "Demo", hint: "Allow local demo runs" },
     { key: "testnet_mode_visible", label: "Testnet mode visible", hint: "Show read-only testnet configuration" },
     { key: "crypto_payments_enabled", label: "Crypto payments", hint: "Allow subscription invoice creation" },
     { key: "credit_requests_enabled", label: "Credit requests", hint: "Allow demo-credit requests" },
@@ -941,7 +941,7 @@ export function AdminSystem() {
           </Card>
 
           <Card>
-            <CardHeader title="Networks" subtitle="Disabling a network blocks its simulations server-side" />
+            <CardHeader title="Networks" subtitle="Disabling a network blocks its demo runs server-side" />
             <div className="divide-y divide-border">
               {(networks.data?.items ?? []).map((n) => (
                 <div key={n.id} className="flex items-center justify-between px-5 py-3.5">

@@ -152,7 +152,7 @@ pub struct Product {
     pub id: String,
     pub name: String,
     pub network: String, // trc20 | erc20 | bep20
-    /// Fictional simulated amount. Never redeemable, never real USDT.
+    /// Fictional demo amount. Never redeemable, never real USDT.
     pub simulated_usdt_amount: f64,
     /// Fictional demo credits. No cash value.
     pub demo_credit_cost: i64,
@@ -222,7 +222,7 @@ pub struct SimulationStep {
     pub at_offset_ms: i64,
 }
 
-/// LOCAL SIMULATION record. Fictional values; no blockchain interaction.
+/// LOCAL DEMO record. Fictional values; no blockchain interaction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SimulationRun {
     pub id: String,
