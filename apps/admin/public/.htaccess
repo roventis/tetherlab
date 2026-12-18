@@ -26,9 +26,9 @@ DirectoryIndex index.html
 
 # --- Security headers ---
 <IfModule mod_headers.c>
-  # CSP: self + Google Identity Services (script/frame/connect) + API origin.
+  # CSP: self + API origin (Google login removed 2026-12-17).
   # style 'unsafe-inline' is required by React inline styles; scripts stay strict.
-  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; connect-src 'self' https://accounts.google.com https://identitytoolkit.googleapis.com https://api.example.invalid; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://api.example.invalid; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
   Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"

@@ -4,9 +4,8 @@ import { Badge, Button, Card, Field, Input, useToast } from "../components/ui";
 import {
   AuthShell, Checkbox, Container, Feedback, FormCard, TopHeader,
 } from "@tetherlab/design-system";
-import { googleErrorMessage, isValidEmail, passwordIssues } from "@tetherlab/shared";
-import { CLIENT_TYPE, errorMessage, useApp } from "../lib/core";
-import { GoogleButton } from "../components/GoogleButton";
+import { isValidEmail, passwordIssues } from "@tetherlab/shared";
+import { errorMessage, useApp } from "../lib/core";
 
 type View = "login" | "register" | "forgot" | "reset";
 
@@ -37,7 +36,7 @@ function takeResetTokenFromHash(): string {
 }
 
 export function AuthPage() {
-  const { login, loginWithGoogle, register, forgotPassword, resetPassword, config, configError, sessionNotice } = useApp();
+  const { login, register, forgotPassword, resetPassword, config, configError, sessionNotice } = useApp();
   const toast = useToast();
   const [initialResetToken] = useState(takeResetTokenFromHash);
   const [view, setView] = useState<View>(initialResetToken ? "reset" : "login");
@@ -101,21 +100,6 @@ export function AuthPage() {
       }
     } catch (err) {
       setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function googleCredential(credential: string) {
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await loginWithGoogle(credential);
-      toast("success", "Signed in", "Welcome to TETHERLAB.");
-    } catch (err) {
-      // Includes the 409 account-link-required guidance.
-      setError(googleErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -222,29 +206,6 @@ export function AuthPage() {
                 {view === "login" ? "Sign in" : view === "register" ? "Create account" : view === "forgot" ? "Send reset instructions" : "Set new password"}
               </Button>
             </FormCard>
-
-            {(view === "login" || view === "register") && CLIENT_TYPE !== "tauri" && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-text-secondary" aria-hidden>
-                  <span className="h-px flex-1 bg-border" /> or <span className="h-px flex-1 bg-border" />
-                </div>
-                <GoogleButton
-                  config={config}
-                  configError={configError}
-                  text={view === "register" ? "signup_with" : "signin_with"}
-                  busy={busy}
-                  onCredential={(credential) => void googleCredential(credential)}
-                  onError={setError}
-                />
-                {view === "register" && (
-                  <p className="text-center text-xs leading-relaxed text-text-secondary">
-                    Continuing with Google creates an account for the educational
-                    simulator: simulated USDT and demo credits are fictional, have
-                    no cash value, and are not redeemable for real USDT.
-                  </p>
-                )}
-              </div>
-            )}
 
             <div className="flex items-center justify-between text-sm text-text-secondary">
               {view === "login" ? (

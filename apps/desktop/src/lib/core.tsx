@@ -18,7 +18,7 @@ let resolvedApiBase: string;
 let apiConfigError: string | null = null;
 try {
   resolvedApiBase = resolveApiBase(
-    (import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL) as string | undefined,
+    import.meta.env.VITE_API_URL as string | undefined,
     import.meta.env.PROD,
     // Dev-only loopback default; eliminated from production bundles.
     import.meta.env.DEV ? "http://127.0.0.1:8787" : undefined,
@@ -110,7 +110,6 @@ interface AppContextValue {
   refreshTick: number;
   refresh: () => void;
   login: (email: string, password: string) => Promise<void>;
-  loginWithGoogle: (credential: string) => Promise<void>;
   register: (fullName: string, email: string, password: string) => Promise<void>;
   forgotPassword: (email: string) => Promise<string>;
   resetPassword: (token: string, newPassword: string) => Promise<string>;
@@ -298,26 +297,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await applySession(res);
   }, [api, applySession, config]);
 
-  /**
-   * Google web sign-in (browser build only; GIS does not run in Tauri).
-   * The credential goes straight to the API; the session then follows the
-   * same model as password login (access token in memory, HttpOnly
-   * refresh cookie), and /auth/me reloads the authoritative user/role.
-   */
-  const loginWithGoogle = useCallback(async (credential: string) => {
-    if (CLIENT_TYPE === "tauri") {
-      throw new ApiError(0, "google_unavailable", "Google sign-in is available in the web version. Use your email and password in the desktop app.");
-    }
-    const res = await api.googleWebLogin(credential);
-    await applySession(res);
-    try {
-      const { user: me } = await api.me();
-      setUser(me);
-    } catch {
-      // Session response already carried the user; /auth/me is a refresh.
-    }
-  }, [api, applySession]);
-
   const register = useCallback(async (fullName: string, email: string, password: string) => {
     if (config?.auth_mode === "firebase" && config.firebase) {
       const data = await firebaseAuthRequest(config.firebase.api_key, "signUp", {
@@ -404,7 +383,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value: AppContextValue = {
     api, config, configError, sessionNotice, user, booting, connected,
-    refreshTick, refresh, login, loginWithGoogle, register, forgotPassword, resetPassword,
+    refreshTick, refresh, login, register, forgotPassword, resetPassword,
     logout, logoutAll, setUser,
   };
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

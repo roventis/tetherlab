@@ -4,14 +4,10 @@ import {
 } from "lucide-react";
 import {
   Badge, Button, Card, CardHeader, DataTable, EmptyState, ErrorState, Field,
-  Input, Modal, Pagination, Skeleton, Textarea, useToast,
+  Input, Pagination, Skeleton, Textarea, useToast,
 } from "../components/ui";
-import {
-  formatDate, googleErrorMessage, googleLoginState, isReauthRequired,
-  passwordIssues, type LinkedIdentity,
-} from "@tetherlab/shared";
-import { CLIENT_TYPE, errorMessage, useApp, useAsync } from "../lib/core";
-import { GoogleButton } from "../components/GoogleButton";
+import { formatDate, passwordIssues } from "@tetherlab/shared";
+import { errorMessage, useApp, useAsync } from "../lib/core";
 import { openExternalLink } from "../design-adapter";
 import { StatusBadge } from "../components/Shell";
 
@@ -216,7 +212,7 @@ export function DocsPage() {
 /* ---------------- Settings ---------------- */
 
 export function SettingsPage() {
-  const { api, user, setUser, config, configError, logoutAll } = useApp();
+  const { api, user, setUser, config, logoutAll } = useApp();
   const toast = useToast();
   const [fullName, setFullName] = useState(user?.full_name ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -224,111 +220,6 @@ export function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const firebaseMode = config?.auth_mode === "firebase";
-  const identities = useAsync(() => api.identities(), []);
-  const [linkBusy, setLinkBusy] = useState(false);
-  const [unlinkOpen, setUnlinkOpen] = useState(false);
-  const [unlinkBusy, setUnlinkBusy] = useState(false);
-  // Recent-reauth prompts for link/unlink. Passwords live in component
-  // state only for the attempt: never stored or logged, cleared after
-  // every attempt and whenever a prompt closes.
-  const [linkPassword, setLinkPassword] = useState("");
-  const [linkReauthPassword, setLinkReauthPassword] = useState("");
-  const [linkReauthError, setLinkReauthError] = useState<string | null>(null);
-  // Google credential held in memory only while the reauth prompt is
-  // open, so a 401 reauth_required can be retried after re-prompting.
-  const [pendingLinkCredential, setPendingLinkCredential] = useState<string | null>(null);
-  const [unlinkPassword, setUnlinkPassword] = useState("");
-  const [unlinkReauthError, setUnlinkReauthError] = useState<string | null>(null);
-  const [unlinkNeedsPassword, setUnlinkNeedsPassword] = useState(false);
-  const googleIdentity: LinkedIdentity | undefined = identities.data?.items.find(
-    (i) => i.provider === "google",
-  );
-  const hasPassword = identities.data?.has_password === true;
-  const googleState = googleLoginState(config, configError);
-
-  async function linkGoogle(credential: string, currentPassword?: string) {
-    setLinkBusy(true);
-    try {
-      await api.googleLink(credential, currentPassword);
-      toast("success", "Google linked", "You can now sign in with Google or your password.");
-      setPendingLinkCredential(null);
-      setLinkReauthError(null);
-      identities.reload();
-    } catch (e) {
-      if (isReauthRequired(e)) {
-        // Re-prompt in the modal and retry with the same credential.
-        setPendingLinkCredential(credential);
-        setLinkReauthError(googleErrorMessage(e));
-      } else {
-        setPendingLinkCredential(null);
-        toast("error", "Linking failed", googleErrorMessage(e));
-      }
-    } finally {
-      setLinkBusy(false);
-      setLinkPassword("");
-      setLinkReauthPassword("");
-    }
-  }
-
-  function onLinkCredential(credential: string) {
-    if (hasPassword && !linkPassword) {
-      // Prompt for the current password before linking.
-      setLinkReauthError(null);
-      setPendingLinkCredential(credential);
-      return;
-    }
-    void linkGoogle(credential, linkPassword || undefined);
-  }
-
-  function closeLinkReauth() {
-    if (linkBusy) return;
-    setPendingLinkCredential(null);
-    setLinkReauthPassword("");
-    setLinkReauthError(null);
-  }
-
-  function openUnlink() {
-    setUnlinkPassword("");
-    setUnlinkReauthError(null);
-    setUnlinkNeedsPassword(false);
-    setUnlinkOpen(true);
-  }
-
-  function closeUnlink() {
-    if (unlinkBusy) return;
-    setUnlinkOpen(false);
-    setUnlinkPassword("");
-    setUnlinkReauthError(null);
-    setUnlinkNeedsPassword(false);
-  }
-
-  async function unlinkGoogle() {
-    if ((hasPassword || unlinkNeedsPassword) && !unlinkPassword) {
-      setUnlinkReauthError("Enter your current password to unlink Google.");
-      return;
-    }
-    setUnlinkBusy(true);
-    try {
-      await api.unlinkGoogle(unlinkPassword || undefined);
-      toast("success", "Google unlinked");
-      setUnlinkOpen(false);
-      setUnlinkReauthError(null);
-      setUnlinkNeedsPassword(false);
-      identities.reload();
-    } catch (e) {
-      if (isReauthRequired(e)) {
-        // Keep the modal open and re-prompt for the current password.
-        setUnlinkNeedsPassword(true);
-        setUnlinkReauthError(googleErrorMessage(e));
-      } else {
-        // Includes the last-sign-in-method refusal.
-        toast("error", "Unlink failed", googleErrorMessage(e));
-      }
-    } finally {
-      setUnlinkBusy(false);
-      setUnlinkPassword("");
-    }
-  }
 
   async function saveProfile() {
     setSavingProfile(true);
@@ -429,75 +320,6 @@ export function SettingsPage() {
           </Card>
 
           <Card>
-            <CardHeader title="Linked sign-in methods" subtitle="Password and Google identities for this account" />
-            <div className="space-y-4 px-5 py-4">
-              {identities.loading && !identities.data ? (
-                <Skeleton className="h-10" />
-              ) : identities.error ? (
-                <ErrorState message={identities.error} onRetry={identities.reload} />
-              ) : (
-                <ul className="space-y-2 text-sm">
-                  {(identities.data?.items ?? []).map((identity) => (
-                    <li key={identity.provider} className="flex flex-wrap items-center gap-2">
-                      <Badge tone={identity.provider === "google" ? "accent" : "neutral"}>
-                        {identity.provider}
-                      </Badge>
-                      <span className="text-text-secondary">
-                        {identity.email ?? user?.email ?? ""}
-                        {identity.created_at ? ` · linked ${formatDate(identity.created_at)}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                  {(identities.data?.items.length ?? 0) === 0 && (
-                    <li className="text-text-secondary">No linked external identities yet.</li>
-                  )}
-                  {identities.data?.has_password && (
-                    <li className="flex flex-wrap items-center gap-2">
-                      <Badge tone="neutral">password</Badge>
-                      <span className="text-text-secondary">{user?.email ?? ""}</span>
-                    </li>
-                  )}
-                </ul>
-              )}
-              {googleIdentity ? (
-                <Button variant="outline" onClick={openUnlink}>
-                  Unlink Google
-                </Button>
-              ) : CLIENT_TYPE === "tauri" ? (
-                <p className="text-sm leading-relaxed text-text-secondary">
-                  Link Google from the web version; the desktop app keeps using
-                  your email and password.
-                </p>
-              ) : (
-                <>
-                  {hasPassword && (
-                    <Field
-                      label="Current password"
-                      hint="Required to confirm it's you before linking Google. Sent once, never stored."
-                    >
-                      <Input type="password" autoComplete="current-password"
-                        value={linkPassword} onChange={(e) => setLinkPassword(e.target.value)} />
-                    </Field>
-                  )}
-                  <GoogleButton
-                    config={config}
-                    configError={configError}
-                    text="continue_with"
-                    busy={linkBusy}
-                    onCredential={onLinkCredential}
-                    onError={(message) => toast("error", "Linking failed", message)}
-                  />
-                </>
-              )}
-              {googleState.status === "disabled" && !googleIdentity && (
-                <p className="text-xs leading-relaxed text-text-secondary">
-                  Google linking follows the same deployment switch as Google sign-in.
-                </p>
-              )}
-            </div>
-          </Card>
-
-          <Card>
             <CardHeader title="Sessions" subtitle="Sign out on every device" />
             <div className="space-y-3 px-5 py-4">
               <p className="text-sm leading-relaxed text-text-secondary">
@@ -522,81 +344,6 @@ export function SettingsPage() {
           </Card>
         </div>
       </div>
-      {unlinkOpen && (
-        <Modal
-          title="Unlink Google?"
-          subtitle="You will no longer be able to sign in with Google for this account."
-          onClose={closeUnlink}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={(e) => { e.preventDefault(); void unlinkGoogle(); }}
-          >
-            <p className="text-sm leading-relaxed text-text-secondary">
-              If Google is your only sign-in method, the server will refuse and
-              nothing will change. Add a password first in that case.
-            </p>
-            {(hasPassword || unlinkNeedsPassword) && (
-              <Field
-                label="Current password"
-                hint="Required to confirm it's you before unlinking. Sent once, never stored."
-              >
-                <Input type="password" autoComplete="current-password" autoFocus
-                  value={unlinkPassword} onChange={(e) => setUnlinkPassword(e.target.value)} />
-              </Field>
-            )}
-            {unlinkReauthError && (
-              <p role="alert" className="text-sm leading-relaxed text-error">
-                {unlinkReauthError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button onClick={closeUnlink}>Cancel</Button>
-              <Button variant="danger" type="submit" loading={unlinkBusy}>
-                Unlink Google
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-      {pendingLinkCredential && (
-        <Modal
-          title="Confirm your password"
-          subtitle="Linking Google changes how you can sign in, so confirm it's you first."
-          onClose={closeLinkReauth}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!linkReauthPassword) {
-                setLinkReauthError("Enter your current password to link Google.");
-                return;
-              }
-              void linkGoogle(pendingLinkCredential, linkReauthPassword);
-            }}
-          >
-            <Field
-              label="Current password"
-              hint="Sent once to confirm it's you, never stored."
-            >
-              <Input type="password" autoComplete="current-password" autoFocus
-                value={linkReauthPassword} onChange={(e) => setLinkReauthPassword(e.target.value)} />
-            </Field>
-            {linkReauthError && (
-              <p role="alert" className="text-sm leading-relaxed text-error">
-                {linkReauthError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button onClick={closeLinkReauth}>Cancel</Button>
-              <Button variant="primary" type="submit" loading={linkBusy}>
-                Link Google
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
     </div>
   );
 }

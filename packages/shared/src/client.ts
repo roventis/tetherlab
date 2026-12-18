@@ -2,8 +2,7 @@ import type {
   AdminStats, Announcement, AuditLogEntry, AuthResponse, ClientType, CreditRequest,
   DashboardStats, InvoiceStatus, LedgerEntry, NetworkConfig, NetworkId,
   NotificationItem, Paginated, PaymentInvoice, Product, PublicConfig,
-  IdentitiesResponse, LinkedIdentity, SimulationRun, SubscriptionPlan, SystemSettings,
-  TestnetRecord, TetherLabApp,
+  SimulationRun, SubscriptionPlan, SystemSettings, TestnetRecord, TetherLabApp,
   User, Wallet,
 } from "./types.js";
 
@@ -65,7 +64,7 @@ export function resolveApiBase(
   if (!value) {
     if (isProduction || !devDefault) {
       throw new Error(
-        "Configuration error: VITE_API_URL is not set (VITE_API_BASE_URL is accepted as an alias). Production builds require an explicit HTTPS API URL.",
+        "Configuration error: VITE_API_URL is not set. Production builds require an explicit HTTPS API URL.",
       );
     }
     return devDefault;
@@ -148,14 +147,6 @@ const AUTH_PATHS = [
   // A 401 here means the current password was wrong; refreshing and
   // replaying a password change would be wrong on both counts.
   "/auth/change-password",
-  // Google credential exchange/link: a 401/409 is terminal for this
-  // credential; never refresh-and-replay it.
-  "/auth/google/web",
-  "/auth/google/web/challenge",
-  "/auth/google/link",
-  // A 401 here is `reauth_required` (confirm current password / recent
-  // sign-in), not a dead session: never refresh, replay, or expire.
-  "/auth/identities/google",
 ];
 
 /**
@@ -376,18 +367,11 @@ export class TetherLabApi {
       }
     }
     if (!res.ok) {
-      // Canonical shape is {error:{code,message}}; the Phase 6E Google
-      // contract also uses flat {code,message} (e.g. 409
-      // account_link_required), so accept both.
-      const err = data as {
-        error?: { code?: string; message?: string };
-        code?: string;
-        message?: string;
-      } | null;
+      const err = data as { error?: { code?: string; message?: string } } | null;
       throw new ApiError(
         res.status,
-        err?.error?.code ?? err?.code ?? "http_error",
-        err?.error?.message ?? err?.message ?? `Request failed (${res.status})`,
+        err?.error?.code ?? "http_error",
+        err?.error?.message ?? `Request failed (${res.status})`,
       );
     }
     return data as T;
@@ -593,94 +577,6 @@ export class TetherLabApi {
         { client_type },
         { skipAuthRetry: true, bearerToken: firebaseIdToken },
       ),
-    );
-
-  /**
-   * Phase 6E Google web sign-in.
-   *
-   * CSRF note: the pre-existing cookie-mutation mechanism is the custom
-   * header `x-tetherlab-csrf: 1` (refresh/logout; login itself has no CSRF
-   * header). The Google contract adds a challenge cookie + `x-csrf-token`.
-   * Both headers are sent so either server check passes; the app is
-   * identified by `x-tetherlab-app` (selects the per-app refresh cookie),
-   * and the body is exactly `{credential}` per contract. The credential
-   * (Google ID token) is sent once, over the API connection, and is never
-   * logged or stored. Browser only: credentials are included so the
-   * challenge/refresh cookies flow.
-   */
-  googleWebChallenge = () =>
-    this.requestWithOptions<{ csrf_token: string }>(
-      "GET",
-      "/auth/google/web/challenge",
-      undefined,
-      { skipAuthRetry: true, anonymous: true, headers: this.sessionHeaders() },
-    );
-
-  googleWebLogin = async (credential: string): Promise<AuthResponse> => {
-    const { csrf_token } = await this.googleWebChallenge();
-    return this.applyAuthResponse(
-      await this.requestWithOptions<AuthResponse>(
-        "POST",
-        "/auth/google/web",
-        { credential },
-        {
-          skipAuthRetry: true,
-          anonymous: true,
-          headers: { ...this.sessionHeaders(), "x-csrf-token": csrf_token },
-        },
-      ),
-    );
-  };
-
-  /**
-   * Link Google to the signed-in account (Bearer-authenticated).
-   * Recent reauthentication is required: password accounts pass
-   * `currentPassword` (sent once as `current_password`, never logged or
-   * stored); Google-only accounts omit it and must have signed in within
-   * 10 minutes. Otherwise the server answers 401 `reauth_required`.
-   */
-  googleLink = async (
-    credential: string,
-    currentPassword?: string,
-  ): Promise<{ ok?: boolean; identity?: LinkedIdentity }> => {
-    const { csrf_token } = await this.googleWebChallenge();
-    return this.requestWithOptions<{ ok?: boolean; identity?: LinkedIdentity }>(
-      "POST",
-      "/auth/google/link",
-      currentPassword ? { credential, current_password: currentPassword } : { credential },
-      {
-        skipAuthRetry: true,
-        headers: { ...this.sessionHeaders(), "x-csrf-token": csrf_token },
-      },
-    );
-  };
-
-  /** Linked sign-in identities; tolerates {items}, {identities} or a bare array. */
-  identities = async (): Promise<IdentitiesResponse> => {
-    const data = await this.request<unknown>("GET", "/auth/identities");
-    if (Array.isArray(data)) return { items: data as LinkedIdentity[] };
-    const obj = (data ?? {}) as {
-      items?: LinkedIdentity[];
-      identities?: LinkedIdentity[];
-      has_password?: boolean;
-    };
-    return { items: obj.items ?? obj.identities ?? [], has_password: obj.has_password };
-  };
-
-  /**
-   * Unlink Google. The server refuses when it is the last sign-in method,
-   * and requires recent reauthentication like linking: password accounts
-   * pass `currentPassword` (sent once, never logged or stored);
-   * Google-only accounts omit it and must have signed in within
-   * 10 minutes. Otherwise 401 `reauth_required` — which must surface to
-   * the caller for a re-prompt, never trigger refresh/session-expiry.
-   */
-  unlinkGoogle = (currentPassword?: string) =>
-    this.requestWithOptions<{ ok?: boolean }>(
-      "DELETE",
-      "/auth/identities/google",
-      currentPassword ? { current_password: currentPassword } : undefined,
-      { skipAuthRetry: true, headers: this.sessionHeaders() },
     );
 
   /**

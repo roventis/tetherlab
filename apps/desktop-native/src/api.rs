@@ -75,7 +75,7 @@ pub fn new_idempotency_key() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-pub(crate) fn percent_encode(value: &str) -> String {
+fn percent_encode(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
@@ -120,7 +120,6 @@ fn is_auth_exempt(path: &str) -> bool {
             | "/auth/forgot-password"
             | "/auth/reset-password"
             | "/auth/logout"
-            | "/auth/google/desktop/exchange"
     )
 }
 
@@ -566,36 +565,6 @@ impl ApiClient {
         )
         .await
     }
-    /// Phase 6E: hand the Google authorization code from the
-    /// system-browser installed-app flow (see `google_auth.rs`) to the
-    /// TETHERLAB API, which holds the Google client secret server-side,
-    /// exchanges the code at Google, verifies the returned `id_token`,
-    /// and issues the normal native session (`AuthResponse`). This app
-    /// never contacts Google's token endpoint and never holds a client
-    /// secret, so none is sent. No session bearer is sent; a 409
-    /// `account_link_required` means the email already has a password
-    /// account and must sign in with the password first. The caller
-    /// adopts the returned session via [`Self::adopt_auth`] and scrubs
-    /// the code/verifier/nonce after the call.
-    pub async fn google_desktop_exchange(
-        &self,
-        code: &str,
-        code_verifier: &str,
-        redirect_uri: &str,
-        nonce: &str,
-    ) -> ApiResult<AuthResponse> {
-        self.post(
-            "/auth/google/desktop/exchange",
-            &serde_json::json!({
-                "code": code,
-                "code_verifier": code_verifier,
-                "redirect_uri": redirect_uri,
-                "nonce": nonce
-            }),
-            None,
-        )
-        .await
-    }
     /// Exchange a Firebase ID token for a server session
     /// (`POST /auth/session`, Firebase token as Bearer, native client
     /// type). The Firebase refresh token is never stored by this client;
@@ -972,17 +941,10 @@ mod tests {
             "/auth/forgot-password",
             "/auth/reset-password",
             "/auth/logout",
-            "/auth/google/desktop/exchange",
         ] {
             assert!(is_auth_exempt(path), "{path}");
         }
-        for path in [
-            "/auth/me",
-            "/auth/logout-all",
-            "/auth/session",
-            "/auth/google/desktop",
-            "/events",
-        ] {
+        for path in ["/auth/me", "/auth/logout-all", "/auth/session", "/events"] {
             assert!(!is_auth_exempt(path), "{path}");
         }
     }
@@ -1333,95 +1295,6 @@ mod tests {
         assert_eq!(login.len(), 1);
         assert!(login[0].contains(r#""client_type":"native""#));
         assert!(!login[0].to_lowercase().contains("authorization:"));
-    }
-
-    #[tokio::test]
-    async fn google_desktop_exchange_sends_code_verifier_redirect_nonce_no_secret_and_session_stored(
-    ) {
-        let server = start_server(
-            Arc::new(move |path, _request| match path {
-                "/auth/google/desktop/exchange" => (200, auth_json("access-1", "refresh-1")),
-                _ => (404, error_json("not_found")),
-            }),
-            0,
-        )
-        .await;
-        let api = ApiClient::new(server.base.clone());
-        let persisted: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
-        let recorded = persisted.clone();
-        api.set_refresh_persister(move |token| {
-            recorded.lock().unwrap().push(token.map(str::to_owned));
-            true
-        });
-        api.set_token(Some("stale-access".into()));
-
-        let auth = api
-            .google_desktop_exchange(
-                "auth-code-1",
-                "verifier-1",
-                "http://127.0.0.1:49152/callback",
-                "nonce-1",
-            )
-            .await
-            .unwrap();
-        assert_eq!(auth.expires_in, Some(900));
-        assert_eq!(auth.refresh_token.as_deref(), Some("refresh-1"));
-
-        let calls = server.requests_to("/auth/google/desktop/exchange");
-        assert_eq!(calls.len(), 1);
-        assert!(!calls[0].to_lowercase().contains("authorization:"));
-        assert!(!calls[0].contains("client_secret"));
-        assert!(!calls[0].contains("id_token"));
-        // Exactly the four exchange fields, nothing else.
-        let body: serde_json::Value =
-            serde_json::from_str(calls[0].split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        let mut keys: Vec<&str> = body
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        assert_eq!(keys, ["code", "code_verifier", "nonce", "redirect_uri"]);
-        assert_eq!(body["code"], "auth-code-1");
-        assert_eq!(body["code_verifier"], "verifier-1");
-        assert_eq!(body["redirect_uri"], "http://127.0.0.1:49152/callback");
-        assert_eq!(body["nonce"], "nonce-1");
-
-        // Session stored the way the app stores it (`store_session` ->
-        // `adopt_auth`): access token in memory, refresh token persisted.
-        assert!(api.adopt_auth(&auth));
-        assert_eq!(api.token().as_deref(), Some("access-1"));
-        assert_eq!(api.refresh_token().as_deref(), Some("refresh-1"));
-        assert_eq!(
-            persisted.lock().unwrap().as_slice(),
-            [Some("refresh-1".to_owned())]
-        );
-    }
-
-    #[tokio::test]
-    async fn google_desktop_exchange_409_account_link_required_surfaces() {
-        let server = start_server(
-            Arc::new(move |_path, _request| (409, error_json("account_link_required"))),
-            0,
-        )
-        .await;
-        let api = ApiClient::new(server.base.clone());
-        let error = api
-            .google_desktop_exchange(
-                "auth-code-1",
-                "verifier-1",
-                "http://127.0.0.1:49152/callback",
-                "nonce-1",
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.status, 409);
-        assert_eq!(error.code, "account_link_required");
-        assert_eq!(server.requests_to("/auth/google/desktop/exchange").len(), 1);
-        // No session is adopted on the linking conflict.
-        assert_eq!(api.token(), None);
-        assert_eq!(api.refresh_token(), None);
     }
 
     #[tokio::test]

@@ -115,22 +115,6 @@ pub struct PasswordResetRecord {
     pub created_at: DateTime<Utc>,
 }
 
-/// External identity (Phase 6E, e.g. Google). Identity is the immutable
-/// `(provider, subject)` pair; `email_snapshot` is informational only and
-/// is never used to merge accounts. `subject` is not a secret but is not
-/// exposed by the identities API (data minimization).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ExternalIdentity {
-    pub id: String,
-    pub user_id: String,
-    pub provider: String, // google
-    pub subject: String,
-    pub email_snapshot: String,
-    pub email_verified: bool,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct PublicUser {
     pub id: String,

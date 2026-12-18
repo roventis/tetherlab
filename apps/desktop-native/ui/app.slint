@@ -186,71 +186,6 @@ component TButton inherits Rectangle {
 }
 
 
-// "Continue with Google" — simple compliant button: neutral white/dark
-// surface, grey border, plain "G" letter mark (no counterfeit logo
-// asset), same focus ring / keyboard behaviour as TButton.
-component GoogleButton inherits Rectangle {
-    in property <bool> enabled: true;
-    in property <bool> loading: false;
-    callback clicked;
-    height: 42px;
-    border-radius: 8px;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.text : #747775;
-    background: !enabled ? Theme.elevated : Theme.dark ? #131314 : #ffffff;
-    opacity: enabled ? 1 : 0.55;
-    accessible-role: button;
-    accessible-label: loading ? "Continue with Google, waiting for browser" : "Continue with Google";
-    accessible-enabled: enabled && !loading;
-    accessible-action-default => { if (enabled && !loading) { clicked(); } }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 10px;
-        alignment: center;
-        Text {
-            text: "G";
-            color: #4285f4;
-            font-family: "Plus Jakarta Sans";
-            font-size: 18px;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-        Text {
-            text: loading ? "Waiting for browser…" : "Continue with Google";
-            color: Theme.dark ? #e3e3e3 : #1f1f1f;
-            font-family: "Plus Jakarta Sans";
-            font-size: 13px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea {
-        enabled: root.enabled && !root.loading;
-        mouse-cursor: pointer;
-        clicked => {
-            FocusState.last-focused-id = "auth-google";
-            FocusState.text-editing-id = "";
-            fs.focus();
-            root.clicked();
-        }
-    }
-    fs := FocusScope {
-        enabled: root.enabled && !root.loading;
-        focus-gained(reason) => {
-            FocusState.last-focused-id = "auth-google";
-            FocusState.text-editing-id = "";
-        }
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == Key.Space) {
-                if (root.enabled && !root.loading) { root.clicked(); }
-                return accept;
-            }
-            return reject;
-        }
-    }
-}
-
 component IconButton inherits Rectangle {
     in property <string> label;
     in property <string> glyph;
@@ -786,8 +721,6 @@ export component AppWindow inherits Window {
     in property <string> auth-error: "";
     in property <string> auth-notice: "";
     in property <bool> firebase-mode: false;
-    in property <bool> google-login-enabled: false;
-    in property <bool> google-busy: false;
     in-out property <string> auth-name;
     in-out property <string> auth-email;
     in-out property <string> auth-password;
@@ -1123,23 +1056,6 @@ export component AppWindow inherits Window {
                                     variant: "primary";
                                     loading: root.auth-busy;
                                     clicked => { root.action("auth-submit", ""); }
-                                }
-                                if root.auth-view == "login" || root.auth-view == "register": VerticalLayout {
-                                    spacing: 10px;
-                                    HorizontalLayout {
-                                        spacing: 10px;
-                                        Rectangle { height: 1px; background: Theme.border; }
-                                        Muted { text: "or"; font-size: 12px; }
-                                        Rectangle { height: 1px; background: Theme.border; }
-                                    }
-                                    GoogleButton {
-                                        enabled: root.google-login-enabled && !root.auth-busy;
-                                        loading: root.google-busy;
-                                        clicked => { root.action("google-login", ""); }
-                                    }
-                                    if !root.google-login-enabled: Muted { text: "Google sign-in is not enabled on this server."; font-size: 12px; horizontal-alignment: center; }
-                                    if root.google-busy: Muted { text: "Finish signing in in your system browser, then return here."; font-size: 12px; horizontal-alignment: center; }
-                                    if root.google-busy: TButton { label: "Cancel Google sign-in"; variant: "ghost"; focus-id: "auth-google-cancel"; clicked => { root.action("google-cancel", ""); } }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;

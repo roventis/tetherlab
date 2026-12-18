@@ -6,9 +6,7 @@ import {
   type NavigationItem,
 } from "@tetherlab/design-system";
 import { Badge, Button, Card, Field, Input, useToast } from "./components/ui";
-import { googleErrorMessage } from "@tetherlab/shared";
 import { errorMessage, useAdmin } from "./lib/core";
-import { GoogleButton } from "./components/GoogleButton";
 import {
   AdminAudit, AdminContent, AdminCredits, AdminDashboard, AdminPayments,
   AdminProducts, AdminSystem, AdminUsers,
@@ -45,7 +43,7 @@ function Brand() {
 }
 
 function LoginPage() {
-  const { login, loginWithGoogle, config, configError, sessionNotice, connected } = useAdmin();
+  const { login, config, configError, sessionNotice, connected } = useAdmin();
   const toast = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -61,19 +59,6 @@ function LoginPage() {
       toast("success", "Signed in to TETHERLAB Admin");
     } catch (err) {
       setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function googleCredential(credential: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await loginWithGoogle(credential);
-      toast("success", "Signed in to TETHERLAB Admin");
-    } catch (err) {
-      setError(googleErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -146,23 +131,6 @@ function LoginPage() {
               Sign in
             </Button>
           </FormCard>
-          <div className="mt-4 space-y-3">
-            <div className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-text-secondary" aria-hidden>
-              <span className="h-px flex-1 bg-border" /> or <span className="h-px flex-1 bg-border" />
-            </div>
-            <GoogleButton
-              config={config}
-              configError={configError}
-              text="signin_with"
-              busy={busy}
-              onCredential={(credential) => void googleCredential(credential)}
-              onError={setError}
-            />
-            <p className="text-center text-xs leading-relaxed text-text-secondary">
-              Google sign-in proves identity only; it does not grant an
-              administrator role. The API enforces RBAC on every request.
-            </p>
-          </div>
         </AuthShell>
       </main>
       <Footer

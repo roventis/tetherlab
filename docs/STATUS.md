@@ -87,3 +87,16 @@ faked.
 - Evidence + 22-item report: goal `hidden_files/design-phase-5b/` and
   `files/TETHERLAB-Phase-5B-Native-Desktop-Report.md`. Stop for user acceptance;
   Phase 6/7, deployment, payment/Firebase activation, signing, release not started.
+
+## Google login removed (2026-12-17, owner request)
+- Phase 6E Google sign-in removed completely: web GIS buttons, native
+  system-browser PKCE flow, server Google endpoints/JWKS/config, shared
+  Google client code, GIS CSP origins. Local email/password auth, sessions,
+  RBAC, simulator and payments test-double unchanged. Firebase adapter
+  boundary (pre-existing, inactive) is separate and untouched.
+- Migration `0004_external_identities.sql` file retained (applied migrations
+  are immutable); existing databases keep the now-unused
+  `external_identities` table harmlessly. No code reads or writes it.
+- InfinityFree static package + `.htaccess` retained without GIS origins.
+- Still PARTIAL / not production-ready: no verified zero-cost persistent API
+  host, cross-site cookie blocked, Windows runtime unverified.

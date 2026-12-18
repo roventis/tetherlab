@@ -1,7 +1,6 @@
 mod auth;
 mod db;
 mod firestore;
-mod google;
 mod import;
 mod models;
 mod payments;
@@ -15,6 +14,37 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
+
+/// Security headers on every API response (found missing by local
+/// non-destructive security probes, 2026-12-17). API serves JSON only.
+async fn security_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        axum::http::HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        axum::http::header::CONTENT_SECURITY_POLICY,
+        axum::http::HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        axum::http::HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("permissions-policy"),
+        axum::http::HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+    );
+    response
+}
 
 fn db_path_from_env(data_dir: &std::path::Path) -> PathBuf {
     std::env::var("TETHERLAB_DB_PATH")
@@ -206,11 +236,10 @@ async fn main() {
             axum::http::header::CONTENT_TYPE,
             axum::http::HeaderName::from_static("idempotency-key"),
             axum::http::HeaderName::from_static("x-tetherlab-csrf"),
-            axum::http::HeaderName::from_static("x-tetherlab-google-challenge"),
-            axum::http::HeaderName::from_static("x-csrf-token"),
             axum::http::HeaderName::from_static("x-tetherlab-app"),
         ]);
     let app = routes::router(state)
+        .layer(axum::middleware::from_fn(security_headers))
         .layer(cors)
         .layer(TraceLayer::new_for_http());
 

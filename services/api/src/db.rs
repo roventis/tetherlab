@@ -117,14 +117,12 @@ const MIGRATION_1: &str = include_str!("../migrations/0001_initial_relational_sc
 const MIGRATION_2: &str = include_str!("../migrations/0002_coordination_and_payment_events.sql");
 
 pub const MIGRATION_3: &str = include_str!("../migrations/0003_append_only_payment_events.sql");
-const MIGRATION_4: &str = include_str!("../migrations/0004_external_identities.sql");
 
 fn migrations() -> Vec<(i64, &'static str, &'static str)> {
     vec![
         (1, "initial_relational_schema", MIGRATION_1),
         (2, "coordination_and_payment_events", MIGRATION_2),
         (3, "append_only_payment_events", MIGRATION_3),
-        (4, "external_identities", MIGRATION_4),
     ]
 }
 
@@ -255,42 +253,19 @@ impl Database {
                     }
                 }
                 None => {
-                    // Official SQLite table-rebuild procedure (migration
-                    // 0004 rebuilds `users`): FK enforcement off outside
-                    // the transaction, foreign_key_check before commit
-                    // completes the migration, then re-enable. A failed
-                    // check rolls everything back (fail closed).
-                    conn.pragma_update(None, "foreign_keys", "OFF").map_err(e)?;
-                    let result = (|| -> DbResult<()> {
-                        let tx = conn
-                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                            .map_err(e)?;
-                        tx.execute_batch(sql).map_err(|err| {
-                            format!(
-                                "migration {version} ({name}) failed and was rolled back: {err}"
-                            )
-                        })?;
-                        let violations: i64 = tx
-                            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
-                                row.get(0)
-                            })
-                            .map_err(e)?;
-                        if violations > 0 {
-                            return Err(format!(
-                                "migration {version} ({name}) left {violations} foreign-key violation(s); rolled back"
-                            ));
-                        }
-                        tx.execute(
-                            "INSERT INTO schema_migrations(version, name, checksum, applied_at)
-                             VALUES (?1, ?2, ?3, ?4)",
-                            params![version, name, checksum, ts(now())],
-                        )
+                    let tx = conn
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                         .map_err(e)?;
-                        tx.commit().map_err(e)?;
-                        Ok(())
-                    })();
-                    conn.pragma_update(None, "foreign_keys", "ON").map_err(e)?;
-                    result?;
+                    tx.execute_batch(sql).map_err(|err| {
+                        format!("migration {version} ({name}) failed and was rolled back: {err}")
+                    })?;
+                    tx.execute(
+                        "INSERT INTO schema_migrations(version, name, checksum, applied_at)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![version, name, checksum, ts(now())],
+                    )
+                    .map_err(e)?;
+                    tx.commit().map_err(e)?;
                     applied_now.push(version);
                 }
             }
@@ -384,7 +359,6 @@ impl Database {
             "idempotency_records",
             "rate_limit_events",
             "sse_leases",
-            "external_identities",
         ];
         let mut out = Vec::new();
         for table in tables {
@@ -1139,36 +1113,6 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
             });
         }
     }
-    {
-        let mut stmt = conn.prepare("SELECT id,user_id,provider,subject,email_snapshot,email_verified,created_at,last_used_at FROM external_identities ORDER BY rowid").map_err(e)?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                ))
-            })
-            .map_err(e)?;
-        for row in rows {
-            let r = row.map_err(e)?;
-            db.external_identities.push(ExternalIdentity {
-                id: r.0,
-                user_id: r.1,
-                provider: r.2,
-                subject: r.3,
-                email_snapshot: r.4,
-                email_verified: bool_col(r.5),
-                created_at: parse_ts(&r.6)?,
-                last_used_at: parse_ts_opt(r.7)?,
-            });
-        }
-    }
     Ok(db)
 }
 
@@ -1299,27 +1243,6 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         upsert_user,
         |conn, u| {
             conn.execute("DELETE FROM users WHERE id=?1", params![u.id])
-                .map_err(e)?;
-            Ok(())
-        },
-    )?;
-
-    // After users (FK target must exist for inserts). Deleting a user
-    // that still has identities fails closed on the FK, by design.
-    sync_collection(
-        conn,
-        "external_identities",
-        &before.external_identities,
-        &after.external_identities,
-        |i| i.id.clone(),
-        false,
-        |conn, i| {
-            conn.execute("INSERT INTO external_identities(id,user_id,provider,subject,email_snapshot,email_verified,created_at,last_used_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET user_id=?2,provider=?3,subject=?4,email_snapshot=?5,email_verified=?6,created_at=?7,last_used_at=?8",
-            params![i.id,i.user_id,i.provider,i.subject,i.email_snapshot,i.email_verified as i64,ts(i.created_at),ts_opt(i.last_used_at)]).map_err(e)?;
-            Ok(())
-        },
-        |conn, i| {
-            conn.execute("DELETE FROM external_identities WHERE id=?1", params![i.id])
                 .map_err(e)?;
             Ok(())
         },
@@ -1802,117 +1725,11 @@ mod tests {
     }
 
     #[test]
-    fn migration_0004_upgrades_populated_v3_database() {
-        // Build a populated schema-v3 database exactly as Phase 6D left
-        // it, then open it with this build: migration 0004 must apply,
-        // preserve rows/FKs, admit auth_provider='google', and persist
-        // external identities relationally across reload.
-        let path = temp_db("upgrade-v3");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-            conn.execute_batch(
-                "CREATE TABLE schema_migrations (
-                    version INTEGER PRIMARY KEY, name TEXT NOT NULL,
-                    checksum TEXT NOT NULL, applied_at TEXT NOT NULL);",
-            )
-            .unwrap();
-            for (version, name, sql) in [
-                (1, "initial_relational_schema", MIGRATION_1),
-                (2, "coordination_and_payment_events", MIGRATION_2),
-                (3, "append_only_payment_events", MIGRATION_3),
-            ] {
-                conn.execute_batch(sql).unwrap();
-                conn.execute(
-                    "INSERT INTO schema_migrations VALUES (?1,?2,?3,'2026-12-17T00:00:00Z')",
-                    params![version, name, sha256_hex(sql.as_bytes())],
-                )
-                .unwrap();
-            }
-            conn.execute(
-                "INSERT INTO users(id,email,email_lower,full_name,role,status,email_verified,auth_provider,password_hash,firebase_subject,auth_version,subscription_tier,subscription_expires_at,is_demonstration_account,created_at,last_login_at)
-                 VALUES ('u-old','old@example.com','old@example.com','Old','user','active',0,'local','$argon2id$x',NULL,0,'free',NULL,0,'2026-12-17T00:00:00Z',NULL)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO sessions(id,user_id,refresh_hash,auth_version,client_type,last_rotated_at,created_at,expires_at,last_used_at,revoked_at)
-                 VALUES ('s-old','u-old','hash',0,'browser',NULL,'2026-12-17T00:00:00Z','2026-12-17T12:00:00Z','2026-12-17T00:00:00Z',NULL)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO wallets(user_id,demo_credit_balance,updated_at) VALUES ('u-old',500,'2026-12-17T00:00:00Z')",
-                [],
-            )
-            .unwrap();
-        }
-        let store = crate::store::Store::load(path.clone());
-        let status = store.database.migration_status().unwrap();
-        assert_eq!(status.len(), 4);
-        assert_eq!(status[3].1, "external_identities");
-        {
-            let db = store.read_db();
-            assert_eq!(db.users.len(), 1);
-            assert_eq!(db.users[0].email, "old@example.com");
-            assert_eq!(db.sessions.len(), 1);
-            assert_eq!(db.wallets[0].demo_credit_balance, 500);
-            assert!(db.external_identities.is_empty());
-        }
-        // Google-created user + identity persist through the diff-write
-        // path and survive reload; UNIQUE(provider,subject) holds.
-        store
-            .transact_persist(|db| {
-                let mut user = db.users[0].clone();
-                user.id = "u-google".into();
-                user.email = "g@example.com".into();
-                user.auth_provider = "google".into();
-                user.password_hash = None;
-                db.users.push(user);
-                db.external_identities.push(ExternalIdentity {
-                    id: "ei-1".into(),
-                    user_id: "u-google".into(),
-                    provider: "google".into(),
-                    subject: "sub-1".into(),
-                    email_snapshot: "g@example.com".into(),
-                    email_verified: true,
-                    created_at: now(),
-                    last_used_at: Some(now()),
-                });
-                Ok::<(), &str>(())
-            })
-            .unwrap();
-        let dup = store.transact_persist(|db| {
-            db.external_identities.push(ExternalIdentity {
-                id: "ei-2".into(),
-                user_id: "u-old".into(),
-                provider: "google".into(),
-                subject: "sub-1".into(),
-                email_snapshot: "old@example.com".into(),
-                email_verified: true,
-                created_at: now(),
-                last_used_at: None,
-            });
-            Ok::<(), &str>(())
-        });
-        assert!(
-            dup.is_err(),
-            "UNIQUE(provider,subject) must reject duplicates"
-        );
-        let reloaded = crate::store::Store::load(path);
-        let db = reloaded.read_db();
-        assert_eq!(db.users.len(), 2);
-        assert_eq!(db.external_identities.len(), 1);
-        assert_eq!(db.external_identities[0].subject, "sub-1");
-        assert!(db.users.iter().any(|u| u.auth_provider == "google"));
-    }
-
-    #[test]
     fn migrations_fresh_repeat_and_checksum_guard() {
         let path = temp_db("migrate");
         let db = Database::open(&path).unwrap();
         let status = db.migration_status().unwrap();
-        assert_eq!(status.len(), 4);
+        assert_eq!(status.len(), 3);
         assert_eq!(status[0].0, 1);
         assert_eq!(status[1].0, 2);
         // Repeated migrate is a no-op.

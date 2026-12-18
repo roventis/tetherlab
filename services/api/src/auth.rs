@@ -91,10 +91,6 @@ pub const REFRESH_COOKIE_NAME: &str = "tetherlab_refresh";
 /// Separate cookie for the admin web app so desktop and admin sessions in
 /// the same browser never overwrite each other.
 pub const ADMIN_REFRESH_COOKIE_NAME: &str = "tetherlab_admin_refresh";
-/// One-time double-submit challenge cookie for unauthenticated Google web
-/// login (Phase 6E). HttpOnly, Path=/auth, short Max-Age; the matching
-/// value must be presented in the `x-tetherlab-google-challenge` header.
-pub const GOOGLE_CHALLENGE_COOKIE_NAME: &str = "tetherlab_google_challenge";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -259,15 +255,6 @@ pub struct AuthConfig {
     /// Test-only reset-token delivery adapter opt-in (still gated by
     /// build type and TETHERLAB_ENV=test at the route).
     pub test_reset_delivery: bool,
-    /// Google sign-in config (Phase 6E). Disabled by default; client IDs
-    /// are public identifiers, never secrets.
-    pub google: crate::google::GoogleConfig,
-    /// Google ID-token verifier (JWKS-backed; injectable in tests).
-    pub google_verifier: std::sync::Arc<crate::google::GoogleVerifier>,
-    /// Desktop authorization-code exchanger (Phase 6E). Production
-    /// posts to Google's fixed token endpoint with the server-held
-    /// desktop client secret; injectable in tests.
-    pub google_token_exchanger: std::sync::Arc<dyn crate::google::GoogleTokenExchanger>,
     jwks_cache: RwLock<HashMap<String, (String, String)>>, // kid -> (n, e)
 }
 
@@ -522,17 +509,6 @@ impl AuthConfig {
             );
             std::process::exit(2);
         }
-        // GOOGLE_DESKTOP_CLIENT_SECRET is server-only: it is read here,
-        // held in memory, and used solely for the desktop code exchange
-        // with Google. It is never logged or sent to any client.
-        let google = fail(crate::google::parse_google_config(
-            std::env::var("GOOGLE_LOGIN_ENABLED").ok().as_deref(),
-            std::env::var("GOOGLE_WEB_CLIENT_ID").ok().as_deref(),
-            std::env::var("GOOGLE_DESKTOP_CLIENT_ID").ok().as_deref(),
-            std::env::var("GOOGLE_DESKTOP_CLIENT_SECRET")
-                .ok()
-                .as_deref(),
-        ));
         let jwt_secret = fail(resolve_jwt_secret(
             &env,
             std::env::var("JWT_SECRET").ok().as_deref(),
@@ -547,35 +523,6 @@ impl AuthConfig {
             cors_origins,
             trusted_proxy,
             test_reset_delivery,
-            google,
-            google_verifier: std::sync::Arc::new(crate::google::GoogleVerifier::production()),
-            google_token_exchanger: std::sync::Arc::new(
-                crate::google::HttpGoogleTokenExchanger::production(),
-            ),
-            jwks_cache: RwLock::new(HashMap::new()),
-        }
-    }
-
-    /// Test-only config with injectable Google settings, verifier and
-    /// desktop code exchanger.
-    #[cfg(test)]
-    pub fn for_test_with_exchanger(
-        google: crate::google::GoogleConfig,
-        google_verifier: std::sync::Arc<crate::google::GoogleVerifier>,
-        google_token_exchanger: std::sync::Arc<dyn crate::google::GoogleTokenExchanger>,
-    ) -> Self {
-        Self {
-            mode: "local".into(),
-            env: "test".into(),
-            jwt_secret: "t".repeat(48),
-            firebase_project_id: None,
-            cookie: parse_cookie_config("test", None, None, None).unwrap(),
-            cors_origins: parse_cors_origins(None, "test").unwrap(),
-            trusted_proxy: false,
-            test_reset_delivery: false,
-            google,
-            google_verifier,
-            google_token_exchanger,
             jwks_cache: RwLock::new(HashMap::new()),
         }
     }
@@ -1034,11 +981,6 @@ mod tests {
             cors_origins: parse_cors_origins(None, "test").unwrap(),
             trusted_proxy: false,
             test_reset_delivery: false,
-            google: crate::google::GoogleConfig::default(),
-            google_verifier: std::sync::Arc::new(crate::google::GoogleVerifier::production()),
-            google_token_exchanger: std::sync::Arc::new(
-                crate::google::HttpGoogleTokenExchanger::production(),
-            ),
             jwks_cache: RwLock::new(HashMap::new()),
         };
         assert!(cfg.verify_firebase_token("a.b.c").await.is_err());
@@ -1194,11 +1136,6 @@ mod tests {
             cors_origins: parse_cors_origins(None, "test").unwrap(),
             trusted_proxy: false,
             test_reset_delivery: false,
-            google: crate::google::GoogleConfig::default(),
-            google_verifier: std::sync::Arc::new(crate::google::GoogleVerifier::production()),
-            google_token_exchanger: std::sync::Arc::new(
-                crate::google::HttpGoogleTokenExchanger::production(),
-            ),
             jwks_cache: RwLock::new(HashMap::new()),
         };
         let token = cfg

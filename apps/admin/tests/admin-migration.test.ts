@@ -155,15 +155,3 @@ test("accessible navigation and icon-only destructive actions are labelled", () 
   assert.match(pages, /aria-label=\{`Delete \$\{a\.title\}`\}/);
   assert.match(pages, /aria-label=\{`Role for \$\{u\.email\}`\}/);
 });
-
-test("Phase 6E: admin Google sign-in grants no role; InfinityFree headers present", () => {
-  const core = read("apps/admin/src/lib/core.tsx");
-  const htaccess = read("apps/admin/public/.htaccess");
-  assert.match(app, /GoogleButton/);
-  assert.match(app, /does not grant an/);
-  assert.match(core, /loginWithGoogle/);
-  assert.match(core, /api\.googleWebLogin\(credential\)/);
-  assert.match(core, /account_link_required/);
-  assert.match(htaccess, /script-src 'self' https:\/\/accounts\.google\.com/);
-  assert.match(htaccess, /RewriteRule \^ index\.html \[L\]/);
-});

@@ -17,7 +17,7 @@ let resolvedApiBase: string;
 let apiConfigError: string | null = null;
 try {
   resolvedApiBase = resolveApiBase(
-    (import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL) as string | undefined,
+    import.meta.env.VITE_API_URL as string | undefined,
     import.meta.env.PROD,
     // Dev-only loopback default; eliminated from production bundles.
     import.meta.env.DEV ? "http://127.0.0.1:8787" : undefined,
@@ -40,7 +40,6 @@ interface AdminContextValue {
   refreshTick: number;
   refresh: () => void;
   login: (email: string, password: string) => Promise<void>;
-  loginWithGoogle: (credential: string) => Promise<void>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
 }
@@ -186,30 +185,6 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     }
   }, [api, config]);
 
-  /**
-   * Google web sign-in for the admin app. Same account model as the
-   * website: Google proves identity only and grants no admin role —
-   * RBAC is still enforced by the API on every request. Errors stay
-   * generic except the account-link conflict, which the user must act on.
-   */
-  const loginWithGoogle = useCallback(async (credential: string) => {
-    try {
-      const res = await api.googleWebLogin(credential);
-      api.setAccessToken(res.token, res.expires_in);
-      try {
-        const { user: me } = await api.me();
-        setSessionNotice(null);
-        setUser(me);
-      } catch {
-        setSessionNotice(null);
-        setUser(res.user);
-      }
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 0 || e.code === "account_link_required")) throw e;
-      throw new ApiError(401, "sign_in_failed", "Sign-in failed. Check your credentials and try again.");
-    }
-  }, [api]);
-
   const doLogout = useCallback(
     async (all: boolean) => {
       let notice: string | null = null;
@@ -241,7 +216,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     <AdminContext.Provider
       value={{
         api, config, configError, sessionNotice, user, booting, connected,
-        refreshTick, refresh, login, loginWithGoogle, logout, logoutAll,
+        refreshTick, refresh, login, logout, logoutAll,
       }}
     >
       {children}

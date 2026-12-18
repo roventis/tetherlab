@@ -9,7 +9,7 @@
   "name": "@tetherlab/shared",
   "private": true,
   "scripts": {
-    "test": "node --test tests/format.test.ts tests/client.test.ts tests/google.test.ts",
+    "test": "node --test tests/format.test.ts tests/client.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "type": "module",

@@ -303,27 +303,8 @@ export interface ApiErrorBody {
   error: { code: string; message: string };
 }
 
-/** A linked external sign-in identity (Phase 6E). No provider subject/token is exposed. */
-export interface LinkedIdentity {
-  provider: string;
-  email?: string | null;
-  email_verified?: boolean;
-  created_at?: string;
-  last_used_at?: string | null;
-}
-
-export interface IdentitiesResponse {
-  items: LinkedIdentity[];
-  /** Whether the account also has a password sign-in method, when reported. */
-  has_password?: boolean;
-}
-
 export interface PublicConfig {
   auth_mode: AuthMode;
-  /** Phase 6E: Google web sign-in. Button renders only when true with a client id. */
-  google_login_enabled?: boolean;
-  /** Public OAuth web client id (not a secret); null/absent when disabled. */
-  google_web_client_id?: string | null;
   firebase: {
     api_key: string;
     auth_domain: string;

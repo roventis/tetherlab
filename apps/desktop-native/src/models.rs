@@ -317,12 +317,6 @@ pub struct FirebaseConfig {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PublicConfig {
     pub auth_mode: String,
-    /// Phase 6E: Google sign-in availability + public desktop OAuth
-    /// client ID (an identifier, not a secret). Absent on older servers.
-    #[serde(default)]
-    pub google_login_enabled: bool,
-    #[serde(default)]
-    pub google_desktop_client_id: Option<String>,
     pub firebase: Option<FirebaseConfig>,
     pub settings: SystemSettings,
     pub networks: Vec<NetworkConfig>,

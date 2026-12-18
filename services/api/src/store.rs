@@ -35,8 +35,6 @@ pub struct Db {
     pub password_resets: Vec<PasswordResetRecord>,
     #[serde(default)]
     pub payment_events: Vec<PaymentEventRecord>,
-    #[serde(default)]
-    pub external_identities: Vec<ExternalIdentity>,
 }
 
 /// Why a `transact_persist` closure did not commit.

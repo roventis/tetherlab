@@ -88,7 +88,6 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
         "sessions",
         "password_resets",
         "payment_events",
-        "external_identities",
     ];
     if let Some(object) = value.as_object() {
         for key in object.keys() {
@@ -231,26 +230,6 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
             ));
         }
     }
-    {
-        let mut identity_keys = HashSet::new();
-        for identity in &db.external_identities {
-            if !user_ids.contains(identity.user_id.as_str()) {
-                errors.push(format!(
-                    "external identity {} references missing user",
-                    identity.id
-                ));
-            }
-            if identity.provider.trim().is_empty() || identity.subject.trim().is_empty() {
-                errors.push(format!(
-                    "external identity {} has empty provider/subject",
-                    identity.id
-                ));
-            }
-            if !identity_keys.insert((identity.provider.clone(), identity.subject.clone())) {
-                errors.push("duplicate external identity (provider, subject)".to_string());
-            }
-        }
-    }
     if !db.sessions.is_empty() {
         warnings.push(format!(
             "{} session(s) will not be imported; users must authenticate again",
@@ -280,7 +259,6 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
         ("idempotency".into(), db.idempotency.len()),
         ("sessions_excluded".into(), db.sessions.len()),
         ("password_resets_excluded".into(), db.password_resets.len()),
-        ("external_identities".into(), db.external_identities.len()),
     ];
     (
         Some(db),

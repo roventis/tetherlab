@@ -2,15 +2,11 @@
 //! SSE/polling, notifications/toasts. Server remains authoritative.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 use tetherlab_desktop_native::api::{new_idempotency_key, query_string, ApiClient};
 use tetherlab_desktop_native::format::*;
-use tetherlab_desktop_native::google_auth::{
-    open_system_browser, run_google_sign_in, GoogleAuthError,
-};
 use tetherlab_desktop_native::interaction::{self, dev_strings, DEV_TOOLS_ENABLED};
 use tetherlab_desktop_native::models::*;
 use tetherlab_desktop_native::session::{
@@ -75,8 +71,6 @@ pub struct State {
     pub toasts: Vec<(u64, RowData)>,
     pub toast_seq: u64,
     pub tasks: Vec<tokio::task::AbortHandle>,
-    /// Cancel flag for an in-flight Google browser sign-in, if any.
-    pub google_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl State {
@@ -133,7 +127,6 @@ impl State {
             toasts: Vec::new(),
             toast_seq: 0,
             tasks: Vec::new(),
-            google_cancel: None,
         }
     }
     fn flags(&self) -> FeatureFlags {
@@ -284,13 +277,6 @@ fn apply_config(app: &AppWindow) {
         app.set_payments_enabled(config.settings.feature_flags.crypto_payments_enabled);
         app.set_credit_requests_enabled(config.settings.feature_flags.credit_requests_enabled);
         app.set_test_double(config.payment_provider_is_test_double);
-        app.set_google_login_enabled(
-            config.google_login_enabled
-                && config
-                    .google_desktop_client_id
-                    .as_deref()
-                    .is_some_and(|id| !id.trim().is_empty()),
-        );
     }
 }
 
@@ -1330,7 +1316,6 @@ fn finish_sign_in(app: &AppWindow, user: User) {
     state().lock().unwrap().user = Some(user);
     apply_user(app);
     app.set_auth_busy(false);
-    app.set_google_busy(false);
     app.set_auth_error("".into());
     app.set_auth_notice("".into());
     app.set_auth_password("".into());
@@ -1423,7 +1408,6 @@ fn end_local_session(app: &AppWindow, notice: Option<&str>) {
         guard.route = "overview".into();
     }
     apply_user(app);
-    app.set_google_busy(false);
     app.set_route("overview".into());
     app.set_auth_view("login".into());
     app.set_auth_error("".into());
@@ -1482,9 +1466,6 @@ enum AuthOutcome {
 }
 
 fn auth_submit(app: &AppWindow) {
-    if state().lock().unwrap().google_cancel.is_some() {
-        return;
-    }
     let view = app.get_auth_view().to_string();
     let name = app.get_auth_name().to_string();
     let email = app.get_auth_email().to_string();
@@ -1661,122 +1642,6 @@ fn auth_submit(app: &AppWindow) {
     });
 }
 
-/// Phase 6E Google sign-in: system-browser installed-app flow
-/// (`google_auth.rs`), then hand the authorization code, PKCE verifier,
-/// redirect URI and nonce to the TETHERLAB API, which holds the Google
-/// client secret, exchanges the code server-side, verifies the ID
-/// token, and returns the normal native session. This app never
-/// contacts Google's token endpoint and never holds a client secret.
-/// Refresh token persists via the existing keyring persister
-/// (`store_session`); access token stays in memory.
-fn google_login(app: &AppWindow) {
-    let client_id = {
-        let st = state();
-        let mut guard = st.lock().unwrap();
-        if guard.google_cancel.is_some() {
-            return;
-        }
-        let client_id = guard.config.as_ref().and_then(|config| {
-            if config.google_login_enabled {
-                config
-                    .google_desktop_client_id
-                    .clone()
-                    .filter(|id| !id.trim().is_empty())
-            } else {
-                None
-            }
-        });
-        if client_id.is_some() {
-            guard.google_cancel = Some(Arc::new(AtomicBool::new(false)));
-        }
-        client_id
-    };
-    let Some(client_id) = client_id else {
-        app.set_auth_error("Google sign-in is not enabled on this server.".into());
-        return;
-    };
-    let cancel = state()
-        .lock()
-        .unwrap()
-        .google_cancel
-        .clone()
-        .expect("cancel flag just set");
-    app.set_auth_error("".into());
-    app.set_auth_notice("".into());
-    app.set_auth_busy(true);
-    app.set_google_busy(true);
-    let api = state().lock().unwrap().api.clone();
-    let weak = app.as_weak();
-    spawn(async move {
-        let result: Result<AuthResponse, String> = async {
-            let mut authorization = run_google_sign_in(&client_id, cancel.clone(), |url| {
-                open_system_browser(url)
-            })
-            .await
-            .map_err(|error| match error {
-                GoogleAuthError::Cancelled => {
-                    "cancelled:Google sign-in was cancelled.".to_owned()
-                }
-                other => other.to_string(),
-            })?;
-            let auth = api
-                .google_desktop_exchange(
-                    &authorization.code,
-                    &authorization.code_verifier,
-                    &authorization.redirect_uri,
-                    &authorization.nonce,
-                )
-                .await
-                .map_err(|error| {
-                    if error.status == 409 || error.code == "account_link_required" {
-                        "An account with this email already exists. Sign in with your password first; linking Google can be done later.".to_owned()
-                    } else {
-                        error.message
-                    }
-                });
-            authorization.scrub_secrets();
-            auth
-        }
-        .await;
-        let _ = weak.upgrade_in_event_loop(move |app| {
-            {
-                let st = state();
-                let mut guard = st.lock().unwrap();
-                if guard
-                    .google_cancel
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &cancel))
-                {
-                    guard.google_cancel = None;
-                }
-            }
-            app.set_auth_busy(false);
-            app.set_google_busy(false);
-            match result {
-                Ok(auth) => {
-                    let user = auth.user.clone();
-                    store_session(&app, &auth);
-                    finish_sign_in(&app, user);
-                    toast(&app, "success", "Signed in", "Welcome back to TETHERLAB.");
-                }
-                Err(message) => {
-                    if let Some(notice) = message.strip_prefix("cancelled:") {
-                        app.set_auth_notice(notice.to_owned().into());
-                    } else {
-                        app.set_auth_error(message.into());
-                    }
-                }
-            }
-        });
-    });
-}
-
-fn google_cancel() {
-    if let Some(cancel) = &state().lock().unwrap().google_cancel {
-        cancel.store(true, Ordering::SeqCst);
-    }
-}
-
 fn open_simulation(app: &AppWindow, id: &str) {
     let run = state().lock().unwrap().simulations.get(id).cloned();
     if let Some(run) = run {
@@ -1843,8 +1708,6 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
         "logout" => logout(app),
         "logout-all" => logout_all(app),
         "auth-submit" => auth_submit(app),
-        "google-login" => google_login(app),
-        "google-cancel" => google_cancel(),
         "palette" => {
             if app.get_palette_open() {
                 palette_close(app);
