@@ -18,9 +18,16 @@
   Backups are local files (mode 0600); encrypt before any future
   off-machine storage. Restore only into a new empty target and verify
   with `db-status`.
-- Fail-closed defaults (Phase 6B): seeded dev accounts and test-payment
-  require explicit development/test opt-in and are compiled out
-  of release builds; webhook verification needs an explicitly configured
+- No demo data: a fresh database holds only product configuration
+  (packages/networks/plan/settings); accounts, balances, runs and
+  announcements start empty and are created only by real use. Legacy
+  reserved seeded identities in old databases are disabled on startup,
+  never deleted. Clean start: stop the API, move the old data directory
+  aside, start with a fresh directory (existing data is never wiped
+  automatically).
+- Fail-closed defaults (Phase 6B): test-payment requires explicit
+  development/test opt-in and is compiled out of release builds;
+  webhook verification needs an explicitly configured
   secret (no fallback). First production admin: one-time offline bootstrap
   via `TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
   `TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE`, removed after use.

@@ -2,10 +2,11 @@
 """TETHERLAB API integration tests against a locally running API.
 
 Usage: API_BASE=http://127.0.0.1:8799 python3 scripts/integration_test.py
-Expects a fresh store started in explicit test mode
-(TETHERLAB_ENV=test, TETHERLAB_SEED_DEV_ACCOUNTS=1, ALLOW_TEST_PAYMENTS=1,
-PAYMENT_WEBHOOK_SECRET set) with TEST_ADMIN_EMAIL/TEST_ADMIN_PASSWORD
-matching the seeded dev admin. No credentials are hard-coded here.
+Expects a fresh empty store started in explicit test mode
+(TETHERLAB_ENV=test, ALLOW_TEST_PAYMENTS=1, PAYMENT_WEBHOOK_SECRET set)
+with the first admin created via offline bootstrap and
+TEST_ADMIN_EMAIL/TEST_ADMIN_PASSWORD matching it. No credentials are
+hard-coded here.
 """
 import json
 import os
@@ -63,8 +64,17 @@ status, reg = call("POST", "/auth/register",
                     "password": "Integration-1"})
 check("register", status == 200 and reg["token"], str(reg))
 token = reg["token"]
-check("welcome grant 500 credits via wallet",
-      call("GET", "/wallet", token=token)[1]["wallet"]["demo_credit_balance"] == 500)
+check("new account starts at 0 credits",
+      call("GET", "/wallet", token=token)[1]["wallet"]["demo_credit_balance"] == 0)
+status, dash = call("GET", "/dashboard", token=token)
+check("new account dashboard is empty",
+      dash["total_simulation_runs"] == 0
+      and dash["total_simulated_usdt_volume"] == 0
+      and dash["recent_simulations"] == [])
+status, notifs = call("GET", "/notifications", token=token)
+check("new account has no notifications", notifs["total"] == 0, str(notifs))
+status, anns = call("GET", "/announcements", token=token)
+check("no seeded announcements", anns["items"] == [], str(anns))
 
 # Weak password + duplicate email rejected
 status, _ = call("POST", "/auth/register",
@@ -75,15 +85,34 @@ status, _ = call("POST", "/auth/register",
                  {"full_name": "Dup User", "email": email, "password": "Integration-1"})
 check("duplicate email rejected generically", status == 400)
 
-# Catalogue: exactly six seeded packages, API-fetched
+# Catalogue: exactly six packages, API-fetched
 status, products = call("GET", "/catalogue/products?page_size=50", token=token)
 check("six products", products["total"] == 6, str(products["total"]))
 by_key = {(p["network"], p["simulated_usdt_amount"]): p["demo_credit_cost"]
           for p in products["items"]}
-check("seeded prices match brief",
+check("package prices match brief",
       by_key == {("trc20", 1000): 60, ("trc20", 5000): 250,
                  ("erc20", 1000): 75, ("erc20", 5000): 320,
                  ("bep20", 1000): 55, ("bep20", 5000): 230}, str(by_key))
+
+# Admin (offline-bootstrap account) grants test credits: accounts start
+# empty, so a run needs an explicit grant first.
+admin_email = os.environ.get("TEST_ADMIN_EMAIL", "")
+admin_password = os.environ.get("TEST_ADMIN_PASSWORD", "")
+if not admin_email or not admin_password:
+    print("FAIL TEST_ADMIN_EMAIL/TEST_ADMIN_PASSWORD must be set")
+    sys.exit(1)
+status, admin = call("POST", "/auth/login",
+                     {"email": admin_email, "password": admin_password})
+check("admin login", status == 200 and admin["user"]["role"] == "super_admin")
+atoken = admin["token"]
+status, granted = call("POST", "/admin/credits/adjust",
+                       {"user_id": reg["user"]["id"], "amount": 500,
+                        "reason": "integration test grant"}, token=atoken,
+                       headers={"Idempotency-Key": str(uuid.uuid4())})
+check("admin grants credits to empty account",
+      status == 200 and granted["wallet"]["demo_credit_balance"] == 500,
+      str(granted))
 
 # + idempotency
 product = products["items"][0]
@@ -108,15 +137,6 @@ status, _ = call("GET", "/dashboard")
 check("unauthenticated blocked", status == 401)
 
 # Admin flow
-admin_email = os.environ.get("TEST_ADMIN_EMAIL", "")
-admin_password = os.environ.get("TEST_ADMIN_PASSWORD", "")
-if not admin_email or not admin_password:
-    print("FAIL TEST_ADMIN_EMAIL/TEST_ADMIN_PASSWORD must be set")
-    sys.exit(1)
-status, admin = call("POST", "/auth/login",
-                     {"email": admin_email, "password": admin_password})
-check("admin login", status == 200 and admin["user"]["role"] == "super_admin")
-atoken = admin["token"]
 status, stats = call("GET", "/admin/stats", token=atoken)
 check("admin stats", status == 200 and stats["product_count"] == 6)
 

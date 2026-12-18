@@ -64,7 +64,7 @@ def default_checks():
     status, cfg = call("GET", "/config/public")
     check("test payments reported disabled", cfg.get("test_payments_enabled") is False, str(cfg.get("test_payments_enabled")))
 
-    # Seeded known accounts must not exist under production defaults.
+    # Legacy seeded known accounts must not exist (never created).
     for label, email, pw_env in [
         ("admin", "admin@tetherlab.local", "P0_SEEDED_ADMIN_PASSWORD"),
         ("", "user@tetherlab.local", "P0_SEEDED_DEMO_PASSWORD"),

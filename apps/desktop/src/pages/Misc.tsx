@@ -129,7 +129,7 @@ const DOC_SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "Credits",
     body: [
-      "Credits gate packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
+      "Credits gate packages so you can practise budgeting runs. Accounts start at 0 credits; request credits (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
       "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the app.",
     ],
   },

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 6C adversarial checks. Expects fresh test-mode API with seeded dev
+"""Phase 6C adversarial checks. Expects fresh test-mode API with bootstrap
 super admin (TEST_ADMIN_EMAIL/PASSWORD) + TETHERLAB_TEST_RESET_DELIVERY=1.
 No secret values printed."""
 import json,os,sys,time,urllib.request,urllib.error,uuid
@@ -58,7 +58,7 @@ check("pre-change refresh revoked",call("POST","/auth/refresh",{"refresh_token":
 s,r,_=call("POST","/auth/login",{"email":email,"password":"P1-Changed-3","client_type":"native"}); tok=r["token"]
 check("sse query token rejected",call("GET",f"/events?token={tok}")[0]==401)
 check("sse unauth rejected",call("GET","/events")[0]==401)
-# RBAC with seeded super + promoted admin
+# RBAC with bootstrap super + promoted admin
 ae,ap=os.environ.get("TEST_ADMIN_EMAIL"),os.environ.get("TEST_ADMIN_PASSWORD")
 if ae and ap:
     s,sup,_=call("POST","/auth/login",{"email":ae,"password":ap,"client_type":"native"}); check("super login",s==200,str(s)); stok=sup["token"]

@@ -1,17 +1,14 @@
-//! Seed data. The catalogue/network/plan/settings seed is product
-//! configuration (no accounts, no credentials) and runs on a fresh store.
-//! Known development accounts are compiled only into debug builds or the
-//! explicit `dev-tools` feature AND require `TETHERLAB_SEED_DEV_ACCOUNTS=1`
-//! with a development/test environment; a production release build contains
-//! neither the accounts nor their passwords. The first production
-//! administrator is created only through the explicit offline bootstrap
+//! Product configuration defaults. A fresh store is seeded ONLY with the
+//! catalogue (6 packages), the 3 network configs, the subscription plan and
+//! system settings. There are no seeded accounts, balances, runs, ledger
+//! entries, notifications or announcements: every user starts empty and
+//! every record is created by real use. The first administrator is created
+//! only through the explicit offline bootstrap
 //! (`TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` + password file), never silently.
 
 use crate::auth::hash_password;
 use crate::models::*;
 use crate::store::Db;
-#[cfg(any(debug_assertions, feature = "dev-tools"))]
-use chrono::Duration;
 
 fn product(
     name: &str,
@@ -172,130 +169,9 @@ pub fn seed_catalogue(db: &mut Db) {
         updated_at: now(),
     });
 
-    db.announcements = vec![Announcement {
-        id: new_id(),
-        title: "Welcome to TETHERLAB (local development)".into(),
-        body: "This is educational. USDT and credits are fictional, have no cash value, and never touch a blockchain. Testnet mode is read-only configuration in this build."
-            .into(),
-        active: true,
-        created_at: now(),
-        updated_at: now(),
-    }];
+    // No seeded announcements: the list starts empty.
+    db.announcements = Vec::new();
 }
-
-/// Development/test accounts with known passwords. Compiled out of release
-/// builds unless the `dev-tools` feature is explicitly enabled, and even
-/// then only invoked under explicit environment opt-in (see store.rs).
-#[cfg(any(debug_assertions, feature = "dev-tools"))]
-pub fn seed_dev_accounts(db: &mut Db) {
-    // Local-dev admin. Credentials come from env when provided; the fallback
-    // is a documented development-only password for localhost use.
-    let admin_email =
-        std::env::var("SEED_ADMIN_EMAIL").unwrap_or_else(|_| "admin@tetherlab.local".to_string());
-    let admin_password = std::env::var("SEED_ADMIN_PASSWORD")
-        .unwrap_or_else(|_| "TetherLab-Dev-Admin-1".to_string());
-    let admin = UserRecord {
-        id: new_id(),
-        email: admin_email.to_lowercase(),
-        full_name: "TETHERLAB Admin (local dev)".into(),
-        role: Role::SuperAdmin,
-        status: "active".into(),
-        email_verified: true,
-        auth_provider: "local".into(),
-        password_hash: hash_password(&admin_password).ok(),
-        firebase_subject: None,
-        auth_version: 0,
-        subscription_tier: "pro".into(),
-        subscription_expires_at: None,
-        is_demonstration_account: false,
-        created_at: now(),
-        last_login_at: None,
-    };
-    db.wallets.push(Wallet {
-        user_id: admin.id.clone(),
-        demo_credit_balance: 100_000,
-        updated_at: now(),
-    });
-    db.users.push(admin);
-
-    // account with labelled sample activity.
-    let demo = UserRecord {
-        id: new_id(),
-        email: "user@tetherlab.local".into(),
-        full_name: "User (data)".into(),
-        role: Role::User,
-        status: "active".into(),
-        email_verified: true,
-        auth_provider: "local".into(),
-        password_hash: hash_password("TetherLab-User-1").ok(),
-        firebase_subject: None,
-        auth_version: 0,
-        subscription_tier: "free".into(),
-        subscription_expires_at: None,
-        is_demonstration_account: true,
-        created_at: now() - Duration::days(21),
-        last_login_at: None,
-    };
-    let demo_id = demo.id.clone();
-    let demo_created_at = demo.created_at;
-    db.users.push(demo);
-    db.wallets.push(Wallet {
-        user_id: demo_id.clone(),
-        demo_credit_balance: 0,
-        updated_at: now(),
-    });
-    let _ = db.apply_credit_delta_at(
-        &demo_id,
-        1000,
-        "welcome_grant",
-        "Welcome grant (fictional credits)",
-        None,
-        None,
-        demo_created_at,
-    );
-    // A few labelled runs across recent days.
-    let picks = [0usize, 4, 2, 0, 5, 1];
-    for (i, pick) in picks.iter().enumerate() {
-        let p = db.products[*pick].clone();
-        let run_id = new_id();
-        let created = now() - Duration::days((picks.len() - i) as i64 * 2);
-        // Ledger entry carries the run's own (backdated) date, not the
-        // seed day, so wallet history matches run history.
-        let _ = db.apply_credit_delta_at(
-            &demo_id,
-            -p.demo_credit_cost,
-            "simulation_spend",
-            &format!("Run: {}", p.name),
-            Some(&run_id),
-            None,
-            created,
-        );
-        db.simulations.push(SimulationRun {
-            id: run_id,
-            reference: reference("TL"),
-            user_id: demo_id.clone(),
-            product_id: p.id.clone(),
-            product_name: p.name.clone(),
-            network: p.network.clone(),
-            mode: "local_simulation".into(),
-            simulated_usdt_amount: p.simulated_usdt_amount,
-            demo_credits_spent: p.demo_credit_cost,
-            status: "completed".into(),
-            steps: crate::simulator::educational_steps(&p),
-            created_at: created,
-        });
-    }
-    db.notify(
-        &demo_id,
-        "Data loaded",
-        "Your account contains labelled activity so you can explore the interface. All values are fictional.",
-        "info",
-    );
-    tracing::info!("seeded development accounts (explicit dev/test opt-in only)");
-}
-
-#[cfg(not(any(debug_assertions, feature = "dev-tools")))]
-pub fn seed_dev_accounts(_db: &mut Db) {}
 
 /// Secure first-administrator bootstrap. Operator-only: the server process
 /// must be started with `TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` and
@@ -448,31 +324,20 @@ mod tests {
         assert_eq!(db.users[0].role, Role::User);
     }
     #[test]
-    fn seeded_ledger_entries_match_seeded_run_dates() {
+    fn catalogue_seed_contains_no_user_data() {
         let mut db = Db::default();
         seed_catalogue(&mut db);
-        seed_dev_accounts(&mut db);
-        assert!(!db.simulations.is_empty());
-        for run in &db.simulations {
-            let entry = db
-                .ledger
-                .iter()
-                .find(|e| e.reference_id.as_deref() == Some(run.id.as_str()))
-                .expect("ledger entry for seeded run");
-            assert_eq!(entry.created_at, run.created_at, "run {}", run.id);
-            assert_eq!(entry.amount, -run.demo_credits_spent);
-        }
-        // Welcome grant is dated at account creation, before the runs.
-        let demo = db
-            .users
-            .iter()
-            .find(|u| u.is_demonstration_account)
-            .unwrap();
-        let grant = db
-            .ledger
-            .iter()
-            .find(|e| e.entry_type == "welcome_grant")
-            .unwrap();
-        assert_eq!(grant.created_at, demo.created_at);
+        assert_eq!(db.products.len(), 6);
+        assert_eq!(db.networks.len(), 3);
+        assert_eq!(db.plans.len(), 1);
+        assert!(db.settings.is_some());
+        assert!(db.users.is_empty());
+        assert!(db.wallets.is_empty());
+        assert!(db.ledger.is_empty());
+        assert!(db.simulations.is_empty());
+        assert!(db.notifications.is_empty());
+        assert!(db.announcements.is_empty());
+        assert!(db.invoices.is_empty());
+        assert!(db.credit_requests.is_empty());
     }
 }

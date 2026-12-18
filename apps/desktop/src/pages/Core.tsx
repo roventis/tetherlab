@@ -112,9 +112,6 @@ export function OverviewPage({ navigate }: { navigate: (r: DesktopRouteId) => vo
             All values below are fictional local data.
           </p>
         </div>
-        {data.contains_demonstration_data && (
-          <Badge tone="warning">Contains labelled records</Badge>
-        )}
         <div className="ml-auto flex gap-2">
           <Button onClick={() => navigate("wallet")}><Wallet size={15} /> Wallet</Button>
           <Button

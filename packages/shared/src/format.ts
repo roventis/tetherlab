@@ -1,5 +1,5 @@
 export function formatNumber(n: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n);
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n === 0 ? 0 : n);
 }
 
 /** amounts are always rendered with the fictional-value qualifier. */
@@ -57,7 +57,6 @@ export function avatarInitials(fullName: string): string {
 }
 
 const LEDGER_ENTRY_LABELS: Record<string, string> = {
-  welcome_grant: "Welcome grant",
   simulation_spend: "Run spend",
   admin_grant: "Admin grant",
   admin_deduct: "Admin deduction",

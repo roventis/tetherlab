@@ -15,8 +15,8 @@ name = "tetherlab-desktop-native"
 path = "src/main.rs"
 
 [features]
-# Explicit opt-in for isolated local development surfaces (seeded local
-# accounts card, simulate-verified-test-webhook control, evidence fixtures).
+# Explicit opt-in for isolated local development surfaces
+# (simulate-verified-test-webhook control, signed-out evidence state).
 # Default-off: a plain release build cannot expose them. Debug builds enable
 # the same surfaces via cfg(debug_assertions) for local testing.
 dev-tools = []

@@ -90,7 +90,6 @@ export interface Wallet {
 }
 
 export type LedgerEntryType =
-  | "welcome_grant"
   | "simulation_spend"
   | "admin_grant"
   | "admin_deduct"
@@ -275,8 +274,6 @@ export interface DashboardStats {
   network_breakdown: { network: NetworkId; runs: number; simulated_volume: number }[];
   activity: { date: string; runs: number; simulated_volume: number }[];
   recent_simulations: SimulationRun[];
-  /** Seeded data flag, shown in UI when true. */
-  contains_demonstration_data: boolean;
 }
 
 export interface AdminStats {

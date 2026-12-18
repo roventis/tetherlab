@@ -9,8 +9,8 @@ name = "tetherlab-api"
 path = "src/main.rs"
 
 [features]
-# Explicit test/development-only surfaces (seeded dev accounts, test-payment
-#). Never enable for a production release build.
+# Explicit test/development-only surfaces (test-payment simulate endpoint).
+# Never enable for a production release build.
 dev-tools = []
 
 [dependencies]

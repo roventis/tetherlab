@@ -58,11 +58,12 @@ Bundled fonts are OFL-1.1; license texts are in `licenses/`.
 
 ## Development-only surfaces (compile-time gated)
 
-Seeded local accounts, the local-dev-auth badge, the `npm run dev:api`
-config hint, the simulate-verified-test-webhook control (and its API
-method), evidence fixtures (`--evidence-route`/`--evidence-auth`) and
-forced colour scheme (`--dark`/`--light`) exist only in debug builds or
-with the explicit, default-off `dev-tools` cargo feature:
+The local-dev-auth badge, the `npm run dev:api` config hint, the
+simulate-verified-test-webhook control (and its API method),
+`--evidence-auth` (signed-out screenshot state) and forced colour scheme
+(`--dark`/`--light`) exist only in debug builds or with the explicit,
+default-off `dev-tools` cargo feature. There are no seeded accounts or
+fixture data in any build; the app shows only API data or empty states:
 
 ```bash
 cargo run                      # debug: dev surfaces on, for local testing
@@ -70,8 +71,8 @@ cargo run --release            # production: dev surfaces compiled out
 cargo run --release --features dev-tools   # isolated local dev testing only
 ```
 
-A plain release binary contains neither the seeded credentials nor the
-test-webhook control, so it cannot approve a test payment. Backend payment
+A plain release binary does not contain the test-webhook control, so it
+cannot approve a test payment. Backend payment
 verification is unchanged. There is no local-only support address in the
 native app; the support form's local-build note is gated the same way.
 

@@ -291,7 +291,6 @@ pub struct DashboardStats {
     pub network_breakdown: Vec<NetworkBreakdown>,
     pub activity: Vec<ActivityPoint>,
     pub recent_simulations: Vec<SimulationRun>,
-    pub contains_demonstration_data: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

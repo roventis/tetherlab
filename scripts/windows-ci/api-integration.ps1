@@ -8,7 +8,7 @@ Push-Location services/api
 try { cargo build --release --features dev-tools; if ($LASTEXITCODE -ne 0) { throw "dev-tools api build failed" } } finally { Pop-Location }
 $apiExe = Resolve-Path "services/api/target/release/tetherlab-api.exe"
 $old = @{}
-foreach ($name in @("PORT","TETHERLAB_DATA_DIR","AUTH_MODE","PAYMENT_PROVIDER","ALLOW_TEST_PAYMENTS","TETHERLAB_ENV","TETHERLAB_SEED_DEV_ACCOUNTS","PAYMENT_WEBHOOK_SECRET","SEED_ADMIN_EMAIL","SEED_ADMIN_PASSWORD","TEST_ADMIN_EMAIL","TEST_ADMIN_PASSWORD")) {
+foreach ($name in @("PORT","TETHERLAB_DATA_DIR","AUTH_MODE","PAYMENT_PROVIDER","ALLOW_TEST_PAYMENTS","TETHERLAB_ENV","PAYMENT_WEBHOOK_SECRET","TETHERLAB_BOOTSTRAP_ADMIN_EMAIL","TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE","TEST_ADMIN_EMAIL","TEST_ADMIN_PASSWORD")) {
     $old[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $env:PORT = [string]$port
@@ -17,12 +17,13 @@ $env:AUTH_MODE = "local"
 $env:PAYMENT_PROVIDER = "local_test_double"
 $env:ALLOW_TEST_PAYMENTS = "1"
 $env:TETHERLAB_ENV = "test"
-$env:TETHERLAB_SEED_DEV_ACCOUNTS = "1"
 $env:PAYMENT_WEBHOOK_SECRET = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
-$env:SEED_ADMIN_EMAIL = "ci-admin@example.com"
-$env:SEED_ADMIN_PASSWORD = "Ci-" + [guid]::NewGuid().ToString("N")
-$env:TEST_ADMIN_EMAIL = $env:SEED_ADMIN_EMAIL
-$env:TEST_ADMIN_PASSWORD = $env:SEED_ADMIN_PASSWORD
+$env:TEST_ADMIN_EMAIL = "ci-admin@example.com"
+$env:TEST_ADMIN_PASSWORD = "Ci-Bootstrap-Admin-1"
+$env:TETHERLAB_BOOTSTRAP_ADMIN_EMAIL = $env:TEST_ADMIN_EMAIL
+$bootstrapPwFile = Join-Path $dataDir "bootstrap-admin-password.txt"
+Set-Content -Path $bootstrapPwFile -Value $env:TEST_ADMIN_PASSWORD -NoNewline
+$env:TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE = $bootstrapPwFile
 $process = $null
 try {
     $process = Start-Process $apiExe -PassThru -WindowStyle Hidden

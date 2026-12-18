@@ -104,7 +104,6 @@ pub fn status_label(status: &str) -> String {
 /// Friendly display label for a wallet ledger entry type.
 pub fn ledger_entry_label(entry_type: &str) -> String {
     match entry_type {
-        "welcome_grant" => "Welcome grant".to_owned(),
         "simulation_spend" => "Run spend".to_owned(),
         "admin_grant" => "Admin grant".to_owned(),
         "admin_deduct" => "Admin deduction".to_owned(),

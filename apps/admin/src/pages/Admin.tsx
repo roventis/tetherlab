@@ -223,7 +223,7 @@ export function AdminProducts() {
     <div className="space-y-5">
       <PageTitle
         title="Product catalogue"
-        sub="Six seeded packages, fully remote-configurable. Amounts are fictional USDT; costs are fictional credits."
+        sub="Six packages, fully remote-configurable. Amounts are fictional USDT; costs are fictional credits."
         action={<Button variant="primary" onClick={openCreate}><Plus size={15} /> Add product</Button>}
       />
       <div className="relative max-w-md">

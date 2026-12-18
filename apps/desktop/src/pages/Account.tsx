@@ -106,7 +106,6 @@ export function WalletPage() {
           action={
             <Select className="w-52" aria-label="Filter credit history by entry type" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}>
               <option value="">All entry types</option>
-              <option value="welcome_grant">Welcome grant</option>
               <option value="simulation_spend">Run spend</option>
               <option value="admin_grant">Admin grant</option>
               <option value="admin_deduct">Admin deduction</option>
@@ -487,7 +486,7 @@ export function DepositsPage() {
           rows={grants}
           rowKey={(e) => e.id}
           emptyTitle="No grants yet"
-          emptyBody="Welcome grants, approved requests and admin grants appear here."
+          emptyBody="Approved credit requests and admin grants appear here."
         />
       </Card>
 

@@ -32,11 +32,11 @@ read-only testnet configuration, and security treated as a feature.
 
 | Website — Overview | Website — USDT |
 | --- | --- |
-| ![Website overview](docs/screenshots/website-02-overview-v5.png) | ![Website USDT page](docs/screenshots/website-03-usdt-v4.png) |
+| ![Website overview](docs/screenshots/website-02-overview-v6.png) | ![Website USDT page](docs/screenshots/website-03-usdt-v6.png) |
 
 | Native software — Overview | Website — Sign in |
 | --- | --- |
-| ![Native overview](docs/screenshots/software-02-native-overview-v5.png) | ![Website sign in](docs/screenshots/website-01-login-v4.png) |
+| ![Native overview](docs/screenshots/software-02-native-overview-v6.png) | ![Native sign in](docs/screenshots/software-01-native-login-v6.png) |
 
 ## Features
 
@@ -98,12 +98,14 @@ npm run dev:admin      # admin on http://127.0.0.1:5174
 npm run dev:native     # native Slint desktop (release build)
 ```
 
-Local development accounts are seeded only in explicit development mode
-(`scripts/dev-api.sh`) and shown on the sign-in screen only in Vite dev
-builds. Production builds contain neither the accounts nor their passwords,
-and a fresh production store seeds no administrator — the first admin is
-created offline, once, via `TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
-`TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE` (see `.env.example`).
+There is no demo data: a fresh store contains only product configuration
+(the 6 packages, 3 networks, plan and settings) — no accounts, balances,
+runs or announcements. Every new user starts at 0 credits with empty
+history. The first admin is created offline, once, via
+`TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
+`TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE` (see `.env.example`). Existing
+databases are never wiped automatically; for a clean start, stop the API,
+move the old data directory aside, and start again with a fresh one.
 
 ## Verify
 
@@ -185,7 +187,7 @@ available, otherwise an issue without exploit details.
 
 **Is this real USDT?**
 No. All USDT and credit values are fictional, educational, and never
-redeemable. References such as `TL-0001` are internal IDs, not transaction
+redeemable. Run references (`TL-…`) are internal IDs, not transaction
 hashes.
 
 **Does it touch a blockchain?**

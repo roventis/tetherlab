@@ -15,20 +15,14 @@
 //!   its enumerated, enabled controls. [`focus_trap_next`] is the tested
 //!   model of that cycle and must be kept in sync with the Slint handlers.
 
-/// Development-only surfaces (seeded local accounts, local-dev-auth badge,
-/// `npm run dev:api` hint, simulate-verified-test-webhook control, evidence
-/// fixtures) exist only in debug builds or when the explicit, default-off
-/// `dev-tools` cargo feature is enabled. A plain release build therefore
-/// cannot expose seeded credentials or test payment approval, and the
-/// dev-only strings below are not compiled into it at all.
+/// Development-only surfaces (local-dev-auth badge, `npm run dev:api` hint,
+/// simulate-verified-test-webhook control) exist only in debug builds or
+/// when the explicit, default-off `dev-tools` cargo feature is enabled.
+/// There are no seeded accounts or fixture data in any build.
 pub const DEV_TOOLS_ENABLED: bool = cfg!(any(debug_assertions, feature = "dev-tools"));
 
 #[cfg(any(debug_assertions, feature = "dev-tools"))]
 pub mod dev_strings {
-    pub const SEEDED_CARD_TITLE: &str = "Local development accounts";
-    pub const SEEDED_DEMO_LINE: &str = "user@tetherlab.local";
-    pub const SEEDED_ADMIN_LINE: &str = "admin@tetherlab.local";
-    pub const SEEDED_CARD_NOTE: &str = "Seeded development accounts. Their passwords are set by the dev seed configuration (SEED_ADMIN_PASSWORD and friends) — use the values configured for your local API.";
     pub const LOCAL_AUTH_LABEL: &str = "Local dev auth";
     pub const CONFIG_ERROR_HINT: &str = " Start the local API (npm run dev:api) and reload.";
     pub const SIMULATE_WEBHOOK_LABEL: &str = "Run verified test webhook";
@@ -38,10 +32,6 @@ pub mod dev_strings {
 
 #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
 pub mod dev_strings {
-    pub const SEEDED_CARD_TITLE: &str = "";
-    pub const SEEDED_DEMO_LINE: &str = "";
-    pub const SEEDED_ADMIN_LINE: &str = "";
-    pub const SEEDED_CARD_NOTE: &str = "";
     pub const LOCAL_AUTH_LABEL: &str = "Local account";
     pub const CONFIG_ERROR_HINT: &str =
         " Check that the TETHERLAB service is running, then reload.";
@@ -236,10 +226,7 @@ mod tests {
             DEV_TOOLS_ENABLED,
             cfg!(any(debug_assertions, feature = "dev-tools"))
         );
-        if DEV_TOOLS_ENABLED {
-            assert!(!dev_strings::SEEDED_DEMO_LINE.is_empty());
-        } else {
-            assert!(dev_strings::SEEDED_DEMO_LINE.is_empty());
+        if !DEV_TOOLS_ENABLED {
             assert!(dev_strings::SIMULATE_WEBHOOK_LABEL.is_empty());
         }
     }

@@ -20,7 +20,32 @@ mod headless {
     use slint::platform::software_renderer::{
         MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
     };
-    use slint::platform::{Platform, WindowAdapter};
+    use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::Mutex;
+
+    enum LoopMsg {
+        Invoke(Box<dyn FnOnce() + Send>),
+        Quit,
+    }
+    struct HeadlessProxy {
+        sender: Sender<LoopMsg>,
+    }
+    impl EventLoopProxy for HeadlessProxy {
+        fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+            self.sender
+                .send(LoopMsg::Quit)
+                .map_err(|_| slint::EventLoopError::NoEventLoopProvider)
+        }
+        fn invoke_from_event_loop(
+            &self,
+            event: Box<dyn FnOnce() + Send>,
+        ) -> Result<(), slint::EventLoopError> {
+            self.sender
+                .send(LoopMsg::Invoke(event))
+                .map_err(|_| slint::EventLoopError::NoEventLoopProvider)
+        }
+    }
 
     thread_local! {
         static WINDOW: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
@@ -28,6 +53,8 @@ mod headless {
     struct HeadlessPlatform {
         window: Rc<MinimalSoftwareWindow>,
         start: Instant,
+        sender: Sender<LoopMsg>,
+        receiver: Mutex<Receiver<LoopMsg>>,
     }
     impl Platform for HeadlessPlatform {
         fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
@@ -36,14 +63,36 @@ mod headless {
         fn duration_since_start(&self) -> std::time::Duration {
             self.start.elapsed()
         }
+        fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
+            Some(Box::new(HeadlessProxy {
+                sender: self.sender.clone(),
+            }))
+        }
+        fn run_event_loop(&self) -> Result<(), slint::PlatformError> {
+            // Minimal loop for headless evidence runs: process cross-thread
+            // invokes (async API completions) and timers until quit.
+            let receiver = self.receiver.lock().unwrap();
+            loop {
+                slint::platform::update_timers_and_animations();
+                match receiver.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(LoopMsg::Invoke(f)) => f(),
+                    Ok(LoopMsg::Quit) => return Ok(()),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            }
+        }
     }
     pub fn init(width: u32, height: u32) {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         window.set_size(slint::PhysicalSize::new(width, height));
         WINDOW.with(|slot| *slot.borrow_mut() = Some(window.clone()));
+        let (sender, receiver) = channel();
         slint::platform::set_platform(Box::new(HeadlessPlatform {
             window,
             start: Instant::now(),
+            sender,
+            receiver: Mutex::new(receiver),
         }))
         .expect("headless platform");
     }
@@ -120,9 +169,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = AppWindow::new()?;
     app::configure(&app);
-    // Evidence fixtures and forced colour scheme are development-only:
+    // Forced colour scheme is development-only:
     // compiled out of release builds unless the `dev-tools` feature is on,
-    // so a production binary cannot present a fake signed-in session.
     #[cfg(any(debug_assertions, feature = "dev-tools"))]
     {
         if args.iter().any(|arg| arg == "--dark") {
@@ -136,21 +184,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .set_size(slint::LogicalSize::new(width as f32, height as f32));
 
     #[cfg(any(debug_assertions, feature = "dev-tools"))]
-    let evidence_route = arg_value(&args, "--evidence-route");
-    #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
-    let evidence_route: Option<String> = None;
-    #[cfg(any(debug_assertions, feature = "dev-tools"))]
     let evidence_auth = args.iter().any(|arg| arg == "--evidence-auth");
     #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
     let evidence_auth = false;
-    if let Some(route) = &evidence_route {
-        #[cfg(any(debug_assertions, feature = "dev-tools"))]
-        app::evidence_fixture(&app, route);
-        #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
-        let _ = route;
-    } else if evidence_auth {
+    #[cfg(any(debug_assertions, feature = "dev-tools"))]
+    let evidence_login = args.iter().any(|arg| arg == "--evidence-login");
+    #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
+    let evidence_login = false;
+    if evidence_auth {
         app.set_booting(false);
         app.set_signed_in(false);
+    } else if evidence_login {
+        #[cfg(any(debug_assertions, feature = "dev-tools"))]
+        app::evidence_login(
+            &app,
+            &env::var("TETHERLAB_EVIDENCE_EMAIL").unwrap_or_default(),
+            &env::var("TETHERLAB_EVIDENCE_PASSWORD").unwrap_or_default(),
+        );
     } else {
         app::boot(&app);
     }
@@ -159,6 +209,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "linux")]
         if headless {
             app.show()?;
+            if evidence_login {
+                // Run the event loop briefly so the real sign-in + first
+                // page load complete, then render and quit.
+                let timer = slint::Timer::default();
+                let path2 = path.clone();
+                timer.start(
+                    slint::TimerMode::SingleShot,
+                    Duration::from_secs(6),
+                    move || {
+                        let _ = headless::render_png(&path2, width, height);
+                        let _ = slint::quit_event_loop();
+                    },
+                );
+                app.run()?;
+                return Ok(());
+            }
             slint::platform::update_timers_and_animations();
             return headless::render_png(&path, width, height);
         }

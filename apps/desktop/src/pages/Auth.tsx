@@ -92,7 +92,7 @@ export function AuthPage() {
           "Account created",
           firebaseMode
             ? "Check your inbox to verify your email."
-            : "500 fictional credits were added to your wallet.",
+            : "Your account starts empty — request credits from the Wallet page.",
         );
       } else if (view === "forgot") {
         const message = await forgotPassword(email.trim());
@@ -230,20 +230,6 @@ export function AuthPage() {
               )}
             </div>
 
-            {import.meta.env.DEV && !firebaseMode && view === "login" && (
-              <Card className="p-4">
-                <p className="text-sm font-semibold text-text-primary">Local development accounts</p>
-                <p className="mt-2 font-mono text-xs leading-relaxed text-text-secondary">
-                  user@tetherlab.local<br />
-                  admin@tetherlab.local
-                </p>
-                <p className="mt-2 text-xs text-text-secondary">
-                  Seeded development accounts. Their passwords are set by the
-                  dev seed configuration (SEED_ADMIN_PASSWORD and friends) —
-                  use the values configured for your local API.
-                </p>
-              </Card>
-            )}
           </div>
         </AuthShell>
       </Container>

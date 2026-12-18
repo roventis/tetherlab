@@ -701,15 +701,9 @@ export component AppWindow inherits Window {
     in property <string> banner: "";
     in property <string> maintenance: "";
     in property <string> config-error: "";
-    // Development-only surfaces: `dev-tools` is true only in debug builds or
-    // with the explicit default-off `dev-tools` cargo feature. The seeded
-    // account strings are supplied by Rust from cfg-gated constants, so a
-    // release binary contains neither the card nor the credentials.
+    // Development-only surfaces are true only in debug builds or with the
+    // explicit default-off `dev-tools` cargo feature.
     in property <bool> dev-tools: false;
-    in property <string> seeded-card-title: "";
-    in property <string> seeded-line: "";
-    in property <string> seeded-admin-line: "";
-    in property <string> seeded-card-note: "";
     in property <string> auth-mode-label: "";
     in property <string> config-error-hint: "";
     in property <string> support-note: "";
@@ -730,7 +724,6 @@ export component AppWindow inherits Window {
     in property <bool> page-loading: false;
     in property <string> page-error: "";
     in property <string> welcome-title: "Overview";
-    in property <bool> data: false;
     in-out property <int> range-index: 0;
     in property <string> stat-balance: "—";
     in property <string> stat-runs: "—";
@@ -995,16 +988,6 @@ export component AppWindow inherits Window {
                             Muted { text: "◆  Testnet mode: read-only network configuration, clearly separated"; }
                             Muted { text: "◆  No seed phrases, no private keys, no counterfeit tokens — ever"; }
                             Muted { text: "TETHERLAB is an educational product. It is not affiliated with Tether and does not issue, sell or redeem USDT."; font-size: 12px; }
-                            if root.dev-tools && !root.firebase-mode && root.auth-view == "login": Card {
-                                VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 6px;
-                                    CardTitle { text: root.seeded-card-title; font-size: 15px; }
-                                    TText { text: root.seeded-line; font-family: "JetBrains Mono"; font-size: 12px; }
-                                    TText { text: root.seeded-admin-line; font-family: "JetBrains Mono"; font-size: 12px; }
-                                    Muted { text: root.seeded-card-note; font-size: 12px; }
-                                }
-                            }
                         }
                         Card {
                             width: 420px;
@@ -1202,7 +1185,6 @@ export component AppWindow inherits Window {
                                         spacing: 5px;
                                         Heading { text: root.welcome-title; }
                                         Muted { text: "All values below are fictional local data."; }
-                                        if root.data: HorizontalLayout { alignment: start; Badge { label: "Contains labelled records"; tone: "warning"; } }
                                     }
                                     TButton { label: "Wallet"; clicked => { root.action("navigate", "wallet"); } }
                                     TButton { label: root.maintenance != "" ? "Maintenance" : "Start"; a11y-label: root.maintenance != "" ? "Start unavailable during maintenance" : "Start"; variant: "primary"; enabled: root.maintenance == ""; clicked => { root.action("navigate", "simulator"); } }
@@ -1513,11 +1495,10 @@ export component AppWindow inherits Window {
                                             spacing: 8px;
                                             alignment: start;
                                             Chip { label: "All entry types"; selected: root.ledger-filter == 0; clicked => { root.ledger-filter = 0; root.select-changed("ledger-filter", 0); } }
-                                            Chip { label: "Welcome grant"; selected: root.ledger-filter == 1; clicked => { root.ledger-filter = 1; root.select-changed("ledger-filter", 1); } }
-                                            Chip { label: "Run spend"; selected: root.ledger-filter == 2; clicked => { root.ledger-filter = 2; root.select-changed("ledger-filter", 2); } }
-                                            Chip { label: "Admin grant"; selected: root.ledger-filter == 3; clicked => { root.ledger-filter = 3; root.select-changed("ledger-filter", 3); } }
-                                            Chip { label: "Admin deduction"; selected: root.ledger-filter == 4; clicked => { root.ledger-filter = 4; root.select-changed("ledger-filter", 4); } }
-                                            Chip { label: "Request approved"; selected: root.ledger-filter == 5; clicked => { root.ledger-filter = 5; root.select-changed("ledger-filter", 5); } }
+                                            Chip { label: "Run spend"; selected: root.ledger-filter == 1; clicked => { root.ledger-filter = 1; root.select-changed("ledger-filter", 1); } }
+                                            Chip { label: "Admin grant"; selected: root.ledger-filter == 2; clicked => { root.ledger-filter = 2; root.select-changed("ledger-filter", 2); } }
+                                            Chip { label: "Admin deduction"; selected: root.ledger-filter == 3; clicked => { root.ledger-filter = 3; root.select-changed("ledger-filter", 3); } }
+                                            Chip { label: "Request approved"; selected: root.ledger-filter == 4; clicked => { root.ledger-filter = 4; root.select-changed("ledger-filter", 4); } }
                                         }
                                         if root.page-loading: VerticalLayout { spacing: 10px; Skeleton { } Skeleton { } Skeleton { } Skeleton { } }
                                         if root.page-error != "": ErrorState { message: root.page-error; retry => { root.action("retry", ""); } }
@@ -1713,7 +1694,7 @@ export component AppWindow inherits Window {
                                         spacing: 10px;
                                         CardTitle { text: "Credit grants"; }
                                         Muted { text: "Fictional credits added to your wallet"; }
-                                        if root.grant-rows.length == 0: EmptyState { title: "No grants yet"; body: "Welcome grants, approved requests and admin grants appear here."; }
+                                        if root.grant-rows.length == 0: EmptyState { title: "No grants yet"; body: "Approved credit requests and admin grants appear here."; }
                                         for row in root.grant-rows: HorizontalLayout {
                                             spacing: 12px;
                                             Badge { label: row.badge; tone: "accent"; }

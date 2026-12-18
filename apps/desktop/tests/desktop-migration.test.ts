@@ -149,9 +149,9 @@ test("settings explains OS appearance instead of offering a manual switch", () =
   assert.doesNotMatch(miscPages, /Light theme|Sidebar preference|tl-sidebar/);
 });
 
-test("P0: seeded credentials and test-payment are dev-only", () => {
+test("P0: no seeded credentials anywhere; test-payment is dev-only", () => {
   const auth = read("apps/desktop/src/pages/Auth.tsx");
-  assert.match(auth, /import\.meta\.env\.DEV && !firebaseMode/);
+  assert.doesNotMatch(auth, /tetherlab\.local|Seeded development accounts/);
   assert.match(accountPages, /import\.meta\.env\.DEV && config\?\.test_payments_enabled/);
   const client = read("packages/shared/src/client.ts");
   assert.doesNotMatch(client, /simulate-verified-webhook/);

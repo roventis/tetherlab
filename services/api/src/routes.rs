@@ -1084,17 +1084,7 @@ async fn register(
             demo_credit_balance: 0,
             updated_at: now(),
         });
-        let _ = db.apply_credit_delta(
-            &user_id,
-            500,
-            "welcome_grant",
-            "Welcome grant — fictional credits, no cash value",
-            None,
-            None,
-        );
-        db.notify(&user_id, "Welcome to TETHERLAB",
-            "You received 500 fictional credits for local runs. USDT is educational only and never real.",
-            "success");
+        // New accounts start empty: 0 credits, no notifications.
         db.audit(
             Some(&user),
             "auth.register",
@@ -1347,14 +1337,7 @@ async fn session_sync(
                     demo_credit_balance: 0,
                     updated_at: now(),
                 });
-                let _ = db.apply_credit_delta(
-                    &user_id,
-                    500,
-                    "welcome_grant",
-                    "Welcome grant — fictional credits, no cash value",
-                    None,
-                    None,
-                );
+                // New accounts start empty: 0 credits.
                 db.audit(
                     Some(&user),
                     "auth.session_sync",
@@ -2135,14 +2118,16 @@ async fn dashboard(
         .find(|w| w.user_id == user.id)
         .map(|w| w.demo_credit_balance)
         .unwrap_or(0);
-    let volume: f64 = runs.iter().map(|r| r.simulated_usdt_amount).sum();
+    // f64::sum of an empty iterator is -0.0; normalize so empty accounts
+    // report 0, never -0.
+    let volume: f64 = runs.iter().map(|r| r.simulated_usdt_amount).sum::<f64>() + 0.0;
     let mut breakdown = Vec::new();
     for network in ["trc20", "erc20", "bep20"] {
         let subset: Vec<&&SimulationRun> = runs.iter().filter(|r| r.network == network).collect();
         breakdown.push(json!({
             "network": network,
             "runs": subset.len(),
-            "simulated_volume": subset.iter().map(|r| r.simulated_usdt_amount).sum::<f64>(),
+            "simulated_volume": subset.iter().map(|r| r.simulated_usdt_amount).sum::<f64>() + 0.0,
         }));
     }
     let days = match q.range.as_deref() {
@@ -2167,7 +2152,7 @@ async fn dashboard(
         activity.push(json!({
             "date": start.format("%Y-%m-%d").to_string(),
             "runs": subset.len(),
-            "simulated_volume": subset.iter().map(|r| r.simulated_usdt_amount).sum::<f64>(),
+            "simulated_volume": subset.iter().map(|r| r.simulated_usdt_amount).sum::<f64>() + 0.0,
         }));
     }
     let mut recent: Vec<SimulationRun> = runs.iter().map(|r| (*r).clone()).collect();
@@ -2182,7 +2167,6 @@ async fn dashboard(
         "network_breakdown": breakdown,
         "activity": activity,
         "recent_simulations": recent,
-        "contains_demonstration_data": user.is_demonstration_account,
     })))
 }
 

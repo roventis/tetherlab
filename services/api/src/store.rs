@@ -86,25 +86,18 @@ impl Store {
     }
 
     fn initialize(&self) -> Result<(), String> {
-        let dev_enabled = dev_accounts_enabled(
-            std::env::var("TETHERLAB_ENV").ok().as_deref(),
-            std::env::var("TETHERLAB_SEED_DEV_ACCOUNTS").ok().as_deref(),
-        );
         let bootstrap = crate::seed::BootstrapAdmin::from_env();
         self.transact_persist(|db| -> Result<(), String> {
             // Seed only a brand-new database: an existing DB whose admin
             // deleted every product must not silently reseed (H4).
             if self.database.created_new && db.products.is_empty() {
                 crate::seed::seed_catalogue(db);
-                if dev_enabled {
-                    crate::seed::seed_dev_accounts(db);
-                }
             }
-            if !dev_enabled {
-                // A database seeded in development must not carry
-                // known-credential accounts into production: disable
-                // (never delete) reserved seeded identities unless
-                // created via offline bootstrap.
+            {
+                // Legacy databases may contain reserved seeded identities
+                // from older builds: disable (never delete) them unless
+                // created via offline bootstrap. No new seeded accounts
+                // are ever created.
                 let bootstrapped: std::collections::HashSet<String> = db
                     .audit_logs
                     .iter()
@@ -117,7 +110,7 @@ impl Store {
                         && (user.status != "suspended" || user.password_hash.is_some())
                     {
                         tracing::warn!(
-                            "disabling reserved seeded account {} outside development/test mode",
+                            "disabling reserved seeded account {} from a legacy database",
                             user.email
                         );
                         user.status = "suspended".into();
@@ -344,31 +337,7 @@ impl Db {
         reference_id: Option<&str>,
         actor_id: Option<&str>,
     ) -> Result<LedgerEntry, String> {
-        self.apply_credit_delta_at(
-            user_id,
-            delta,
-            entry_type,
-            reason,
-            reference_id,
-            actor_id,
-            now(),
-        )
-    }
-
-    /// Same as `apply_credit_delta`, with an explicit entry timestamp.
-    /// Seed data uses this so a seeded ledger entry carries the same date
-    /// as the seeded run it pays for instead of the seed day.
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_credit_delta_at(
-        &mut self,
-        user_id: &str,
-        delta: i64,
-        entry_type: &str,
-        reason: &str,
-        reference_id: Option<&str>,
-        actor_id: Option<&str>,
-        at: chrono::DateTime<chrono::Utc>,
-    ) -> Result<LedgerEntry, String> {
+        let at = now();
         let balance = self.wallet_mut(user_id).demo_credit_balance;
         let new_balance = balance
             .checked_add(delta)
@@ -443,9 +412,9 @@ impl Db {
     }
 }
 
-/// Known development accounts require BOTH an explicit development/test
-/// environment AND explicit opt-in. Missing/unknown/production values fail
-/// closed. (Release builds also compile the accounts out entirely.)
+/// Reserved identities seeded by older builds. They are never created any
+/// more; existing ones in a legacy database are disabled on startup and
+/// refused by the importer.
 pub fn is_reserved_seeded_email(email: &str) -> bool {
     matches!(
         email.to_lowercase().as_str(),
@@ -453,25 +422,9 @@ pub fn is_reserved_seeded_email(email: &str) -> bool {
     )
 }
 
-pub fn dev_accounts_enabled(env: Option<&str>, opt_in: Option<&str>) -> bool {
-    matches!(env, Some("development") | Some("test")) && opt_in == Some("1")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dev_accounts_fail_closed() {
-        assert!(dev_accounts_enabled(Some("development"), Some("1")));
-        assert!(dev_accounts_enabled(Some("test"), Some("1")));
-        assert!(!dev_accounts_enabled(None, Some("1")));
-        assert!(!dev_accounts_enabled(Some("production"), Some("1")));
-        assert!(!dev_accounts_enabled(Some("development"), None));
-        assert!(!dev_accounts_enabled(Some("development"), Some("0")));
-        assert!(!dev_accounts_enabled(Some("development"), Some("yes")));
-        assert!(!dev_accounts_enabled(Some(""), Some("1")));
-    }
 
     #[test]
     fn transact_persist_rolls_back_on_business_and_persist_errors() {
@@ -620,7 +573,7 @@ mod tests_phase6d {
     use super::*;
     use std::sync::Arc;
 
-    fn seeded_store(name: &str) -> (Store, PathBuf) {
+    fn test_store(name: &str) -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!("tetherlab-6d-{name}-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("store.db");
@@ -644,7 +597,7 @@ mod tests_phase6d {
                     created_at: now(),
                     last_login_at: None,
                 });
-                db.apply_credit_delta("u-conc", 100, "grant", "seed", None, None)
+                db.apply_credit_delta("u-conc", 100, "grant", "test grant", None, None)
                     .unwrap();
                 Ok::<(), &str>(())
             })
@@ -654,7 +607,7 @@ mod tests_phase6d {
 
     #[test]
     fn concurrent_debits_across_instances_cannot_overspend() {
-        let (store_a, path) = seeded_store("overspend");
+        let (store_a, path) = test_store("overspend");
         let store_a = Arc::new(store_a);
         let store_b = Arc::new(Store::load(path));
         // Two instances (running two API processes), 20 concurrent
@@ -698,7 +651,7 @@ mod tests_phase6d {
 
     #[test]
     fn revocation_visible_across_instances_and_restart() {
-        let (store_a, path) = seeded_store("revoke");
+        let (store_a, path) = test_store("revoke");
         store_a
             .transact_persist(|db| {
                 db.sessions.push(SessionRecord {
@@ -746,7 +699,7 @@ mod tests_phase6d {
 
     #[test]
     fn idempotency_fingerprint_binding() {
-        let (store, _path) = seeded_store("idem");
+        let (store, _path) = test_store("idem");
         store
             .transact_persist(|db| {
                 assert!(db
@@ -782,7 +735,7 @@ mod tests_phase6d {
 
     #[test]
     fn ledger_history_cannot_be_rewritten_via_transaction() {
-        let (store, _path) = seeded_store("ledger");
+        let (store, _path) = test_store("ledger");
         let result: Result<(), TransactError<&str>> = store.transact_persist(|db| {
             db.ledger[0].amount = 999_999;
             Ok(())

@@ -347,7 +347,7 @@ const DOCS: [(&str, &str, &str); 7] = [
      "Testnets are public test blockchains with valueless test assets. TETHERLAB shows verified configuration for TRON Shasta, Ethereum Sepolia and BSC testnet, with links to official explorers and faucets.",
      "There is no official Tether USDT contract on Sepolia or BSC testnet — tokens labelled USDT there are third-party mocks. TRON provides a test token on Shasta; it is not Tether-issued. Transaction broadcast is unavailable in this build, and TETHERLAB will never ask for your seed phrase or private key."),
     ("Credits",
-     "Credits gate packages so you can practise budgeting runs. You receive a welcome grant, can request more (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
+     "Credits gate packages so you can practise budgeting runs. Accounts start at 0 credits; request credits (admin-reviewed), and every movement is recorded in an immutable server-side ledger.",
      "Credits are separate from subscription payments: paying for Pro never buys credits or tokens, and credits can never be bought with real money inside the app."),
     ("Crypto subscription payments",
      "Cryptocurrency is the only external payment method, and it buys software access only. An invoice is created per plan and network, expires after 30 minutes, and access is granted only after independent verification — a signed provider webhook matched against the invoice amount, currency and reference.",
@@ -549,7 +549,6 @@ pub fn load_route(app: &AppWindow) {
                                 })
                                 .unwrap_or_default();
                             app.set_welcome_title(format!("Welcome back, {first}").into());
-                            app.set_data(data.contains_demonstration_data);
                             app.set_stat_balance(format_number(data.demo_credit_balance).into());
                             app.set_stat_runs(data.total_simulation_runs.to_string().into());
                             app.set_stat_volume(
@@ -1471,6 +1470,21 @@ enum AuthOutcome {
     },
 }
 
+/// Development-only evidence login: performs a REAL sign-in against the
+/// configured API with operator-supplied credentials (env), so headless
+/// screenshots show genuine account data (or genuine empty states).
+/// Compiled out of release builds unless `dev-tools` is enabled.
+#[cfg(any(debug_assertions, feature = "dev-tools"))]
+pub fn evidence_login(app: &AppWindow, email: &str, password: &str) {
+    app.set_booting(false);
+    app.set_connected(true);
+    app.set_signed_in(false);
+    app.set_auth_view("login".into());
+    app.set_auth_email(email.into());
+    app.set_auth_password(password.into());
+    auth_submit(app);
+}
+
 fn auth_submit(app: &AppWindow) {
     let view = app.get_auth_view().to_string();
     let name = app.get_auth_name().to_string();
@@ -1622,7 +1636,7 @@ fn auth_submit(app: &AppWindow) {
                             if firebase_mode {
                                 "Check your inbox to verify your email."
                             } else {
-                                "500 fictional credits were added to your wallet."
+                                "Your account starts empty — request credits from the Wallet page."
                             },
                         );
                     } else {
@@ -2209,7 +2223,6 @@ fn handle_select(app: &AppWindow, name: &str, index: i32) {
             "ledger-filter" => {
                 guard.ledger_filter = [
                     "",
-                    "welcome_grant",
                     "simulation_spend",
                     "admin_grant",
                     "admin_deduct",
@@ -2259,10 +2272,6 @@ pub fn configure(app: &AppWindow) {
         });
     }
     app.set_dev_tools(DEV_TOOLS_ENABLED);
-    app.set_seeded_card_title(dev_strings::SEEDED_CARD_TITLE.into());
-    app.set_seeded_line(dev_strings::SEEDED_DEMO_LINE.into());
-    app.set_seeded_admin_line(dev_strings::SEEDED_ADMIN_LINE.into());
-    app.set_seeded_card_note(dev_strings::SEEDED_CARD_NOTE.into());
     app.set_auth_mode_label(dev_strings::LOCAL_AUTH_LABEL.into());
     app.set_config_error_hint(dev_strings::CONFIG_ERROR_HINT.into());
     app.set_support_note(dev_strings::SUPPORT_LOCAL_NOTE.into());
@@ -2304,323 +2313,4 @@ pub fn configure(app: &AppWindow) {
             let _ = app.window().hide();
         }
     });
-}
-
-/// Evidence-only labelled fixtures for Linux headless
-/// screenshots. Never used in normal launch; values are not account data.
-/// Compiled out of release builds unless `dev-tools` is enabled, so a
-/// production binary cannot present a fake signed-in session.
-#[cfg(any(debug_assertions, feature = "dev-tools"))]
-pub fn evidence_fixture(app: &AppWindow, route: &str) {
-    app.set_booting(false);
-    app.set_signed_in(true);
-    app.set_connected(true);
-    app.set_unread(2);
-    app.set_user_name("User".into());
-    app.set_user_email("user@tetherlab.local".into());
-    app.set_user_status("Active".into());
-    app.set_user_tier("Free".into());
-    app.set_initials("DU".into());
-    app.set_version("0.1.0".into());
-    app.set_route(route.into());
-    app.set_page_loading(false);
-    app.set_welcome_title("Welcome back".into());
-    app.set_data(true);
-    app.set_stat_balance("270".into());
-    app.set_stat_runs("12".into());
-    app.set_stat_volume("18,000".into());
-    app.set_stat_account("Free".into());
-    app.set_stat_account_detail("Active account".into());
-    app.set_activity_rows(model(
-        (0..7)
-            .map(|i| {
-                row(
-                    "",
-                    &format!("0{} Dec", i + 1),
-                    "",
-                    "",
-                    "",
-                    &(i + 1).to_string(),
-                    &format_number((i + 1) as f64 * 1000.0),
-                    "",
-                    false,
-                    (i + 1) as f32 / 7.0,
-                )
-            })
-            .collect(),
-    ));
-    app.set_breakdown_rows(model(vec![
-        row(
-            "trc20",
-            "",
-            "5 runs · 6,000 USDT",
-            "",
-            "TRC20",
-            "",
-            "",
-            "",
-            false,
-            0.33,
-        ),
-        row(
-            "erc20",
-            "",
-            "4 runs · 7,000 USDT",
-            "",
-            "ERC20",
-            "",
-            "",
-            "",
-            false,
-            0.39,
-        ),
-        row(
-            "bep20",
-            "",
-            "3 runs · 5,000 USDT",
-            "",
-            "BEP20",
-            "",
-            "",
-            "",
-            false,
-            0.28,
-        ),
-    ]));
-    let recent = vec![
-        row(
-            "1",
-            "TL-0001",
-            "",
-            "completed",
-            "TRC20",
-            "1,000 USDT",
-            "15 Dec 2026, 10:00",
-            "",
-            false,
-            0.0,
-        ),
-        row(
-            "2",
-            "TL-0002",
-            "",
-            "completed",
-            "ERC20",
-            "5,000 USDT",
-            "15 Dec 2026, 09:00",
-            "",
-            false,
-            0.0,
-        ),
-    ];
-    app.set_recent_rows(model(recent.clone()));
-    app.set_tx_rows(model(
-        recent
-            .into_iter()
-            .map(|mut r| {
-                r.subtitle = "Package".into();
-                r.value = format!("{} · 60 credits", r.value).into();
-                r
-            })
-            .collect(),
-    ));
-    app.set_tx_summary("1–2 of 2".into());
-    app.set_announcement_rows(model(vec![row(
-        "1",
-        "Data",
-        "Labelled fixture for screenshot evidence only.",
-        "",
-        "",
-        "",
-        "15 Dec 2026, 10:00",
-        "",
-        false,
-        0.0,
-    )]));
-    app.set_support_rows(model(vec![row(
-        "1",
-        "Data",
-        "Labelled fixture for screenshot evidence only.",
-        "",
-        "",
-        "",
-        "15 Dec 2026, 10:00",
-        "",
-        false,
-        0.0,
-    )]));
-    app.set_sim_balance("270 credits".into());
-    let packages = [
-        ("TRC20 Starter", "trc20", "1,000", "60"),
-        ("TRC20 Pro", "trc20", "5,000", "250"),
-        ("ERC20 Starter", "erc20", "1,000", "75"),
-        ("ERC20 Pro", "erc20", "5,000", "320"),
-        ("BEP20 Starter", "bep20", "1,000", "55"),
-        ("BEP20 Pro", "bep20", "5,000", "230"),
-    ];
-    app.set_product_rows(model(
-        packages
-            .iter()
-            .enumerate()
-            .map(|(i, (name, network, amount, cost))| {
-                row(
-                    &i.to_string(),
-                    name,
-                    "Fictional local package (fixture).",
-                    "⚡",
-                    &network.to_uppercase(),
-                    amount,
-                    cost,
-                    if *cost == "320" {
-                        "Insufficient credits"
-                    } else {
-                        "Start"
-                    },
-                    *cost != "320",
-                    0.0,
-                )
-            })
-            .collect(),
-    ));
-    app.set_sim_summary("1–6 of 6".into());
-    app.set_network_rows(model(vec![
-        row("trc20", "TRON Shasta", "Standard: TRC20", "Chain ID: — · Broadcast: Unavailable", "TRC20",
-            "TRON-provided test token (see server configuration)",
-            "TRON provides a test token on Shasta; it is not Tether-issued.", "faucet", true, 0.0),
-        row("erc20", "Ethereum Sepolia", "Standard: ERC20", "Chain ID: 11155111 · Broadcast: Unavailable", "ERC20",
-            "No official USDT testnet contract",
-            "There is no official Tether USDT contract on Sepolia; third-party mocks are not official.", "faucet", true, 0.0),
-        row("bep20", "BSC Testnet", "Standard: BEP20", "Chain ID: 97 · Broadcast: Unavailable", "BEP20",
-            "No official USDT testnet contract",
-            "There is no official Tether USDT contract on BSC testnet; third-party mocks are not official.", "faucet", true, 0.0),
-    ]));
-    app.set_wallet_balance("270".into());
-    app.set_wallet_pending("1".into());
-    app.set_wallet_ledger_total("13".into());
-    app.set_ledger_rows(model(vec![
-        row(
-            "1",
-            "Welcome grant",
-            "",
-            "500",
-            "welcome grant",
-            "+500",
-            "15 Dec 2026, 09:00",
-            "",
-            true,
-            0.0,
-        ),
-        row(
-            "2",
-            "Spend",
-            "",
-            "440",
-            "spend",
-            "-60",
-            "15 Dec 2026, 10:00",
-            "",
-            false,
-            0.0,
-        ),
-    ]));
-    app.set_ledger_summary("1–2 of 13".into());
-    app.set_request_rows(model(vec![row(
-        "1",
-        "More practice runs",
-        "—",
-        "",
-        "pending",
-        "500 credits",
-        "15 Dec 2026, 11:00",
-        "",
-        false,
-        0.0,
-    )]));
-    app.set_plan_rows(model(vec![row(
-        "1",
-        "Pro Monthly",
-        "Software access only (fixture).",
-        "",
-        "30 days",
-        "5 USDT",
-        "",
-        "",
-        true,
-        0.0,
-    )]));
-    app.set_invoice_rows(model(vec![row(
-        "1",
-        "INV-0001",
-        "Pro Monthly · TRC20",
-        "Verification: unverified · Expires 15 Dec 2026, 11:30",
-        "awaiting payment",
-        "5 USDT",
-        "15 Dec 2026, 11:00",
-        dev_strings::SIMULATE_WEBHOOK_LABEL,
-        true,
-        0.0,
-    )]));
-    app.set_invoice_summary("1–1 of 1".into());
-    app.set_grant_rows(model(vec![row(
-        "1",
-        "Welcome grant",
-        "",
-        "",
-        "welcome grant",
-        "+500 credits",
-        "15 Dec 2026, 09:00",
-        "",
-        true,
-        0.0,
-    )]));
-    app.set_deposit_invoice_rows(model(vec![row(
-        "1",
-        "INV-0001",
-        "",
-        "awaiting payment",
-        "TRC20",
-        "5 USDT",
-        "—",
-        "",
-        true,
-        0.0,
-    )]));
-    app.set_notif_rows(model(vec![
-        row(
-            "1",
-            "Completed",
-            "1,000 USDT locally. Fictional value only.",
-            "",
-            "success",
-            "",
-            "15 Dec 2026, 10:00",
-            "",
-            true,
-            0.0,
-        ),
-        row(
-            "2",
-            "Welcome to TETHERLAB",
-            "Credits are fictional and nonredeemable.",
-            "",
-            "info",
-            "",
-            "15 Dec 2026, 09:00",
-            "",
-            true,
-            0.0,
-        ),
-    ]));
-    app.set_notif_unread_page(2);
-    app.set_notif_summary("1–2 of 2".into());
-    apply_docs(app);
-    app.set_settings_name("User".into());
-    app.set_settings_badges(
-        format!(
-            "Active · Email not verified · {} · Free plan",
-            dev_strings::LOCAL_AUTH_LABEL
-        )
-        .into(),
-    );
-    apply_palette(app);
 }

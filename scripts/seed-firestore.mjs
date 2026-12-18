@@ -6,8 +6,8 @@
 //     node scripts/seed-firestore.mjs
 //
 // Production use requires a real project + server-side credentials and is
-// NOT authorized by the local build. All seeded values are fictional
-// data (USDT / credits).
+// NOT authorized by the local build. Product configuration only —
+// no accounts, balances or activity data.
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const project = process.env.FIRESTORE_PROJECT_ID ?? "tetherlab";
 if (!host) {

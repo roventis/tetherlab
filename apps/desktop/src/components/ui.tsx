@@ -426,6 +426,14 @@ export function ActivityChart({
   const line = points.map((p) => `${p.x},${p.y}`).join(" ");
   const area = `${pad},${12 + innerH} ${line} ${pad + Math.max(0, data.length - 1) * step},${12 + innerH}`;
   const active = hover !== null ? points[hover] : undefined;
+  if (data.every((d) => d.runs === 0)) {
+    return (
+      <div className="flex h-[180px] flex-col items-center justify-center gap-1 text-center">
+        <p className="text-sm font-medium text-text-primary">No runs yet</p>
+        <p className="text-xs text-text-secondary">Your activity chart appears after your first run.</p>
+      </div>
+    );
+  }
   return (
     <div className="relative">
       <svg
