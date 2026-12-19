@@ -158,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(1280);
     let height: u32 = arg_value(&args, "--height")
         .and_then(|value| value.parse().ok())
-        .unwrap_or(820);
+        .unwrap_or(800);
 
     #[cfg(target_os = "linux")]
     let headless = env::var_os("TETHERLAB_HEADLESS").is_some();

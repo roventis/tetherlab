@@ -1337,8 +1337,10 @@ fn finish_sign_in(app: &AppWindow, user: User) {
     refresh(app);
 }
 
-/// GitHub-release update check. Automatic on startup (silent: offline or
-/// up-to-date shows nothing) and manual from Settings (result reported).
+/// GitHub-release update check. Automatic on startup and manual from
+/// Settings / sign-in footer. Result is always visible (checking / up to
+/// date / available / failed with retry) — never silent, after the
+/// 2026-12-19 flaw where a pre-login user saw no banner at all.
 fn check_for_updates(app: &AppWindow, manual: bool) {
     {
         let st = state();
@@ -1348,10 +1350,9 @@ fn check_for_updates(app: &AppWindow, manual: bool) {
         }
         guard.update_busy = true;
     }
-    if manual {
-        app.set_update_busy(true);
-        app.set_update_status("Checking for updates…".into());
-    }
+    let _ = manual;
+    app.set_update_busy(true);
+    app.set_update_status("Checking for updates…".into());
     let weak = app.as_weak();
     spawn(async move {
         let result = update::check_latest().await;
@@ -1368,20 +1369,20 @@ fn check_for_updates(app: &AppWindow, manual: bool) {
                     state().lock().unwrap().update_info = Some(info);
                 }
                 Ok(None) => {
-                    if manual {
-                        app.set_update_status(
-                            format!(
-                                "You are on the latest version ({}).",
-                                update::CURRENT_VERSION
-                            )
-                            .into(),
-                        );
-                    }
+                    app.set_update_available(false);
+                    app.set_update_status(
+                        format!(
+                            "You are on the latest version ({}).",
+                            update::CURRENT_VERSION
+                        )
+                        .into(),
+                    );
                 }
                 Err(error) => {
-                    if manual {
-                        app.set_update_status(error.into());
-                    }
+                    app.set_update_status(
+                        format!("Update check failed: {error} Tap Check for updates to retry.")
+                            .into(),
+                    );
                 }
             }
         });
@@ -2439,13 +2440,6 @@ pub fn configure(app: &AppWindow) {
     app.on_minimize_window(move || {
         if let Some(app) = weak.upgrade() {
             app.window().set_minimized(true);
-        }
-    });
-    let weak = app.as_weak();
-    app.on_toggle_maximize_window(move || {
-        if let Some(app) = weak.upgrade() {
-            let maximized = app.window().is_maximized();
-            app.window().set_maximized(!maximized);
         }
     });
     let weak = app.as_weak();

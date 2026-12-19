@@ -706,12 +706,18 @@ export component AppWindow inherits Window {
     // Runtime window/taskbar icon (winit, Linux + Windows). The Windows
     // exe file icon is the same logo embedded via assets/windows.rc.
     icon: @image-url("../assets/icon.png");
+    // Fixed proper desktop size (owner requirement 2026-12-19): the
+    // window cannot be resized or maximized. min == max == preferred
+    // makes winit mark it non-resizable; no resize border, no maximize
+    // button in either header. Logical px, so DPI scaling still applies.
     preferred-width: 1280px;
-    preferred-height: 820px;
-    min-width: 900px;
-    min-height: 600px;
+    preferred-height: 800px;
+    min-width: 1280px;
+    min-height: 800px;
+    max-width: 1280px;
+    max-height: 800px;
     no-frame: true;
-    resize-border-width: 6px;
+    resize-border-width: 0px;
     background: Theme.background;
     default-font-family: "Plus Jakarta Sans";
     default-font-size: 14px;
@@ -872,7 +878,6 @@ export component AppWindow inherits Window {
     callback input-changed(string, string);
     callback select-changed(string, int);
     callback minimize-window;
-    callback toggle-maximize-window;
     callback close-window;
 
     property <int> scheme-mirror: Theme.forced-scheme;
@@ -987,7 +992,6 @@ export component AppWindow inherits Window {
                         }
                     }
                     IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
-                    IconButton { label: "Maximize or restore"; focus-id: "titlebar-maximize"; glyph: "□"; clicked => { root.toggle-maximize-window(); } }
                     IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
                 }
             }
@@ -1142,6 +1146,22 @@ export component AppWindow inherits Window {
                                     Text { text: "◆"; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
                                     Muted { text: "Your session stays signed in securely on this device."; font-size: 11px; vertical-alignment: center; }
                                 }
+                                // Software update, reachable before sign-in:
+                                // startup check result is always visible here
+                                // (never silent), with manual check/retry and
+                                // click-only install.
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Muted { text: "TETHERLAB " + root.app-version + (root.update-status != "" ? " · " + root.update-status : ""); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; horizontal-alignment: center; wrap: word-wrap; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    if root.update-ready: TButton { label: "Restart now"; variant: "link"; clicked => { root.action("update-restart", ""); } }
+                                    if root.update-available && !root.update-ready: TButton { label: root.update-busy ? "Updating…" : "Update to " + root.update-version; variant: "link"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                                    if !root.update-available && !root.update-ready: TButton { label: root.update-busy ? "Checking…" : "Check for updates"; variant: "link"; loading: root.update-busy; clicked => { root.action("update-check", ""); } }
+                                }
                             }
                         }
                     }
@@ -1212,8 +1232,7 @@ export component AppWindow inherits Window {
                             Text { text: root.initials; color: Theme.text; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
-                        IconButton { label: "Maximize or restore"; focus-id: "titlebar-maximize"; glyph: "□"; clicked => { root.toggle-maximize-window(); } }
-                        IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
+                            IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
