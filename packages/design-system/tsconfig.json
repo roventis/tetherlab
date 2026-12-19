@@ -1,0 +1,1 @@
+{"compilerOptions":{"isolatedModules":true,"jsx":"react-jsx","module":"ESNext","moduleResolution":"bundler","noUncheckedIndexedAccess":true,"skipLibCheck":true,"strict":true,"target":"ES2022","types":[]},"include":["src","catalogue"]}
