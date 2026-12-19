@@ -1,6 +1,6 @@
 [package]
 name = "tetherlab-desktop-native"
-version = "0.1.0"
+version = "0.1.7"
 edition = "2021"
 description = "TETHERLAB native Windows desktop — Slint + Rust, no WebView2/browser engine"
 license = "MIT OR Apache-2.0"
@@ -32,6 +32,7 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 png = "0.18"
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

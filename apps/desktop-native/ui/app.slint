@@ -128,14 +128,15 @@ component TButton inherits Rectangle {
     in property <string> variant: "secondary";
     in property <bool> enabled: true;
     in property <bool> loading: false;
+    in property <bool> tall: false;
     out property <bool> has-focus: fs.has-focus;
     callback clicked;
     public function focus-control() { if (root.enabled && !root.loading) { fs.focus(); } }
-    height: 42px;
+    height: tall ? 50px : 42px;
     border-radius: 8px;
     border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.text : variant == "primary" ? Theme.accent : variant == "danger" ? Theme.error : Theme.border;
-    background: !enabled ? Theme.elevated : variant == "primary" ? Theme.accent : touch.has-hover ? Theme.elevated : Theme.surface;
+    border-color: fs.has-focus ? Theme.text : variant == "primary" ? Theme.accent : variant == "danger" ? Theme.error : variant == "link" ? transparent : Theme.border;
+    background: !enabled ? Theme.elevated : variant == "primary" ? Theme.accent : variant == "link" ? transparent : touch.has-hover ? Theme.elevated : Theme.surface;
     opacity: enabled ? 1 : 0.55;
     accessible-role: button;
     accessible-label: loading ? a11y-label + ", working" : a11y-label;
@@ -150,8 +151,8 @@ component TButton inherits Rectangle {
         padding-right: 14px;
         alignment: center;
         Text {
-            text: loading ? "Working…" : label;
-            color: variant == "primary" && enabled ? #ffffff : Theme.text;
+            text: loading ? "Please wait…" : label;
+            color: variant == "primary" && enabled ? #ffffff : variant == "link" ? Theme.accent : Theme.text;
             font-family: "Plus Jakarta Sans";
             font-size: 13px;
             font-weight: 600;
@@ -249,13 +250,15 @@ component IconButton inherits Rectangle {
 component Field inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
+    in property <string> error;
     spacing: 6px;
     accessible-role: AccessibleRole.groupbox;
     accessible-label: label;
     accessible-description: hint;
     TText { text: label; font-weight: 600; font-size: 13px; }
     @children
-    if hint != "": Muted { text: hint; font-size: 12px; }
+    if error != "": TText { text: error; color: Theme.error; font-size: 12px; font-weight: 600; accessible-label: error; }
+    if error == "" && hint != "": Muted { text: hint; font-size: 12px; }
 }
 
 
@@ -269,14 +272,17 @@ component TInput inherits Rectangle {
     in property <bool> password: false;
     in property <bool> enabled: true;
     in property <bool> multiline: false;
+    in property <bool> tall: false;
+    in property <bool> invalid: false;
+    property <bool> revealed: false;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted;
     public function focus-control() { if (root.enabled) { input.focus(); } }
-    min-height: multiline ? 96px : 42px;
-    border-radius: 8px;
+    min-height: multiline ? 96px : tall ? 50px : 42px;
+    border-radius: tall ? 10px : 8px;
     border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Theme.accent : Theme.border;
+    border-color: invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.border;
     background: enabled ? Theme.surface : Theme.elevated;
     opacity: enabled ? 1 : 0.7;
     accessible-role: text-input;
@@ -306,7 +312,7 @@ component TInput inherits Rectangle {
         input := TextInput {
             text <=> root.text;
             enabled: root.enabled;
-            input-type: root.password ? InputType.password : InputType.text;
+            input-type: root.password && !root.revealed ? InputType.password : InputType.text;
             single-line: !root.multiline;
             wrap: root.multiline ? word-wrap : no-wrap;
             color: Theme.text;
@@ -317,6 +323,27 @@ component TInput inherits Rectangle {
             accessible-role: none;
             edited => { root.edited(self.text); }
             accepted => { root.accepted(); }
+        }
+    }
+    if root.password: Rectangle {
+        x: parent.width - 64px;
+        width: 56px;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: root.revealed ? "Hide password" : "Show password";
+        accessible-action-default => { root.revealed = !root.revealed; }
+        Text {
+            text: root.revealed ? "Hide" : "Show";
+            color: Theme.accent;
+            font-family: "Plus Jakarta Sans";
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.revealed = !root.revealed; input.focus(); }
         }
     }
     if text == "": Text {
@@ -723,6 +750,10 @@ export component AppWindow inherits Window {
     in-out property <string> auth-confirm;
     in-out property <string> auth-reset-token;
     in-out property <bool> auth-terms: false;
+    in-out property <string> auth-email-error;
+    in-out property <string> auth-password-error;
+    in-out property <string> auth-name-error;
+    in-out property <string> auth-confirm-error;
 
     in property <bool> page-loading: false;
     in property <string> page-error: "";
@@ -806,6 +837,12 @@ export component AppWindow inherits Window {
     in property <string> settings-badges: "";
     in property <string> settings-expiry: "";
     in property <bool> settings-busy: false;
+    in property <string> app-version: "";
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <string> update-status: "";
+    in property <bool> update-busy: false;
+    in property <bool> update-ready: false;
 
     in-out property <string> support-subject;
     in-out property <string> support-message;
@@ -970,61 +1007,108 @@ export component AppWindow inherits Window {
             if !root.booting && !root.signed-in: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
-                    padding: 32px;
-                    spacing: 24px;
-                    alignment: start;
+                    padding: 36px;
+                    alignment: center;
                     HorizontalLayout {
-                        alignment: end;
-                        Badge { label: root.auth-mode-label; tone: root.firebase-mode ? "accent" : "warning"; }
-                    }
-                    HorizontalLayout {
-                        spacing: 36px;
-                        alignment: start;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 16px;
-                            alignment: start;
-                            TText { text: "LOCAL · TESTNET EDUCATION"; color: Theme.accent; font-family: "JetBrains Mono"; font-size: 11px; font-weight: 600; }
-                            TText { text: "Learn how USDT transfers work — without risking a cent."; font-family: "Space Grotesk"; font-size: 36px; font-weight: 700; }
-                            Muted { text: "Run TRC20, ERC20 and BEP20 transfers locally with fictional values, then explore verified testnet configuration. USDT is never real, never redeemable, and never touches a blockchain."; font-size: 15px; }
-                            Muted { text: "◆  Local mode with fictional credits"; }
-                            Muted { text: "◆  Testnet mode: read-only network configuration, clearly separated"; }
-                            Muted { text: "◆  No seed phrases, no private keys, no counterfeit tokens — ever"; }
-                            Muted { text: "TETHERLAB is an educational product. It is not affiliated with Tether and does not issue, sell or redeem USDT."; font-size: 12px; }
+                        alignment: center;
+                        spacing: 24px;
+                        // Brand panel
+                        Rectangle {
+                            width: 520px;
+                            min-height: 640px;
+                            border-radius: 16px;
+                            background: #0f172a;
+                            accessible-role: AccessibleRole.groupbox;
+                            accessible-label: "About TETHERLAB";
+                            VerticalLayout {
+                                padding: 40px;
+                                spacing: 18px;
+                                alignment: start;
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    alignment: start;
+                                    Rectangle {
+                                        width: 54px; height: 54px; border-radius: 12px; background: Theme.accent;
+                                        Text { text: "₮"; color: #ffffff; font-family: "Space Grotesk"; font-size: 28px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "TETHERLAB"; color: #f8fafc; font-family: "Space Grotesk"; font-size: 20px; font-weight: 700; }
+                                        Text { text: "EDUCATIONAL USDT"; color: #2dd4bf; font-family: "JetBrains Mono"; font-size: 10px; font-weight: 600; }
+                                    }
+                                }
+                                Rectangle { height: 8px; }
+                                Text { text: "Learn how USDT transfers work — without risking a cent."; color: #f8fafc; font-family: "Space Grotesk"; font-size: 32px; font-weight: 700; wrap: word-wrap; }
+                                Text { text: "Run TRC20, ERC20 and BEP20 transfers locally with fictional values, then explore verified testnet configuration. USDT is never real, never redeemable, and never touches a blockchain."; color: #cbd5e1; font-family: "Plus Jakarta Sans"; font-size: 14px; wrap: word-wrap; }
+                                Rectangle { height: 6px; }
+                                for feature in ["Local mode with fictional credits", "Testnet mode: read-only network configuration, clearly separated", "No seed phrases, no private keys, no counterfeit tokens — ever"]: HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    Rectangle {
+                                        width: 22px; height: 22px; border-radius: 11px; background: #0d948833; border-width: 1px; border-color: #14b8a6;
+                                        Text { text: "✓"; color: #2dd4bf; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    Text { text: feature; color: #e2e8f0; font-family: "Plus Jakarta Sans"; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                                Rectangle { height: 1px; background: #1e293b; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Badge { label: root.auth-mode-label; tone: root.firebase-mode ? "accent" : "warning"; }
+                                }
+                                Text { text: "TETHERLAB is an educational product. It is not affiliated with Tether and does not issue, sell or redeem USDT. Credits are fictional and have no cash value."; color: #94a3b8; font-family: "Plus Jakarta Sans"; font-size: 11px; wrap: word-wrap; }
+                            }
                         }
+                        // Sign-in card
                         Card {
-                            width: 420px;
+                            width: 440px;
+                            min-height: 640px;
+                            border-radius: 16px;
+                            drop-shadow-blur: 18px;
+                            drop-shadow-color: Theme.dark ? #00000066 : #0f172a1f;
                             accessible-role: AccessibleRole.form;
                             accessible-label: root.auth-view == "register" ? "Create account form" : root.auth-view == "forgot" || root.auth-view == "reset" ? "Reset password form" : "Sign in form";
                             VerticalLayout {
-                                padding: 24px;
-                                spacing: 14px;
-                                CardTitle { text: root.auth-view == "register" ? "Create account" : root.auth-view == "forgot" || root.auth-view == "reset" ? "Reset password" : "Sign in"; font-size: 22px; }
-                                Muted { text: "Access your fictional wallet and local history."; }
+                                padding: 36px;
+                                spacing: 15px;
+                                alignment: start;
+                                CardTitle { text: root.auth-view == "register" ? "Create your account" : root.auth-view == "forgot" ? "Reset your password" : root.auth-view == "reset" ? "Set a new password" : "Welcome back"; font-size: 27px; }
+                                Muted { text: root.auth-view == "register" ? "Start learning with a free account. No payment, no real assets." : root.auth-view == "forgot" ? "Enter your email and we will send reset instructions." : root.auth-view == "reset" ? "Choose a strong new password for your account." : "Sign in to access your fictional wallet and local history."; font-size: 13px; }
+                                Rectangle { height: 4px; }
                                 if root.config-error != "": Banner { text: root.config-error + root.config-error-hint; tone: "error"; }
                                 if root.auth-notice != "": Banner { text: root.auth-notice; tone: "success"; }
                                 if root.auth-error != "": Banner { text: root.auth-error; tone: "error"; }
                                 if root.auth-view == "register": Field {
                                     label: "Full name";
-                                    TInput { text <=> root.auth-name; placeholder: "Your name"; label: "Full name"; accepted => { root.action("auth-submit", ""); } }
+                                    error: root.auth-name-error;
+                                    TInput { text <=> root.auth-name; placeholder: "Your name"; label: "Full name"; tall: true; invalid: root.auth-name-error != ""; edited => { root.auth-name-error = ""; } accepted => { root.action("auth-submit", ""); } }
                                 }
                                 if root.auth-view != "reset": Field {
-                                    label: "Email";
-                                    TInput { text <=> root.auth-email; placeholder: "you@example.com"; label: "Email"; accepted => { root.action("auth-submit", ""); } }
+                                    label: "Email address";
+                                    error: root.auth-email-error;
+                                    TInput { text <=> root.auth-email; placeholder: "you@example.com"; label: "Email address"; tall: true; invalid: root.auth-email-error != ""; edited => { root.auth-email-error = ""; } accepted => { root.action("auth-submit", ""); } }
                                 }
                                 if root.auth-view == "reset": Field {
                                     label: "Reset token";
                                     hint: "Paste the token from your password-reset email.";
-                                    TInput { text <=> root.auth-reset-token; placeholder: "Reset token"; label: "Reset token"; description: "Paste the token from your password-reset email."; accepted => { root.action("auth-submit", ""); } }
+                                    TInput { text <=> root.auth-reset-token; placeholder: "Reset token"; label: "Reset token"; tall: true; description: "Paste the token from your password-reset email."; accepted => { root.action("auth-submit", ""); } }
                                 }
                                 if root.auth-view != "forgot": Field {
                                     label: root.auth-view == "reset" ? "New password" : "Password";
                                     hint: root.auth-view == "register" || root.auth-view == "reset" ? "At least 10 characters with upper, lower and a number." : "";
-                                    TInput { text <=> root.auth-password; placeholder: "••••••••••"; label: root.auth-view == "reset" ? "New password" : "Password"; description: root.auth-view == "register" || root.auth-view == "reset" ? "At least 10 characters with upper, lower and a number." : ""; password: true; accepted => { root.action("auth-submit", ""); } }
+                                    error: root.auth-password-error;
+                                    TInput { text <=> root.auth-password; placeholder: "Enter your password"; label: root.auth-view == "reset" ? "New password" : "Password"; tall: true; invalid: root.auth-password-error != ""; description: root.auth-view == "register" || root.auth-view == "reset" ? "At least 10 characters with upper, lower and a number." : ""; password: true; edited => { root.auth-password-error = ""; } accepted => { root.action("auth-submit", ""); } }
+                                }
+                                if root.auth-view == "login": HorizontalLayout {
+                                    alignment: end;
+                                    TButton { label: "Forgot password?"; variant: "link"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-email-error = ""; root.auth-password-error = ""; root.auth-view = "forgot"; } }
                                 }
                                 if root.auth-view == "register" || root.auth-view == "reset": Field {
                                     label: "Confirm password";
-                                    TInput { text <=> root.auth-confirm; placeholder: "••••••••••"; label: "Confirm password"; password: true; accepted => { root.action("auth-submit", ""); } }
+                                    error: root.auth-confirm-error;
+                                    TInput { text <=> root.auth-confirm; placeholder: "Re-enter your password"; label: "Confirm password"; tall: true; invalid: root.auth-confirm-error != ""; password: true; edited => { root.auth-confirm-error = ""; } accepted => { root.action("auth-submit", ""); } }
                                 }
                                 if root.auth-view == "register": TCheck {
                                     checked <=> root.auth-terms;
@@ -1033,17 +1117,30 @@ export component AppWindow inherits Window {
                                 TButton {
                                     label: root.auth-view == "register" ? "Create account" : root.auth-view == "forgot" ? "Send reset instructions" : root.auth-view == "reset" ? "Reset password" : "Sign in";
                                     variant: "primary";
+                                    tall: true;
                                     loading: root.auth-busy;
                                     clicked => { root.action("auth-submit", ""); }
                                 }
-                                HorizontalLayout {
+                                if root.auth-view == "login": HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Muted { text: "New to TETHERLAB?"; vertical-alignment: center; }
+                                    TButton { label: "Create account"; variant: "link"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-email-error = ""; root.auth-password-error = ""; root.auth-view = "register"; } }
+                                }
+                                if root.auth-view != "login": HorizontalLayout {
                                     spacing: 10px;
                                     alignment: center;
-                                    if root.auth-view == "login": TButton { label: "Forgot password?"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "forgot"; } }
-                                    if root.auth-view == "login": TButton { label: "Create account"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "register"; } }
-                                    if root.auth-view == "forgot" && !root.firebase-mode: TButton { label: "I have a reset token"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "reset"; } }
-                                    if root.auth-view == "reset": TButton { label: "Request another token"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "forgot"; } }
-                                    if root.auth-view != "login": TButton { label: "Back to sign in"; variant: "ghost"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "login"; } }
+                                    if root.auth-view == "forgot" && !root.firebase-mode: TButton { label: "I have a reset token"; variant: "link"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "reset"; } }
+                                    if root.auth-view == "reset": TButton { label: "Request another token"; variant: "link"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "forgot"; } }
+                                    TButton { label: "Back to sign in"; variant: "link"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-view = "login"; } }
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                                Rectangle { height: 1px; background: Theme.border; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Text { text: "◆"; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
+                                    Muted { text: "Your session stays signed in securely on this device."; font-size: 11px; vertical-alignment: center; }
                                 }
                             }
                         }
@@ -1122,6 +1219,15 @@ export component AppWindow inherits Window {
                 Rectangle { height: 1px; background: Theme.border; }
                 if root.banner != "": HorizontalLayout { padding: 12px; Banner { text: root.banner; tone: "warning"; horizontal-stretch: 1; } }
                 if root.maintenance != "": HorizontalLayout { padding: 12px; Banner { text: "Maintenance mode: " + root.maintenance; tone: "error"; horizontal-stretch: 1; } }
+                if root.update-available || root.update-ready: Rectangle {
+                    background: Theme.elevated;
+                    HorizontalLayout {
+                        padding: 12px; spacing: 12px;
+                        Muted { text: root.update-ready ? "Update installed. Restart TETHERLAB to finish." : (root.update-busy ? root.update-status : "TETHERLAB " + root.update-version + " is available."); vertical-alignment: center; horizontal-stretch: 1; }
+                        if root.update-ready: TButton { label: "Restart now"; variant: "primary"; clicked => { root.action("update-restart", ""); } }
+                        if !root.update-ready: TButton { label: root.update-busy ? "Updating…" : "Update now"; variant: "primary"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                    }
+                }
 
                 HorizontalLayout {
                     vertical-stretch: 1;
@@ -1840,6 +1946,21 @@ export component AppWindow inherits Window {
                                         }
                                         Muted { text: "Sessions"; }
                                         HorizontalLayout { alignment: start; TButton { label: "Sign out everywhere"; variant: "ghost"; clicked => { root.action("logout-all", ""); } } }
+                                    }
+                                }
+                                Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 14px;
+                                        CardTitle { text: "Software update"; }
+                                        Muted { text: "Current version " + root.app-version + ". Updates come from the official GitHub releases and are verified by SHA-256 before installing."; }
+                                        if root.update-status != "": Muted { text: root.update-status; }
+                                        HorizontalLayout {
+                                            spacing: 10px; alignment: start;
+                                            TButton { label: "Check for updates"; variant: "ghost"; loading: root.update-busy; clicked => { root.action("update-check", ""); } }
+                                            if root.update-available && !root.update-ready: TButton { label: "Update to " + root.update-version; variant: "primary"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                                            if root.update-ready: TButton { label: "Restart now"; variant: "primary"; clicked => { root.action("update-restart", ""); } }
+                                        }
                                     }
                                 }
                                 Card {

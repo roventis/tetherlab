@@ -49,6 +49,7 @@ read-only testnet configuration, and security treated as a feature.
 | **Database** | Relational SQLite (WAL) with versioned migrations, constraints, append-only ledger/audit, backup/restore, and a checksum-gated legacy importer. |
 | **Auth & sessions** | Argon2id passwords, 15-minute access tokens, opaque rotating refresh tokens with reuse detection, logout/logout-all, password reset tokens, server-side RBAC. |
 | **Networks** | TRC20 (TRON), ERC20 (Ethereum), BEP20 (BNB Smart Chain) — six configurable packages, fetched live from the server catalogue. |
+| **Auto-update** | Desktop app checks GitHub releases on startup (silent when offline/up-to-date) and from Settings → Software update. Install is one click, user-approved only: asset + `SHA256SUMS.txt` downloaded over HTTPS from GitHub hosts, SHA-256 verified fail-closed, exe self-replaced with rollback, restart to finish. |
 | **Payments** | Provider-adapter architecture with HMAC webhook verification and a labelled local test double. Paid access requires independent verification; manual approval cannot grant it. |
 
 ## Architecture

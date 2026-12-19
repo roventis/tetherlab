@@ -12,6 +12,7 @@ use tetherlab_desktop_native::models::*;
 use tetherlab_desktop_native::session::{
     clear_session_entries, load_refresh_token, persist_refresh_token, KeyringStore,
 };
+use tetherlab_desktop_native::update::{self, ReleaseInfo};
 use tetherlab_desktop_native::validation::*;
 
 use crate::{AppWindow, RowData};
@@ -70,6 +71,8 @@ pub struct State {
     pub drawer_reference: String,
     pub toasts: Vec<(u64, RowData)>,
     pub toast_seq: u64,
+    pub update_info: Option<ReleaseInfo>,
+    pub update_busy: bool,
     pub tasks: Vec<tokio::task::AbortHandle>,
 }
 
@@ -126,6 +129,8 @@ impl State {
             drawer_reference: String::new(),
             toasts: Vec::new(),
             toast_seq: 0,
+            update_info: None,
+            update_busy: false,
             tasks: Vec::new(),
         }
     }
@@ -1330,7 +1335,112 @@ fn finish_sign_in(app: &AppWindow, user: User) {
     refresh(app);
 }
 
+/// GitHub-release update check. Automatic on startup (silent: offline or
+/// up-to-date shows nothing) and manual from Settings (result reported).
+fn check_for_updates(app: &AppWindow, manual: bool) {
+    {
+        let st = state();
+        let mut guard = st.lock().unwrap();
+        if guard.update_busy {
+            return;
+        }
+        guard.update_busy = true;
+    }
+    if manual {
+        app.set_update_busy(true);
+        app.set_update_status("Checking for updates…".into());
+    }
+    let weak = app.as_weak();
+    spawn(async move {
+        let result = update::check_latest().await;
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            state().lock().unwrap().update_busy = false;
+            app.set_update_busy(false);
+            match result {
+                Ok(Some(info)) => {
+                    app.set_update_version(info.version.clone().into());
+                    app.set_update_available(true);
+                    app.set_update_status(
+                        format!("TETHERLAB {} is available.", info.version).into(),
+                    );
+                    state().lock().unwrap().update_info = Some(info);
+                }
+                Ok(None) => {
+                    if manual {
+                        app.set_update_status(
+                            format!(
+                                "You are on the latest version ({}).",
+                                update::CURRENT_VERSION
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                Err(error) => {
+                    if manual {
+                        app.set_update_status(error.into());
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn install_update(app: &AppWindow) {
+    let info = {
+        let st = state();
+        let mut guard = st.lock().unwrap();
+        if guard.update_busy {
+            return;
+        }
+        match guard.update_info.clone() {
+            Some(info) => {
+                guard.update_busy = true;
+                info
+            }
+            None => return,
+        }
+    };
+    app.set_update_busy(true);
+    app.set_update_status(format!("Downloading TETHERLAB {}…", info.version).into());
+    let weak = app.as_weak();
+    let progress_weak = app.as_weak();
+    spawn(async move {
+        let staged = update::download_and_verify(&info, move |done, total| {
+            let pct = done.saturating_mul(100).checked_div(total).unwrap_or(0);
+            let _ = progress_weak.upgrade_in_event_loop(move |app| {
+                app.set_update_status(format!("Downloading update… {pct}%").into());
+            });
+        })
+        .await;
+        let result = staged.and_then(|path| {
+            let installed = update::install_staged(&path);
+            if installed.is_err() {
+                let _ = std::fs::remove_file(&path);
+            }
+            installed
+        });
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            state().lock().unwrap().update_busy = false;
+            app.set_update_busy(false);
+            match result {
+                Ok(_) => {
+                    app.set_update_ready(true);
+                    app.set_update_status("Update installed. Restart TETHERLAB to finish.".into());
+                    toast(&app, "success", "Update installed", "Restart to finish.");
+                }
+                Err(error) => {
+                    app.set_update_status(error.clone().into());
+                    toast(&app, "error", "Update failed", &error);
+                }
+            }
+        });
+    });
+}
+
 pub fn boot(app: &AppWindow) {
+    update::cleanup_old();
+    check_for_updates(app, false);
     let api = state().lock().unwrap().api.clone();
     let weak = app.as_weak();
     spawn(async move {
@@ -1495,6 +1605,10 @@ fn auth_submit(app: &AppWindow) {
     let terms = app.get_auth_terms();
     app.set_auth_error("".into());
     app.set_auth_notice("".into());
+    app.set_auth_email_error("".into());
+    app.set_auth_password_error("".into());
+    app.set_auth_name_error("".into());
+    app.set_auth_confirm_error("".into());
     if view == "reset" {
         // Reset-token completion (local auth only; Firebase reset stays
         // in the Firebase email flow and this view is not offered there).
@@ -1504,15 +1618,26 @@ fn auth_submit(app: &AppWindow) {
         }
         let issues = password_issues(&password);
         if !issues.is_empty() {
-            app.set_auth_error(format!("Password needs {}.", issues.join(", ")).into());
+            app.set_auth_password_error(format!("Password needs {}.", issues.join(", ")).into());
             return;
         }
         if password != confirm {
-            app.set_auth_error("Passwords do not match.".into());
+            app.set_auth_confirm_error("Passwords do not match.".into());
             return;
         }
     } else if let Err(message) = validate_auth(&view, &name, &email, &password, &confirm, terms) {
-        app.set_auth_error(message.into());
+        // Inline field errors (ui-ux-pro-max: error near field).
+        if message.contains("email") {
+            app.set_auth_email_error(message.into());
+        } else if message.contains("full name") {
+            app.set_auth_name_error(message.into());
+        } else if message.contains("do not match") {
+            app.set_auth_confirm_error(message.into());
+        } else if message.starts_with("Password needs") {
+            app.set_auth_password_error(message.into());
+        } else {
+            app.set_auth_error(message.into());
+        }
         return;
     }
     app.set_auth_busy(true);
@@ -2150,6 +2275,19 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 });
             });
         }
+        "update-check" => check_for_updates(app, true),
+        "update-install" => install_update(app),
+        "update-restart" => {
+            match std::env::current_exe()
+                .map_err(|e| e.to_string())
+                .and_then(|exe| update::relaunch(&exe))
+            {
+                Ok(()) => {
+                    let _ = slint::quit_event_loop();
+                }
+                Err(error) => toast(app, "error", "Restart failed", &error),
+            }
+        }
         "support-compose" => {
             let subject = app.get_support_subject().to_string();
             let message = app.get_support_message().to_string();
@@ -2272,6 +2410,7 @@ pub fn configure(app: &AppWindow) {
         });
     }
     app.set_dev_tools(DEV_TOOLS_ENABLED);
+    app.set_app_version(update::CURRENT_VERSION.into());
     app.set_auth_mode_label(dev_strings::LOCAL_AUTH_LABEL.into());
     app.set_config_error_hint(dev_strings::CONFIG_ERROR_HINT.into());
     app.set_support_note(dev_strings::SUPPORT_LOCAL_NOTE.into());
