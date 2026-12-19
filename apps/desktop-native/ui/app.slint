@@ -676,6 +676,9 @@ component FocusableRow inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "TETHERLAB";
+    // Runtime window/taskbar icon (winit, Linux + Windows). The Windows
+    // exe file icon is the same logo embedded via assets/windows.rc.
+    icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 820px;
     min-width: 900px;

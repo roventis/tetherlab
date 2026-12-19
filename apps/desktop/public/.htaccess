@@ -1,12 +1,8 @@
 # TETHERLAB website — InfinityFree (Apache) static hosting, Phase 6E.
 # Upload the CONTENTS of dist/ (including this file) into the domain's
-# document root (usually htdocs/). The API is cross-origin absolute
-# (VITE_API_BASE_URL baked at build time); no API rewrite belongs here.
+# document root (usually htdocs/). API is same-origin /api (VITE_API_URL=/api baked at build time).
 #
-# REQUIRED BEFORE GO-LIVE: replace https://api.example.invalid in the
-# CSP connect-src below with the real HTTPS API origin (scheme + host,
-# no path), or the browser will block every API call. Rebuild is not
-# needed for this edit, but the build-time VITE_API_BASE_URL must match.
+# Same-origin PHP backend at /api (InfinityFree package); no placeholder.
 
 Options -Indexes
 ServerSignature Off
@@ -28,7 +24,7 @@ DirectoryIndex index.html
 <IfModule mod_headers.c>
   # CSP: self + API origin (Google login removed 2026-12-17).
   # style 'unsafe-inline' is required by React inline styles; scripts stay strict.
-  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://api.example.invalid; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
   Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"

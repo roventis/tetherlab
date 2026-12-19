@@ -19,6 +19,8 @@ function warnOnProductionApiUrl(mode: string): void {
   let problem: string | null = null;
   if (!value) {
     problem = "VITE_API_URL/VITE_API_BASE_URL is not set";
+  } else if (value.startsWith("/") && !value.startsWith("//")) {
+    problem = null; // same-origin relative API base (InfinityFree hosting)
   } else {
     try {
       const url = new URL(value);
@@ -44,6 +46,7 @@ function warnOnProductionApiUrl(mode: string): void {
 export default defineConfig(({ mode }) => {
   warnOnProductionApiUrl(mode);
   return {
+    base: process.env.VITE_BASE_PATH || "/",
     plugins: [react(), tailwindcss()],
     clearScreen: false,
     server: { port: 5173, strictPort: true, host: "127.0.0.1" },

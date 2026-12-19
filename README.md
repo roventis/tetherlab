@@ -120,7 +120,8 @@ npm run test:native    # native desktop tests
 ## Project structure
 
 ```
-apps/desktop-native/   Slint + Rust native desktop (no browser engine)
+apps/desktop-native/   Slint + Rust native desktop (no browser engine, logo icon embedded in exe)
+php-api/               PHP backend for InfinityFree hosting (same-domain /api)
 apps/desktop/          Web interface (also retained Tauri shell, rollback only)
 apps/admin/            Web administration platform
 packages/shared/       Typed contracts + API client
@@ -130,6 +131,30 @@ firebase/              Firestore rules + emulator config (inactive boundary)
 docs/                  Architecture, status, operations, security, screenshots
 scripts/               Dev runners and integration/security tests
 ```
+
+## InfinityFree hosting (live)
+
+- Website: https://tetherlab.gt.tc
+- Admin panel: https://tetherlab.gt.tc/admin/
+- Backend API: https://tetherlab.gt.tc/api/ (PHP + MySQL, same domain, so
+  refresh cookies stay first-party)
+
+InfinityFree runs PHP/MySQL only, so the hosted backend is `php-api/`
+(59 endpoints, same contract as the Rust API). One upload package contains
+website at `/`, admin at `/admin/`, backend at `/api/`:
+
+```bash
+bash scripts/package-infinityfree.sh   # dist-hosting/tetherlab-infinityfree.zip
+```
+
+Upload/unzip the zip contents into `htdocs/`, then open
+`https://tetherlab.gt.tc/api/install.php` once and enter the MySQL details
+from the InfinityFree panel plus your chosen super-admin name/email/password.
+The installer creates tables, seeds catalogue configuration only (6 packages,
+3 networks, plan, settings — no demo data), writes protected `config.php`,
+and locks itself. Delete `api/install.php` after installing. DNS/SSL for a
+new free subdomain can take some hours to propagate.
+
 
 ## Security model
 
@@ -158,9 +183,8 @@ credit ledger, security regression suites.
 
 Open blockers, stated plainly:
 
-- No verified zero-cost persistent API hosting route yet; nothing is deployed.
-- Cross-site web refresh-cookie compatibility needs an owned domain with a
-  same-site API subdomain.
+- Hosted on InfinityFree free subdomain (PHP/MySQL backend); free-hosting
+  limits apply (shared hosting, no long-running processes, mail disabled).
 - Windows launch (including without WebView2) is unverified on real Windows.
 - Firebase and real payment providers are inactive adapter boundaries, not
   live integrations.
@@ -170,8 +194,8 @@ See [`docs/STATUS.md`](docs/STATUS.md) for per-phase PASS / PARTIAL / BLOCKED.
 
 ## Roadmap
 
-- [ ] API hosting decision and deployment preparation
-- [ ] Owned domain + same-site cookie architecture
+- [x] InfinityFree hosting: website + admin + PHP backend, same domain
+- [ ] Owned domain (optional upgrade from free subdomain)
 - [ ] Windows runtime verification on real hardware
 - [ ] PostgreSQL backend with migration and concurrency verification
 - [ ] Independent security review before any production launch

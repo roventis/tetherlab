@@ -32,6 +32,9 @@ test("resolveApiBase: dev default, production fail-closed", () => {
   assert.throws(() => resolveApiBase("https://localhost:8787", true), /non-loopback HTTPS/);
   assert.throws(() => resolveApiBase("http://api.example.com", true), /non-loopback HTTPS/);
   assert.throws(() => resolveApiBase("not a url", true), /not a valid URL/);
+  assert.equal(resolveApiBase("/api", true), "/api");
+  assert.equal(resolveApiBase("/api/", true), "/api");
+  assert.throws(() => resolveApiBase("//evil.example/api", true), /not a valid URL|non-loopback/);
 });
 
 test("browser login sends client_type, includes credentials, token in memory", async () => {

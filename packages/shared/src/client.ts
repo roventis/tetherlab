@@ -69,6 +69,12 @@ export function resolveApiBase(
     }
     return devDefault;
   }
+  // Same-origin relative base (e.g. "/api" on InfinityFree hosting where the
+  // PHP backend lives on the same domain): cookies stay first-party and no
+  // placeholder domain is baked into the bundle.
+  if (value.startsWith("/") && !value.startsWith("//")) {
+    return value.replace(/\/$/, "");
+  }
   let url: URL;
   try {
     url = new URL(value);

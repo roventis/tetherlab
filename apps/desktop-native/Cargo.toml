@@ -47,6 +47,13 @@ rfd = { version = "0.17", default-features = false }
 
 [build-dependencies]
 slint-build = "=1.19.1"
+# Windows exe icon resource (assets/windows.rc). Build-time only, and
+# build.rs only invokes it when the target OS is Windows — a
+# [target.'cfg(windows)'.build-dependencies] gate cannot be used here
+# because build.rs is compiled for the host, so it cannot cfg-out the
+# crate reference when cross-compiling Linux -> Windows or building
+# for Linux. Pinned to the version vendored in the local cargo cache.
+embed-resource = "=3.0.12"
 
 [profile.release]
 opt-level = "z"
