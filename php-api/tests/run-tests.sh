@@ -43,7 +43,20 @@ check_contains() { # name needle haystack
 }
 
 echo "== installer (fresh, sqlite) =="
+# Cross-origin installer POST must be rejected (same-host security kept).
 STATUS="$(curl -s -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/install.php" \
+  -H 'Origin: https://evil.com' -H 'Referer: https://evil.com/install.php' \
+  --data-urlencode "driver=sqlite" --data-urlencode "sqlite_path=$TMP/test.sqlite" \
+  --data-urlencode "admin_name=Test Admin" --data-urlencode "admin_email=admin@example.com" \
+  --data-urlencode "admin_password=AdminPass123" --data-urlencode "admin_password2=AdminPass123" \
+  --data-urlencode "cookie_path=/api")"
+BODY="$(cat "$TMP/body")"
+check_contains "installer cross-origin rejected" "origin not allowed" "$BODY"
+# InfinityFree SSL proxy: HTTP_HOST carries :443, Origin/Referer do not.
+# Hostless "null" Origin is skipped. This install must succeed.
+STATUS="$(curl -s -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/install.php" \
+  -H 'Host: tetherlab.gt.tc:443' -H 'Origin: https://tetherlab.gt.tc' \
+  -H 'Referer: https://tetherlab.gt.tc/api/install.php' \
   --data-urlencode "driver=sqlite" --data-urlencode "sqlite_path=$TMP/test.sqlite" \
   --data-urlencode "admin_name=Test Admin" --data-urlencode "admin_email=admin@example.com" \
   --data-urlencode "admin_password=AdminPass123" --data-urlencode "admin_password2=AdminPass123" \
@@ -66,6 +79,10 @@ check "auth_mode local" local "$(jget "d['auth_mode']")"
 check "firebase null" None "$(jget "d['firebase']")"
 check "3 networks" 3 "$(jget "len(d['networks'])")"
 check "broadcast unavailable" False "$(jget "d['networks'][0]['broadcast_available']")"
+req OPTIONS /health "" -H 'Origin: http://127.0.0.1'
+check_contains "CORS same-host ignores port" "Access-Control-Allow-Origin: http://127.0.0.1" "$HEADERS"
+req OPTIONS /health "" -H 'Origin: https://evil.com'
+case "$HEADERS" in *"Access-Control-Allow-Origin"*) check "CORS evil origin rejected" no yes;; *) check "CORS evil origin rejected" no no;; esac
 req GET /nope; check "unknown route 404" 404 "$STATUS"
 check "error shape code" not_found "$(jget "d['error']['code']")"
 req DELETE /health; check "wrong method 405" 405 "$STATUS"

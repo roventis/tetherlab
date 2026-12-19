@@ -11,6 +11,35 @@ require __DIR__ . '/lib/core.php';
 require __DIR__ . '/lib/domain.php';
 require __DIR__ . '/lib/schema.php';
 
+
+/* Self-contained same-host check so this single file can be re-uploaded
+   over an older deployment: port-insensitive (SSL proxy may set
+   HTTP_HOST=example.com:443 while Origin host has no port), IPv6-safe,
+   hostless/"null" values skipped (null return). */
+function install_normalize_host(?string $host): ?string {
+    if ($host === null) return null;
+    $host = strtolower(trim($host));
+    if ($host === '' || $host === 'null') return null;
+    if (str_starts_with($host, '[')) {
+        $end = strpos($host, ']');
+        if ($end === false) return null;
+        $host = substr($host, 1, $end - 1);
+    } elseif (substr_count($host, ':') === 1) {
+        $host = substr($host, 0, strpos($host, ':'));
+    }
+    $host = rtrim($host, '.');
+    return $host === '' ? null : $host;
+}
+function install_same_host_value(?string $value, ?string $httpHost): ?bool {
+    if ($value === null) return null;
+    $value = trim($value);
+    if ($value === '' || $value === 'null') return null;
+    $valueHost = install_normalize_host(parse_url($value, PHP_URL_HOST));
+    if ($valueHost === null) return null;
+    $host = install_normalize_host($httpHost);
+    return $host !== null && $valueHost === $host;
+}
+
 $lockFile = __DIR__ . '/install.lock';
 $configFile = __DIR__ . '/config.php';
 $errors = [];
@@ -64,10 +93,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     // Same-host check when a browser sends Origin/Referer.
     $host = $_SERVER['HTTP_HOST'] ?? '';
     foreach (['HTTP_ORIGIN', 'HTTP_REFERER'] as $h) {
-        if (!empty($_SERVER[$h])) {
-            $valueHost = parse_url($_SERVER[$h], PHP_URL_HOST)
-                . (parse_url($_SERVER[$h], PHP_URL_PORT) ? ':' . parse_url($_SERVER[$h], PHP_URL_PORT) : '');
-            if (strcasecmp((string)$valueHost, $host) !== 0) $errors[] = 'origin not allowed';
+        // Port-insensitive same-host check (SSL proxy may add :443 to
+        // HTTP_HOST); hostless/"null" values are skipped.
+        if (install_same_host_value($_SERVER[$h] ?? null, $host) === false) {
+            $errors[] = 'origin not allowed';
+            break;
         }
     }
     $driver = ($_POST['driver'] ?? 'mysql') === 'sqlite' ? 'sqlite' : 'mysql';

@@ -192,6 +192,34 @@ function tl_client_ip(): string {
     }
     return (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 }
+/** Normalize a host for same-host comparison: lowercase, strip :port
+    (shared-host SSL proxies set HTTP_HOST=example.com:443 while the
+    browser Origin/Referer host has no port), unwrap IPv6 brackets. */
+function tl_normalize_host(?string $host): ?string {
+    if ($host === null) return null;
+    $host = strtolower(trim($host));
+    if ($host === '' || $host === 'null') return null;
+    if (str_starts_with($host, '[')) {
+        $end = strpos($host, ']');
+        if ($end === false) return null;
+        $host = substr($host, 1, $end - 1);
+    } elseif (substr_count($host, ':') === 1) {
+        $host = substr($host, 0, strpos($host, ':'));
+    }
+    $host = rtrim($host, '.');
+    return $host === '' ? null : $host;
+}
+/** True when an Origin/Referer value is same-host as HTTP_HOST (port-insensitive).
+    Returns null for hostless values (missing, "null", unparseable) so callers skip them. */
+function tl_same_host_value(?string $value, ?string $httpHost): ?bool {
+    if ($value === null) return null;
+    $value = trim($value);
+    if ($value === '' || $value === 'null') return null;
+    $valueHost = tl_normalize_host(parse_url($value, PHP_URL_HOST));
+    if ($valueHost === null) return null;
+    $host = tl_normalize_host($httpHost);
+    return $host !== null && $valueHost === $host;
+}
 function tl_is_https(): bool {
     return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['SERVER_PORT'] ?? '') === '443');
@@ -208,10 +236,7 @@ function tl_security_headers(): void {
 function tl_cors(): bool {
     $origin = tl_header('origin');
     if ($origin === null) return false;
-    $host = $_SERVER['HTTP_HOST'] ?? '';
-    $originHost = parse_url($origin, PHP_URL_HOST);
-    $originPort = parse_url($origin, PHP_URL_PORT);
-    $sameHost = $originHost !== null && strcasecmp($originHost . ($originPort ? ":$originPort" : ''), $host) === 0;
+    $sameHost = tl_same_host_value($origin, $_SERVER['HTTP_HOST'] ?? '') === true;
     $allowlist = (array)tl_cfg('cors_origins', []);
     if (!$sameHost && !in_array($origin, $allowlist, true)) return false;
     header('Access-Control-Allow-Origin: ' . $origin);
@@ -436,11 +461,11 @@ function tl_check_csrf(): void {
     $allowlist = (array)tl_cfg('cors_origins', []);
     foreach (['origin', 'referer'] as $h) {
         $value = tl_header($h);
-        if ($value === null) continue;
+        $sameHost = tl_same_host_value($value, $host);
+        if ($sameHost === null) continue; // hostless / "null" Origin: skip
         $origin = parse_url($value, PHP_URL_SCHEME) . '://' . parse_url($value, PHP_URL_HOST)
             . (parse_url($value, PHP_URL_PORT) ? ':' . parse_url($value, PHP_URL_PORT) : '');
-        $valueHost = parse_url($value, PHP_URL_HOST) . (parse_url($value, PHP_URL_PORT) ? ':' . parse_url($value, PHP_URL_PORT) : '');
-        if (strcasecmp($valueHost, $host) !== 0 && !in_array($origin, $allowlist, true)) {
+        if (!$sameHost && !in_array($origin, $allowlist, true)) {
             throw errForbidden('origin not allowed');
         }
     }
