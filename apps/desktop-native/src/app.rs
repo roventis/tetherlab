@@ -78,8 +78,10 @@ pub struct State {
 
 impl State {
     fn new() -> Self {
+        // Default: live website server, so the portable exe works out of
+        // the box. TETHERLAB_API_URL overrides for local development.
         let base = std::env::var("TETHERLAB_API_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:8787".to_owned());
+            .unwrap_or_else(|_| "https://tetherlab.gt.tc/api".to_owned());
         // Fail closed: plaintext HTTP only to loopback; remote API must be HTTPS.
         let base = if base.starts_with("https://")
             || base.starts_with("http://127.0.0.1")
@@ -87,7 +89,7 @@ impl State {
         {
             base
         } else {
-            "http://127.0.0.1:8787".to_owned()
+            "https://tetherlab.gt.tc/api".to_owned()
         };
         Self {
             api: ApiClient::new(base),

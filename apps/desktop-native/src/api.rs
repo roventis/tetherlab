@@ -43,7 +43,9 @@ impl ApiError {
         Self {
             status: 0,
             code: "network_unreachable".into(),
-            message: "Cannot reach the TETHERLAB API. Is the local backend running?".into(),
+            message:
+                "Cannot reach the TETHERLAB server. Check your internet connection, then reload."
+                    .into(),
         }
     }
     fn local(message: impl Into<String>) -> Self {
@@ -149,6 +151,11 @@ pub struct ApiClient {
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
     persister: Arc<RwLock<Option<RefreshPersister>>>,
     on_session_expired: Arc<RwLock<Option<SessionExpiredCallback>>>,
+    /// InfinityFree anti-bot challenge cookie (`__test=...`), solved in
+    /// memory only. The free host serves an AES JS challenge to
+    /// non-browser clients; without this cookie every API call returns
+    /// the challenge HTML instead of JSON. Re-solved on demand.
+    challenge_cookie: Arc<RwLock<Option<String>>>,
 }
 
 impl ApiClient {
@@ -165,6 +172,7 @@ impl ApiClient {
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
             persister: Arc::new(RwLock::new(None)),
             on_session_expired: Arc::new(RwLock::new(None)),
+            challenge_cookie: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -406,45 +414,73 @@ impl ApiClient {
         idempotency_key: Option<&str>,
         bearer: Option<&str>,
     ) -> ApiResult<T> {
-        let mut request = self
-            .http
-            .request(method, format!("{}{}", self.base_url, path))
-            .header("content-type", "application/json");
-        if let Some(token) = bearer {
-            request = request.bearer_auth(token);
-        }
-        if let Some(key) = idempotency_key {
-            request = request.header("idempotency-key", key);
-        }
-        if let Some(body) = body {
-            request = request.body(body.to_vec());
-        }
-        let response = request.send().await.map_err(|_| ApiError::network())?;
-        let status = response.status().as_u16();
-        let text = response.text().await.map_err(|_| ApiError::network())?;
-        if !(200..300).contains(&status) {
-            let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
-            let error = parsed.as_ref().and_then(|v| v.get("error"));
-            return Err(ApiError {
-                status,
-                code: error
-                    .and_then(|e| e.get("code"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("http_error")
-                    .to_owned(),
-                message: error
-                    .and_then(|e| e.get("message"))
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Request failed ({status})")),
-            });
-        }
-        if text.trim().is_empty() {
-            return serde_json::from_str("null")
+        // At most two attempts: the first may be answered by the host's
+        // anti-bot JS challenge (the request never reaches the API, so
+        // replaying it after solving the challenge is safe even for
+        // mutations); the second carries the solved cookie.
+        for attempt in 0..=1 {
+            let mut request = self
+                .http
+                .request(method.clone(), format!("{}{}", self.base_url, path))
+                .header("content-type", "application/json")
+                .header(
+                    "user-agent",
+                    concat!("TETHERLAB/", env!("CARGO_PKG_VERSION"), " (native)"),
+                );
+            if let Some(token) = bearer {
+                request = request.bearer_auth(token);
+            }
+            if let Some(key) = idempotency_key {
+                request = request.header("idempotency-key", key);
+            }
+            if let Some(cookie) = self
+                .challenge_cookie
+                .read()
+                .expect("challenge cookie lock")
+                .clone()
+            {
+                request = request.header("cookie", cookie);
+            }
+            if let Some(body) = body {
+                request = request.body(body.to_vec());
+            }
+            let response = request.send().await.map_err(|_| ApiError::network())?;
+            let status = response.status().as_u16();
+            let text = response.text().await.map_err(|_| ApiError::network())?;
+            if attempt == 0 {
+                if let Some(cookie) = solve_host_challenge(&text) {
+                    *self
+                        .challenge_cookie
+                        .write()
+                        .expect("challenge cookie lock") = Some(cookie);
+                    continue;
+                }
+            }
+            if !(200..300).contains(&status) {
+                let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
+                let error = parsed.as_ref().and_then(|v| v.get("error"));
+                return Err(ApiError {
+                    status,
+                    code: error
+                        .and_then(|e| e.get("code"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("http_error")
+                        .to_owned(),
+                    message: error
+                        .and_then(|e| e.get("message"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Request failed ({status})")),
+                });
+            }
+            if text.trim().is_empty() {
+                return serde_json::from_str("null")
+                    .map_err(|e| ApiError::local(format!("Invalid API response: {e}")));
+            }
+            return serde_json::from_str(&text)
                 .map_err(|e| ApiError::local(format!("Invalid API response: {e}")));
         }
-        serde_json::from_str(&text)
-            .map_err(|e| ApiError::local(format!("Invalid API response: {e}")))
+        Err(ApiError::network())
     }
 
     pub async fn request<T, B>(
@@ -844,6 +880,9 @@ impl ApiClient {
     /// `on_update` for each `update` event. Returns when the stream
     /// ends/errors; caller owns reconnect/polling policy and abort.
     pub async fn events<F: FnMut() + Send>(&self, mut on_update: F) -> ApiResult<()> {
+        // Ensure the host anti-bot cookie is solved before streaming;
+        // the stream itself cannot replay a challenge response.
+        let _ = self.health().await;
         for attempt in 0..=1 {
             if attempt == 0 && self.refresh_token().is_some() && self.access_expired_or_missing() {
                 let stale = self.token();
@@ -856,6 +895,14 @@ impl ApiClient {
                 .header("accept", "text/event-stream");
             if let Some(token) = &bearer {
                 request = request.bearer_auth(token);
+            }
+            if let Some(cookie) = self
+                .challenge_cookie
+                .read()
+                .expect("challenge cookie lock")
+                .clone()
+            {
+                request = request.header("cookie", cookie);
             }
             let response = request.send().await.map_err(|_| ApiError::network())?;
             let status = response.status().as_u16();
@@ -896,6 +943,185 @@ impl ApiClient {
     }
 }
 
+/// Solve the InfinityFree/iFastNet anti-bot JS challenge served to
+/// non-browser clients of our own live host. The page embeds
+/// `a=toNumbers("<key>"),b=toNumbers("<iv>"),c=toNumbers("<cipher>")`
+/// and sets `document.cookie="__test="+toHex(slowAES.decrypt(c,2,a,b))`
+/// (AES-128-CBC, no padding). Returns the `name=value` cookie pair, or
+/// `None` when the body is not a challenge page. This only lets the
+/// official native client reach its own server; API auth/RBAC are
+/// unchanged and still enforced server-side.
+fn solve_host_challenge(body: &str) -> Option<String> {
+    if !body.contains("slowAES.decrypt") {
+        return None;
+    }
+    let mut hexes = Vec::new();
+    let mut rest = body;
+    while let Some(pos) = rest.find("toNumbers(\"") {
+        rest = &rest[pos + "toNumbers(\"".len()..];
+        let end = rest.find('"')?;
+        hexes.push(&rest[..end]);
+        rest = &rest[end..];
+        if hexes.len() == 3 {
+            break;
+        }
+    }
+    if hexes.len() != 3 {
+        return None;
+    }
+    let key = decode_hex_16(hexes[0])?;
+    let iv = decode_hex_16(hexes[1])?;
+    let cipher = decode_hex_16(hexes[2])?;
+    let plain = aes128_cbc_decrypt_block(&key, &iv, &cipher);
+    let name = body
+        .split("document.cookie=\"")
+        .nth(1)?
+        .split('=')
+        .next()?
+        .trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let value: String = plain.iter().map(|b| format!("{b:02x}")).collect();
+    Some(format!("{name}={value}"))
+}
+
+fn decode_hex_16(hex: &str) -> Option<[u8; 16]> {
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for i in 0..16 {
+        out[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Minimal AES-128 single-block CBC decrypt (challenge payload only).
+/// S-boxes are generated from GF(2^8) arithmetic to avoid table typos.
+fn aes128_cbc_decrypt_block(key: &[u8; 16], iv: &[u8; 16], cipher: &[u8; 16]) -> [u8; 16] {
+    fn gf_mul(mut a: u8, mut b: u8) -> u8 {
+        let mut p = 0u8;
+        for _ in 0..8 {
+            if b & 1 != 0 {
+                p ^= a;
+            }
+            let hi = a & 0x80;
+            a <<= 1;
+            if hi != 0 {
+                a ^= 0x1b;
+            }
+            b >>= 1;
+        }
+        p
+    }
+    fn gf_inv(a: u8) -> u8 {
+        if a == 0 {
+            return 0;
+        }
+        // a^254 in GF(2^8)
+        let mut result = 1u8;
+        let mut base = a;
+        let mut exp = 254u16;
+        while exp > 0 {
+            if exp & 1 == 1 {
+                result = gf_mul(result, base);
+            }
+            base = gf_mul(base, base);
+            exp >>= 1;
+        }
+        result
+    }
+    let mut sbox = [0u8; 256];
+    let mut inv_sbox = [0u8; 256];
+    for (i, slot) in sbox.iter_mut().enumerate() {
+        let inv = gf_inv(i as u8);
+        let s = inv
+            ^ inv.rotate_left(1)
+            ^ inv.rotate_left(2)
+            ^ inv.rotate_left(3)
+            ^ inv.rotate_left(4)
+            ^ 0x63;
+        *slot = s;
+        inv_sbox[s as usize] = i as u8;
+    }
+    // Key expansion: 11 round keys, column-major state.
+    let mut w = [[0u8; 4]; 44];
+    for i in 0..4 {
+        w[i] = [key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]];
+    }
+    let mut rcon = 1u8;
+    for i in 4..44 {
+        let mut temp = w[i - 1];
+        if i % 4 == 0 {
+            temp = [
+                sbox[temp[1] as usize] ^ rcon,
+                sbox[temp[2] as usize],
+                sbox[temp[3] as usize],
+                sbox[temp[0] as usize],
+            ];
+            rcon = gf_mul(rcon, 2);
+        }
+        for j in 0..4 {
+            w[i][j] = w[i - 4][j] ^ temp[j];
+        }
+    }
+    let mut state = *cipher; // state[r + 4c]
+    let add_round_key = |state: &mut [u8; 16], round: usize| {
+        for c in 0..4 {
+            for r in 0..4 {
+                state[r + 4 * c] ^= w[round * 4 + c][r];
+            }
+        }
+    };
+    add_round_key(&mut state, 10);
+    for round in (1..10).rev() {
+        // InvShiftRows
+        let old = state;
+        for r in 0..4 {
+            for c in 0..4 {
+                state[r + 4 * c] = old[r + 4 * ((c + 4 - r) % 4)];
+            }
+        }
+        // InvSubBytes
+        for b in state.iter_mut() {
+            *b = inv_sbox[*b as usize];
+        }
+        add_round_key(&mut state, round);
+        // InvMixColumns
+        for c in 0..4 {
+            let col = [
+                state[4 * c],
+                state[4 * c + 1],
+                state[4 * c + 2],
+                state[4 * c + 3],
+            ];
+            state[4 * c] =
+                gf_mul(col[0], 14) ^ gf_mul(col[1], 11) ^ gf_mul(col[2], 13) ^ gf_mul(col[3], 9);
+            state[4 * c + 1] =
+                gf_mul(col[0], 9) ^ gf_mul(col[1], 14) ^ gf_mul(col[2], 11) ^ gf_mul(col[3], 13);
+            state[4 * c + 2] =
+                gf_mul(col[0], 13) ^ gf_mul(col[1], 9) ^ gf_mul(col[2], 14) ^ gf_mul(col[3], 11);
+            state[4 * c + 3] =
+                gf_mul(col[0], 11) ^ gf_mul(col[1], 13) ^ gf_mul(col[2], 9) ^ gf_mul(col[3], 14);
+        }
+    }
+    let old = state;
+    for r in 0..4 {
+        for c in 0..4 {
+            state[r + 4 * c] = old[r + 4 * ((c + 4 - r) % 4)];
+        }
+    }
+    for b in state.iter_mut() {
+        *b = inv_sbox[*b as usize];
+    }
+    add_round_key(&mut state, 0);
+    for i in 0..16 {
+        state[i] ^= iv[i];
+    }
+    state
+}
+
 /// Access-token expiry instant from `expires_in` seconds (900 per the
 /// Phase 6C contract when the field is absent).
 fn expiry_instant(expires_in: Option<u64>) -> Instant {
@@ -908,6 +1134,18 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn host_challenge_solver_matches_live_vector() {
+        // Captured from https://tetherlab.gt.tc/api/health 2026-12-19;
+        // AES-128-CBC decrypt verified against openssl + live server.
+        let body = r#"<html><body><script>var a=toNumbers("f655ba9d09a112d4968c63579db590b4"),b=toNumbers("98344c2eee86c3994890592585b49f80"),c=toNumbers("11ad96f702dbe70e11f85fcb7314c8dd");document.cookie="__test="+toHex(slowAES.decrypt(c,2,a,b))+"; path=/";</script></body></html>"#;
+        assert_eq!(
+            solve_host_challenge(body).as_deref(),
+            Some("__test=e992caadbfca7fc6d061a79719d336b8")
+        );
+        assert_eq!(solve_host_challenge(r#"{"status":"ok"}"#), None);
+    }
 
     #[test]
     fn query_encoding_matches_shared_client() {

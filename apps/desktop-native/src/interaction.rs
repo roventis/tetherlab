@@ -32,9 +32,8 @@ pub mod dev_strings {
 
 #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
 pub mod dev_strings {
-    pub const LOCAL_AUTH_LABEL: &str = "Local account";
-    pub const CONFIG_ERROR_HINT: &str =
-        " Check that the TETHERLAB service is running, then reload.";
+    pub const LOCAL_AUTH_LABEL: &str = "Server account";
+    pub const CONFIG_ERROR_HINT: &str = " Check your internet connection, then reload.";
     pub const SIMULATE_WEBHOOK_LABEL: &str = "";
     pub const SUPPORT_LOCAL_NOTE: &str = "Compose a message to support";
     pub const VERSION_FALLBACK: &str = "";

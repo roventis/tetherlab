@@ -1075,7 +1075,7 @@ export component AppWindow inherits Window {
                                 spacing: 15px;
                                 alignment: start;
                                 CardTitle { text: root.auth-view == "register" ? "Create your account" : root.auth-view == "forgot" ? "Reset your password" : root.auth-view == "reset" ? "Set a new password" : "Welcome back"; font-size: 27px; }
-                                Muted { text: root.auth-view == "register" ? "Start learning with a free account. No payment, no real assets." : root.auth-view == "forgot" ? "Enter your email and we will send reset instructions." : root.auth-view == "reset" ? "Choose a strong new password for your account." : "Sign in to access your fictional wallet and local history."; font-size: 13px; }
+                                Muted { text: root.auth-view == "register" ? "Start learning with a free account. No payment, no real assets." : root.auth-view == "forgot" ? "Enter your email and we will send reset instructions." : root.auth-view == "reset" ? "Choose a strong new password for your account." : "Sign in to access your fictional wallet and account history."; font-size: 13px; }
                                 Rectangle { height: 4px; }
                                 if root.config-error != "": Banner { text: root.config-error + root.config-error-hint; tone: "error"; }
                                 if root.auth-notice != "": Banner { text: root.auth-notice; tone: "success"; }
