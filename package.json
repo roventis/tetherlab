@@ -1,0 +1,28 @@
+{
+  "description": "TETHERLAB \u2014 educational USDT testnet / local desktop software + web admin + Rust API. Local development only.",
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "tetherlab",
+  "private": true,
+  "scripts": {
+    "build": "npm run build -w @tetherlab/desktop && npm run build -w @tetherlab/admin",
+    "dev:admin": "npm run dev -w @tetherlab/admin",
+    "dev:desktop": "npm run dev -w @tetherlab/desktop",
+    "test": "npm run test -w @tetherlab/shared && npm run test -w @tetherlab/design-system && npm run test:adapter -w @tetherlab/desktop && npm run test:migration -w @tetherlab/desktop && npm run test:migration -w @tetherlab/admin",
+    "typecheck": "npm run typecheck -w @tetherlab/shared && npm run typecheck -w @tetherlab/design-system && npm run typecheck -w @tetherlab/ui && npm run typecheck -w @tetherlab/desktop && npm run typecheck -w @tetherlab/admin",
+    "dev:api": "bash scripts/dev-api.sh",
+    "dev": "bash scripts/dev-all.sh",
+    "test:api": "bash -c 'export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=2; cd services/api && cargo test'",
+    "test:native": "bash -c 'export PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_BUILD_JOBS=2; cd apps/desktop-native && cargo test'",
+    "dev:native": "bash -c 'export PATH=\"$HOME/.cargo/bin:$PATH\"; cd apps/desktop-native && cargo run --release'"
+  },
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/desktop",
+    "apps/admin",
+    "packages/shared",
+    "packages/design-system",
+    "packages/ui"
+  ]
+}

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TETHERLAB – Educational USDT Software for Windows</title>
+<meta name="description" content="TETHERLAB is educational Windows software to learn how USDT transfers work with fictional credits across TRC20, ERC20 and BEP20. No real USDT, no seed phrases, nothing redeemable.">
+<meta property="og:title" content="TETHERLAB – Educational USDT Software">
+<meta property="og:description" content="Learn how USDT transfers work – without risking a cent. Fictional credits only, never real, never redeemable.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tetherlab.gt.tc/">
+<meta property="og:image" content="https://tetherlab.gt.tc/assets/software-login-white-v0.1.13.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d9488'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='monospace' font-size='36' font-weight='700' fill='white'%3E%E2%82%AE%3C/text%3E%3C/svg%3E">
+<style>
+:root{--bg:#f8fafc;--surface:#fff;--text:#0f172a;--muted:#475569;--border:#e2e8f0;--accent:#0d9488;--accent-dark:#0f766e;--mint:#ccfbf1;--sky:#e0f2fe;--warn-bg:#fffbeb;--warn-border:#f59e0b;--warn-text:#92400e;--shadow:0 14px 28px rgba(13,148,136,.16),0 4px 16px rgba(15,23,42,.08)}
+html[data-theme="dark"]{--bg:#090d16;--surface:#111827;--text:#f8fafc;--muted:#cbd5e1;--border:#1f2937;--accent:#14b8a6;--accent-dark:#2dd4bf;--mint:#042f2e;--sky:#082f49;--warn-bg:#451a03;--warn-border:#f59e0b;--warn-text:#fde68a;--shadow:0 14px 28px rgba(0,0,0,.55),0 4px 16px rgba(0,0,0,.4)}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.6;transition:background .25s,color .25s;overflow-x:hidden}
+h1,h2,h3{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.12;letter-spacing:-.02em}
+a{color:inherit}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+header{position:sticky;top:0;z-index:10;backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 82%,transparent);border-bottom:1px solid var(--border)}
+.nav{display:flex;align-items:center;gap:14px;padding:14px 0}
+.logo{width:44px;height:44px;border-radius:12px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:26px;font-weight:700;font-family:ui-monospace,monospace;flex:none}
+.brand{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:700;font-size:20px;letter-spacing:.04em}
+.brand small{display:block;font-size:10px;letter-spacing:.28em;color:var(--accent-dark);font-weight:700}
+.nav nav{margin-left:auto;display:flex;gap:22px;align-items:center;font-size:15px;font-weight:600}
+.nav nav a{text-decoration:none;color:var(--muted)}
+.nav nav a:hover{color:var(--accent-dark)}
+.toggle{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:8px 16px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;min-height:44px;transition:transform .15s,border-color .15s}
+.toggle:hover{transform:translateY(-1px);border-color:var(--accent)}
+.toggle:focus-visible,.btn:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.hero{position:relative;padding:72px 0 64px;background:radial-gradient(720px 420px at 85% 0%,var(--mint),transparent 65%),radial-gradient(620px 400px at 0% 100%,var(--sky),transparent 65%)}
+.hero-grid{display:grid;grid-template-columns:1fr 1.05fr;gap:52px;align-items:center}
+.eyebrow{display:block;color:var(--accent-dark);font-weight:800;font-size:15px;margin-bottom:14px}
+h1{font-size:clamp(38px,5.2vw,60px);margin-bottom:18px}
+h1 .hl{color:var(--accent-dark)}
+.lede{font-size:19px;color:var(--muted);max-width:34em;margin-bottom:28px}
+.cta-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:10px;background:#0f766e;color:#fff;text-decoration:none;font-weight:800;font-size:17px;padding:15px 30px;border-radius:14px;min-height:54px;box-shadow:0 12px 28px rgba(13,148,136,.35);transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 18px 36px rgba(13,148,136,.42)}
+.btn:active{transform:translateY(0)}
+.btn-ghost{background:transparent;color:var(--accent-dark);border:2px solid var(--accent);box-shadow:none}
+.cta-note{font-size:14px;color:var(--muted);margin-top:14px}
+.shot{border-radius:20px;box-shadow:var(--shadow);border:1px solid var(--border);overflow:hidden;background:var(--surface)}
+.shot img{display:block;width:100%;height:auto}
+.shot figcaption{padding:12px 18px;font-size:14px;color:var(--muted);border-top:1px solid var(--border)}
+.disclaimer{background:var(--warn-bg);border:2px solid var(--warn-border);color:var(--warn-text);border-radius:16px;padding:20px 24px;font-size:16px;margin:0 auto}
+.disclaimer strong{font-size:17px}
+section{padding:72px 0}
+.sec-head{max-width:44em;margin-bottom:40px}
+.sec-head h2{font-size:clamp(30px,4vw,42px);margin-bottom:12px}
+.sec-head p{color:var(--muted);font-size:18px}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.feature{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:26px;transition:transform .18s,border-color .18s,box-shadow .18s}
+.feature:hover{transform:translateY(-4px);border-color:var(--accent)}
+.feature .ic{color:var(--accent-dark);font-size:22px;font-weight:800;font-family:ui-monospace,monospace;margin-right:10px}
+.feature h3{font-size:19px;margin-bottom:8px}
+.feature p{color:var(--muted);font-size:15px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;counter-reset:step}
+.step{padding:28px;background:var(--surface);border-radius:18px;border:1px solid var(--border)}
+.step::before{counter-increment:step;content:"0" counter(step);font-family:system-ui,sans-serif;font-weight:700;font-size:34px;color:var(--accent);display:block;margin-bottom:10px}
+.step h3{font-size:19px;margin-bottom:8px}
+.step p{color:var(--muted);font-size:15px}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.shots .wide{grid-column:1/-1}
+.download{background:linear-gradient(135deg,var(--mint),var(--sky));border-radius:24px;padding:52px 40px;text-align:center}
+html[data-theme="dark"] .download{background:linear-gradient(135deg,#042f2e,#082f49)}
+.download h2{font-size:clamp(28px,4vw,40px);margin-bottom:14px}
+.download p{color:var(--muted);font-size:18px;max-width:38em;margin:0 auto 28px}
+footer{border-top:1px solid var(--border);padding:36px 0 48px;color:var(--muted);font-size:14px}
+footer .wrap{display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between}
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .55s ease-out,transform .55s ease-out}
+.reveal.in{opacity:1;transform:none}
+@media(max-width:860px){.hero-grid{grid-template-columns:1fr}.features,.steps{grid-template-columns:1fr}.shots{grid-template-columns:1fr}.nav nav a{display:none}section{padding:52px 0}.hero{padding:48px 0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal{opacity:1;transform:none;transition:none}*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap nav">
+  <div class="logo" aria-hidden="true">₮</div>
+  <div class="brand">TETHERLAB<small>EDUCATIONAL USDT</small></div>
+  <nav aria-label="Page">
+    <a href="#features">Features</a><a href="#how">How it works</a><a href="#screenshots">Screenshots</a>
+    <button class="toggle" id="themeToggle" type="button" aria-pressed="false">☾ Dark</button>
+  </nav>
+</div></header>
+
+<main>
+<div class="hero"><div class="wrap hero-grid">
+  <div class="reveal in">
+    <span class="eyebrow">Windows software, educational only</span>
+    <h1>Learn how USDT transfers work – <span class="hl">without risking a cent.</span></h1>
+    <p class="lede">TETHERLAB is desktop software that walks you through TRC20, ERC20 and BEP20 transfers using fictional credits, so you understand networks, wallets and transactions before ever touching real crypto.</p>
+    <div class="cta-row">
+      <a class="btn" href="https://github.com/roventis/tetherlab/releases/latest">⬇ Download software</a>
+      <a class="btn btn-ghost" href="#features">See features</a>
+    </div>
+    <p class="cta-note">Free download for Windows 10/11 · Create your account inside the software · Auto-updates built in</p>
+  </div>
+  <figure class="shot reveal in">
+    <img id="heroShot" src="assets/software-login-white-v0.1.13.png" alt="TETHERLAB software login screen in white theme" width="1024" height="640">
+    <figcaption>The software: one clean login form, register link on the same page, dark/white toggle.</figcaption>
+  </figure>
+</div></div>
+
+<div class="wrap"><p class="disclaimer" role="note"><strong>Educational only – read this first:</strong> USDT and credits inside TETHERLAB are <strong>fictional, have no cash value, and are never redeemable</strong>. Nothing here is real USDT, nothing touches a blockchain with real funds, and TETHERLAB is <strong>not affiliated with Tether</strong>. Never enter a seed phrase or private key – the software never asks for one.</p></div>
+
+<section id="features"><div class="wrap">
+  <div class="sec-head reveal"><h2>What's inside the software</h2><p>Everything is built around learning the transfer flow safely, step by step.</p></div>
+  <div class="features">
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">₮</span>Fictional USDT transfers</h3><p>Run TRC20, ERC20 and BEP20 transfers locally with fictional values and see exactly how each network behaves.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">◎</span>Networks, clearly separated</h3><p>Testnet configuration is read-only and clearly separated from local fictional mode – the two never mix.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">▦</span>Wallet &amp; balance view</h3><p>See your fictional credit balance and account state in one overview, updated from the server.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">⇄</span>Transactions &amp; deposits</h3><p>Every transfer, deposit and credit movement is recorded with references you can review any time.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">◈</span>Payments</h3><p>Software access plans and payment status, handled server-side with verified records.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">♪</span>Notifications</h3><p>Announcements and account notifications arrive inside the software as they happen.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">☀</span>Dark &amp; white themes</h3><p>One tap switches the whole software between white and dark. Your choice is remembered.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">↻</span>Auto-update</h3><p>The software checks for new versions and updates itself – verified download, one click.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">▭</span>Compact fixed window</h3><p>A tidy 1024×640 window with rounded corners that stays exactly the size it should be.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">?</span>Docs &amp; support</h3><p>Built-in documentation and support pages explain every screen in plain language.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">⚿</span>No seed phrases, ever</h3><p>No seed phrases, no private keys, no counterfeit tokens. Your account is email + password only.</p></article>
+    <article class="feature reveal"><h3><span class="ic" aria-hidden="true">☁</span>Server account</h3><p>Your account lives on the TETHERLAB server, so your history follows your login.</p></article>
+  </div>
+</div></section>
+
+<section id="how" style="padding-top:0"><div class="wrap">
+  <div class="sec-head reveal"><h2>How it works</h2><p>Three steps, all inside the software. There is no sign-up on this website.</p></div>
+  <div class="steps">
+    <article class="step reveal"><h3>Download &amp; open</h3><p>Get the Windows software from the official GitHub release and open it – no installer wizard, one portable file.</p></article>
+    <article class="step reveal"><h3>Create your account in the software</h3><p>Register from the login page inside the app. New accounts start at zero credits.</p></article>
+    <article class="step reveal"><h3>Learn by doing</h3><p>Explore networks, run fictional transfers, and read your transaction history until the flow makes sense.</p></article>
+  </div>
+</div></section>
+
+<section id="screenshots" style="padding-top:0"><div class="wrap">
+  <div class="sec-head reveal"><h2>See it before you download</h2><p>Real screenshots of the current software.</p></div>
+  <div class="shots">
+    <figure class="shot reveal"><img src="assets/software-login-white-v0.1.13.png" alt="TETHERLAB login screen, white theme" loading="lazy" width="1024" height="640"><figcaption>Login – white theme</figcaption></figure>
+    <figure class="shot reveal"><img src="assets/software-login-dark-v0.1.13.png" alt="TETHERLAB login screen, dark theme" loading="lazy" width="1024" height="640"><figcaption>Login – dark theme</figcaption></figure>
+    <figure class="shot wide reveal"><img src="assets/software-overview-light-v0.1.12.png" alt="TETHERLAB overview screen showing account summary" loading="lazy" width="1024" height="640"><figcaption>Overview – your account at a glance</figcaption></figure>
+  </div>
+</div></section>
+
+<section style="padding-top:0"><div class="wrap"><div class="download reveal">
+  <h2>Ready to learn safely?</h2>
+  <p>Download TETHERLAB for Windows and create your account inside the software. Fictional credits only – never real, never redeemable.</p>
+  <a class="btn" href="https://github.com/roventis/tetherlab/releases/latest">⬇ Download software</a>
+  <p class="cta-note">Windows 10/11 · Unsigned build – Windows may show a SmartScreen prompt on first open</p>
+</div></div></section>
+</main>
+
+<footer><div class="wrap">
+  <span><strong>TETHERLAB</strong> – educational USDT software. Not affiliated with Tether. Credits are fictional, have no cash value, and are not redeemable.</span>
+  <span>Accounts are created and used in the software only.</span>
+</div></footer>
+
+<script>
+(function(){
+  var root=document.documentElement,btn=document.getElementById('themeToggle'),shot=document.getElementById('heroShot');
+  var saved=null;try{saved=localStorage.getItem('tetherlab-theme')}catch(e){}
+  function apply(t){root.dataset.theme=t;btn.textContent=t==='dark'?'☀ White':'☾ Dark';btn.setAttribute('aria-pressed',t==='dark');shot.src='assets/software-login-'+(t==='dark'?'dark':'white')+'-v0.1.13.png';shot.alt='TETHERLAB software login screen in '+t+' theme';try{localStorage.setItem('tetherlab-theme',t)}catch(e){}}
+  if(saved==='dark'||saved==='light')apply(saved);
+  btn.addEventListener('click',function(){apply(root.dataset.theme==='dark'?'light':'dark')});
+  if('IntersectionObserver' in window&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+    var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12});
+    document.querySelectorAll('.reveal:not(.in)').forEach(function(el){io.observe(el)});
+  }else{document.querySelectorAll('.reveal').forEach(function(el){el.classList.add('in')})}
+})();
+</script>
+</body>
+</html>

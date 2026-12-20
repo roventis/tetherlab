@@ -1,0 +1,30 @@
+[package]
+name = "tetherlab-native-renderer-prototype"
+version = "0.1.0"
+edition = "2021"
+description = "Phase 5A isolated Slint native-renderer feasibility prototype for TETHERLAB"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+arboard = { version = "3", default-features = false }
+png = "0.18"
+
+# rfd's native dialog backend is platform-specific: Win32 on Windows,
+# xdg-desktop-portal on Linux evidence builds. Neither is a browser.
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.17", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
