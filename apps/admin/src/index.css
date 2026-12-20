@@ -1,0 +1,12 @@
+@import "@tetherlab/design-system/styles.css";
+@source "./**/*.{ts,tsx}";
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}
