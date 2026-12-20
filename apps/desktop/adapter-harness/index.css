@@ -1,0 +1,3 @@
+@import "@tetherlab/design-system/styles.css";
+@source "./**/*.{ts,tsx}";
+@source "../src/design-adapter/**/*.{ts,tsx}";
