@@ -1,0 +1,16 @@
+# TETHERLAB PHP API — deploy this directory as /api/ in htdocs.
+RewriteEngine On
+# Never serve config, lock, database, tests or docs over HTTP.
+RewriteRule ^(config\.php|install\.lock|.*\.sqlite(-wal|-shm)?|schema\.sql|README\.md)$ - [F,L]
+RewriteRule ^(lib|tests)/ - [F,L]
+# Front controller: everything that is not a real file goes to index.php.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [QSA,L]
+# Security headers (mod_headers may be unavailable on some free hosts; the
+# PHP code sets the same headers itself, so this is defence in depth).
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options nosniff
+  Header always set X-Frame-Options DENY
+  Header always set Referrer-Policy no-referrer
+</IfModule>
+Options -Indexes
