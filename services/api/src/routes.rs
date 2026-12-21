@@ -33,7 +33,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::convert::Infallible;
@@ -811,6 +811,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/catalogue/products", get(list_products))
         .route("/networks", get(list_networks))
         .route("/announcements", get(list_announcements))
+        .route("/public/announcements", get(public_announcements))
         .route("/dashboard", get(dashboard))
         .route("/simulations", get(list_simulations).post(run_simulation))
         .route("/testnet/records", get(testnet_records))
@@ -2268,17 +2269,42 @@ async fn list_networks(State(state): State<Arc<AppState>>, headers: HeaderMap) -
     Ok(Json(json!({ "items": db.networks })))
 }
 
-async fn list_announcements(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
-    authenticate(&state, &headers).await?;
-    let db = state.store.read_db();
+/// Live = active and inside the schedule window (None bound = open).
+/// Window is [starts_at, ends_at): live at the start instant, expired
+/// at the end instant. Mirrors tl_announcement_is_live in the PHP API.
+fn announcement_is_live(a: &Announcement, at: DateTime<Utc>) -> bool {
+    a.active
+        && a.starts_at.map(|s| s <= at).unwrap_or(true)
+        && a.ends_at.map(|e| e > at).unwrap_or(true)
+}
+
+/// Live announcements, newest first (signed-in list + public banner).
+fn live_announcements(db: &Db, at: DateTime<Utc>) -> Vec<Announcement> {
     let mut items: Vec<Announcement> = db
         .announcements
         .iter()
-        .filter(|a| a.active)
+        .filter(|a| announcement_is_live(a, at))
         .cloned()
         .collect();
-    items.sort_by_key(|x| std::cmp::Reverse(x.created_at));
-    Ok(Json(json!({ "items": items })))
+    items.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    items
+}
+
+async fn list_announcements(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    authenticate(&state, &headers).await?;
+    let db = state.store.read_db();
+    Ok(Json(json!({ "items": live_announcements(&db, now()) })))
+}
+
+/// Public (no auth): live announcements for the landing banner. Same
+/// active + schedule-window filter as the signed-in list, newest first.
+async fn public_announcements(State(state): State<Arc<AppState>>) -> ApiResult {
+    let db = state.store.read_db();
+    Ok(Json(json!({ "items": live_announcements(&db, now()) })))
 }
 
 /* ---------------- dashboard ---------------- */
@@ -4630,6 +4656,46 @@ struct AnnouncementBody {
     title: Option<String>,
     body: Option<String>,
     active: Option<bool>,
+    /// Schedule bounds as ISO-8601 strings. The outer Option marks key
+    /// presence (absent = keep current / open on create; explicit null
+    /// = clear the bound), mirroring the PHP API. Value (not String) so
+    /// a wrong-typed bound is our 400, not a deserializer rejection.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    starts_at: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    ends_at: Option<Value>,
+}
+
+/// Wrap a present field in Some(..); absent fields stay None via default.
+/// (Plain Option<Option<T>> cannot tell absent from explicit null.)
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+/// Resolve one schedule bound from the request body against the stored
+/// value. Invalid timestamps are a 400, never silently dropped.
+fn parse_schedule_bound(
+    value: &Option<Value>,
+    key: &str,
+    current: Option<DateTime<Utc>>,
+) -> Result<Option<DateTime<Utc>>, ApiErr> {
+    let invalid = || {
+        bad(&format!(
+            "announcement {key} must be an ISO-8601 timestamp or null"
+        ))
+    };
+    match value {
+        None => Ok(current),
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) if raw.trim().is_empty() => Ok(None),
+        Some(Value::String(raw)) => DateTime::parse_from_rfc3339(raw.trim())
+            .map(|d| Some(d.with_timezone(&Utc)))
+            .map_err(|_| invalid()),
+        Some(_) => Err(invalid()),
+    }
 }
 
 fn validate_announcement(candidate: &Announcement) -> Result<(), ApiErr> {
@@ -4639,14 +4705,20 @@ fn validate_announcement(candidate: &Announcement) -> Result<(), ApiErr> {
     if candidate.body.trim().len() < 3 || candidate.body.len() > 5000 {
         return Err(bad("announcement body must be 3-5000 characters"));
     }
+    if let (Some(starts), Some(ends)) = (candidate.starts_at, candidate.ends_at) {
+        if ends <= starts {
+            return Err(bad("announcement ends_at must be after starts_at"));
+        }
+    }
     Ok(())
 }
 
 /// Store an announcement; fan out to every user's notification center
-/// only when it is active. An inactive (draft) announcement notifies nobody.
-fn insert_announcement(db: &mut Db, candidate: &Announcement) {
+/// only when it is live at `at`. A scheduled, expired or disabled
+/// announcement notifies nobody (it still shows when its window opens).
+fn insert_announcement(db: &mut Db, candidate: &Announcement, at: DateTime<Utc>) {
     db.announcements.push(candidate.clone());
-    if candidate.active {
+    if announcement_is_live(candidate, at) {
         let user_ids: Vec<String> = db.users.iter().map(|u| u.id.clone()).collect();
         for user_id in user_ids {
             db.notify(&user_id, &candidate.title, &candidate.body, "announcement");
@@ -4676,11 +4748,13 @@ async fn admin_create_announcement(
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default(),
             active: body.active.unwrap_or(true),
+            starts_at: parse_schedule_bound(&body.starts_at, "starts_at", None)?,
+            ends_at: parse_schedule_bound(&body.ends_at, "ends_at", None)?,
             created_at: now(),
             updated_at: now(),
         };
         validate_announcement(&candidate)?;
-        insert_announcement(db, &candidate);
+        insert_announcement(db, &candidate, now());
         db.audit(
             Some(&admin),
             "admin.announcement_create",
@@ -4719,6 +4793,10 @@ async fn admin_update_announcement(
         if let Some(active) = body.active {
             candidate.active = active;
         }
+        // Explicit null clears a bound; an absent key keeps the stored one.
+        candidate.starts_at =
+            parse_schedule_bound(&body.starts_at, "starts_at", candidate.starts_at)?;
+        candidate.ends_at = parse_schedule_bound(&body.ends_at, "ends_at", candidate.ends_at)?;
         validate_announcement(&candidate)?;
         candidate.updated_at = now();
         db.announcements[idx] = candidate.clone();
@@ -6349,6 +6427,8 @@ mod tests {
             title: "Hello".into(),
             body: "World".into(),
             active: true,
+            starts_at: None,
+            ends_at: None,
             created_at: now(),
             updated_at: now(),
         };
@@ -6951,14 +7031,121 @@ mod tests {
             title: "Hello".into(),
             body: "World".into(),
             active,
+            starts_at: None,
+            ends_at: None,
             created_at: now(),
             updated_at: now(),
         };
-        insert_announcement(&mut db, &announcement(false));
+        insert_announcement(&mut db, &announcement(false), now());
         assert_eq!(db.announcements.len(), 1);
         assert!(db.notifications.is_empty());
-        insert_announcement(&mut db, &announcement(true));
+        insert_announcement(&mut db, &announcement(true), now());
         assert_eq!(db.notifications.len(), 2);
+    }
+
+    #[test]
+    fn announcement_schedule_filtering_validation_and_notify() {
+        let at = DateTime::parse_from_rfc3339("2027-01-15T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let ts = |raw: &str| {
+            Some(
+                DateTime::parse_from_rfc3339(raw)
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )
+        };
+        let ann = |id: &str,
+                   active: bool,
+                   starts_at: Option<DateTime<Utc>>,
+                   ends_at: Option<DateTime<Utc>>,
+                   created_at: DateTime<Utc>| Announcement {
+            id: id.into(),
+            title: "Hello".into(),
+            body: "World".into(),
+            active,
+            starts_at,
+            ends_at,
+            created_at,
+            updated_at: created_at,
+        };
+        let mut db = Db::default();
+        db.users.push(actor("u1", Role::User));
+        // Open-ended, in-window, starting exactly now: live.
+        // Scheduled, expired, ending exactly now, disabled: not live.
+        db.announcements = vec![
+            ann("open", true, None, None, at - Duration::days(3)),
+            ann(
+                "window",
+                true,
+                ts("2027-01-01T00:00:00Z"),
+                ts("2027-02-01T00:00:00Z"),
+                at - Duration::days(1),
+            ),
+            ann("starts-now", true, Some(at), None, at - Duration::days(2)),
+            ann("scheduled", true, ts("2027-02-01T00:00:00Z"), None, at),
+            ann("expired", true, None, ts("2027-01-01T00:00:00Z"), at),
+            ann("ends-now", true, None, Some(at), at),
+            ann("disabled", false, None, None, at),
+        ];
+        // Public/user list: only live ones, newest first.
+        let live: Vec<String> = live_announcements(&db, at)
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        assert_eq!(live, vec!["window", "starts-now", "open"]);
+        // Validation: ends must be after starts when both are set.
+        let mut bad_window = ann(
+            "bad",
+            true,
+            ts("2027-02-01T00:00:00Z"),
+            ts("2027-02-01T00:00:00Z"),
+            at,
+        );
+        assert!(validate_announcement(&bad_window).is_err());
+        bad_window.ends_at = ts("2027-01-01T00:00:00Z");
+        assert!(validate_announcement(&bad_window).is_err());
+        bad_window.ends_at = ts("2027-03-01T00:00:00Z");
+        assert!(validate_announcement(&bad_window).is_ok());
+        // Body parsing: absent keeps, explicit null clears, ISO parses,
+        // garbage is rejected.
+        let absent: AnnouncementBody = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            parse_schedule_bound(&absent.starts_at, "starts_at", ts("2027-01-01T00:00:00Z"))
+                .unwrap(),
+            ts("2027-01-01T00:00:00Z")
+        );
+        let cleared: AnnouncementBody = serde_json::from_str(r#"{"starts_at":null}"#).unwrap();
+        assert_eq!(
+            parse_schedule_bound(&cleared.starts_at, "starts_at", ts("2027-01-01T00:00:00Z"))
+                .unwrap(),
+            None
+        );
+        let set: AnnouncementBody =
+            serde_json::from_str(r#"{"ends_at":"2027-02-01T00:00:00.000Z"}"#).unwrap();
+        assert_eq!(
+            parse_schedule_bound(&set.ends_at, "ends_at", None).unwrap(),
+            ts("2027-02-01T00:00:00Z")
+        );
+        let garbage: AnnouncementBody =
+            serde_json::from_str(r#"{"starts_at":"next week"}"#).unwrap();
+        assert!(parse_schedule_bound(&garbage.starts_at, "starts_at", None).is_err());
+        // Notify on create only when live now: scheduled/expired stay silent.
+        let mut notify_db = Db::default();
+        notify_db.users.push(actor("u1", Role::User));
+        insert_announcement(
+            &mut notify_db,
+            &ann("sched", true, ts("2027-02-01T00:00:00Z"), None, at),
+            at,
+        );
+        insert_announcement(
+            &mut notify_db,
+            &ann("exp", true, None, ts("2027-01-01T00:00:00Z"), at),
+            at,
+        );
+        assert!(notify_db.notifications.is_empty());
+        insert_announcement(&mut notify_db, &ann("live", true, None, None, at), at);
+        assert_eq!(notify_db.notifications.len(), 1);
     }
 
     #[test]

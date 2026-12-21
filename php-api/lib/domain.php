@@ -366,8 +366,19 @@ function tl_fmt_announcement(array $a): array {
     return [
         'id' => $a['id'], 'title' => $a['title'], 'body' => $a['body'],
         'active' => (bool)(int)$a['active'],
+        'starts_at' => isset($a['starts_at']) && $a['starts_at'] !== null ? tl_iso((int)$a['starts_at']) : null,
+        'ends_at' => isset($a['ends_at']) && $a['ends_at'] !== null ? tl_iso((int)$a['ends_at']) : null,
         'created_at' => tl_iso((int)$a['created_at']), 'updated_at' => tl_iso((int)$a['updated_at']),
     ];
+}
+/** Live = active and inside the schedule window (NULL bound = open).
+    Window is [starts_at, ends_at): live at the start instant, expired
+    at the end instant. Mirrors announcement_is_live in the Rust API. */
+function tl_announcement_is_live(array $a, int $now): bool {
+    if (!(bool)(int)$a['active']) return false;
+    if (isset($a['starts_at']) && $a['starts_at'] !== null && (int)$a['starts_at'] > $now) return false;
+    if (isset($a['ends_at']) && $a['ends_at'] !== null && (int)$a['ends_at'] <= $now) return false;
+    return true;
 }
 function tl_fmt_audit(array $a): array {
     return [

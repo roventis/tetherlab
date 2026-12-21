@@ -121,6 +121,7 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_append_only_payme
 const MIGRATION_5: &str = include_str!("../migrations/0005_credit_purchase.sql");
 const MIGRATION_6: &str = include_str!("../migrations/0006_user_ip_device_geo.sql");
 const MIGRATION_7: &str = include_str!("../migrations/0007_subscriptions_messages.sql");
+const MIGRATION_8: &str = include_str!("../migrations/0008_announcement_schedule.sql");
 
 fn migrations() -> Vec<(i64, &'static str, &'static str)> {
     vec![
@@ -131,6 +132,7 @@ fn migrations() -> Vec<(i64, &'static str, &'static str)> {
         (5, "credit_purchase", MIGRATION_5),
         (6, "user_ip_device_geo", MIGRATION_6),
         (7, "subscriptions_messages", MIGRATION_7),
+        (8, "announcement_schedule", MIGRATION_8),
     ]
 }
 
@@ -1148,7 +1150,7 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
         }
     }
     {
-        let mut stmt = conn.prepare("SELECT id,title,body,active,created_at,updated_at FROM announcements ORDER BY rowid").map_err(e)?;
+        let mut stmt = conn.prepare("SELECT id,title,body,active,starts_at,ends_at,created_at,updated_at FROM announcements ORDER BY rowid").map_err(e)?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -1156,8 +1158,10 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
                 ))
             })
             .map_err(e)?;
@@ -1168,8 +1172,10 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                 title: r.1,
                 body: r.2,
                 active: bool_col(r.3),
-                created_at: parse_ts(&r.4)?,
-                updated_at: parse_ts(&r.5)?,
+                starts_at: parse_ts_opt(r.4)?,
+                ends_at: parse_ts_opt(r.5)?,
+                created_at: parse_ts(&r.6)?,
+                updated_at: parse_ts(&r.7)?,
             });
         }
     }
@@ -1804,8 +1810,8 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         |a| a.id.clone(),
         false,
         |conn, a| {
-            conn.execute("INSERT INTO announcements(id,title,body,active,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET title=?2,body=?3,active=?4,created_at=?5,updated_at=?6",
-            params![a.id,a.title,a.body,a.active as i64,ts(a.created_at),ts(a.updated_at)]).map_err(e)?;
+            conn.execute("INSERT INTO announcements(id,title,body,active,starts_at,ends_at,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET title=?2,body=?3,active=?4,starts_at=?5,ends_at=?6,created_at=?7,updated_at=?8",
+            params![a.id,a.title,a.body,a.active as i64,ts_opt(a.starts_at),ts_opt(a.ends_at),ts(a.created_at),ts(a.updated_at)]).map_err(e)?;
             Ok(())
         },
         |conn, a| {
@@ -2060,7 +2066,8 @@ mod tests {
         let path = temp_db("migrate");
         let db = Database::open(&path).unwrap();
         let status = db.migration_status().unwrap();
-        assert_eq!(status.len(), 6);
+        assert_eq!(status.len(), 7);
+        assert_eq!(status[6].0, 8);
         assert_eq!(status[5].0, 7);
         assert_eq!(status[4].0, 6);
         assert_eq!(status[0].0, 1);
@@ -2205,6 +2212,56 @@ mod tests {
                 .unwrap();
             assert_eq!(n, 1, "{table}");
         }
+    }
+
+    #[test]
+    fn migration_8_announcement_schedule_and_roundtrip() {
+        // Pre-schedule announcements table: existing rows keep NULL
+        // (open-ended) bounds after the migration.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE announcements (id TEXT PRIMARY KEY, title TEXT, body TEXT,
+               active INTEGER, created_at TEXT, updated_at TEXT);
+             INSERT INTO announcements VALUES ('a1','Old','Body',1,
+               '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+        conn.execute_batch(MIGRATION_8).unwrap();
+        let bounds: (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT starts_at, ends_at FROM announcements WHERE id='a1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(bounds, (None, None));
+        drop(conn);
+        // Schedule bounds survive a store save/reload roundtrip.
+        let path = temp_db("announcement-schedule");
+        let starts = parse_ts("2027-01-01T00:00:00Z").unwrap();
+        let ends = parse_ts("2027-02-01T00:00:00Z").unwrap();
+        let store = crate::store::Store::load(path.clone());
+        store
+            .transact_persist(|db: &mut Db| -> Result<(), String> {
+                db.announcements.push(Announcement {
+                    id: "a-sched".into(),
+                    title: "Scheduled".into(),
+                    body: "Later".into(),
+                    active: true,
+                    starts_at: Some(starts),
+                    ends_at: Some(ends),
+                    created_at: now(),
+                    updated_at: now(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        let reopened = crate::store::Store::load(path);
+        let db = reopened.read_db();
+        assert_eq!(db.announcements.len(), 1);
+        assert_eq!(db.announcements[0].starts_at, Some(starts));
+        assert_eq!(db.announcements[0].ends_at, Some(ends));
     }
 
     #[test]

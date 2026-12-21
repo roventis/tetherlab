@@ -294,6 +294,10 @@ export interface Announcement {
   title: string;
   body: string;
   active: boolean;
+  /** Schedule window (ISO-8601); null = open-ended. Live when active
+   *  and starts_at <= now < ends_at. */
+  starts_at: string | null;
+  ends_at: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -1382,28 +1382,66 @@ export function AdminPayments() {
 
 /* ---------------- Content ---------------- */
 
+/** ISO timestamp -> value for <input type="datetime-local"> (local time). */
+function toLocalInput(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+/** datetime-local value -> ISO timestamp; empty clears the bound (null). */
+function fromLocalInput(value: string): string | null {
+  if (!value) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+function announcementStatus(a: Announcement): { label: string; tone: "accent" | "warning" | "danger" | "neutral" } {
+  if (!a.active) return { label: "Disabled", tone: "neutral" };
+  const now = Date.now();
+  if (a.starts_at && new Date(a.starts_at).getTime() > now) return { label: "Scheduled", tone: "warning" };
+  if (a.ends_at && new Date(a.ends_at).getTime() <= now) return { label: "Expired", tone: "danger" };
+  return { label: "Live", tone: "accent" };
+}
+
 export function AdminContent() {
   const { api, refreshTick, refresh } = useAdmin();
   const toast = useToast();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
   const [editing, setEditing] = useState<Announcement | null>(null);
   const [busy, setBusy] = useState(false);
   const { data, error, reload } = useAsync(() => api.adminAnnouncements(), [refreshTick]);
 
+  function resetForm() {
+    setTitle("");
+    setBody("");
+    setStartsAt("");
+    setEndsAt("");
+    setEditing(null);
+  }
+
   async function publish() {
+    const schedule = { starts_at: fromLocalInput(startsAt), ends_at: fromLocalInput(endsAt) };
+    if (schedule.starts_at && schedule.ends_at && schedule.ends_at <= schedule.starts_at) {
+      toast("error", "Publish failed", "Schedule end must be after schedule start.");
+      return;
+    }
     setBusy(true);
     try {
       if (editing) {
-        await api.adminUpdateAnnouncement(editing.id, { title: title.trim(), body: body.trim() });
+        await api.adminUpdateAnnouncement(editing.id, { title: title.trim(), body: body.trim(), ...schedule });
         toast("success", "Announcement updated");
       } else {
-        await api.adminCreateAnnouncement(title.trim(), body.trim());
-        toast("success", "Announcement published", "Delivered to every user's notification center.");
+        await api.adminCreateAnnouncement(title.trim(), body.trim(), schedule);
+        const liveNow = (!schedule.starts_at || new Date(schedule.starts_at).getTime() <= Date.now())
+          && (!schedule.ends_at || new Date(schedule.ends_at).getTime() > Date.now());
+        toast("success", liveNow ? "Announcement published" : "Announcement scheduled",
+          liveNow ? "Delivered to every user's notification center." : "It will appear when its schedule window opens.");
       }
-      setTitle("");
-      setBody("");
-      setEditing(null);
+      resetForm();
       refresh();
     } catch (e) {
       toast("error", "Publish failed", errorMessage(e));
@@ -1425,12 +1463,22 @@ export function AdminContent() {
             <Field label="Body">
               <Textarea aria-label="Announcement body" value={body} onChange={(e) => setBody(e.target.value)} />
             </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Schedule start" hint="Empty = live immediately.">
+                <Input type="datetime-local" aria-label="Announcement schedule start" value={startsAt}
+                  onChange={(e) => setStartsAt(e.target.value)} />
+              </Field>
+              <Field label="Schedule end" hint="Empty = no expiry.">
+                <Input type="datetime-local" aria-label="Announcement schedule end" value={endsAt}
+                  onChange={(e) => setEndsAt(e.target.value)} />
+              </Field>
+            </div>
             <div className="flex gap-2">
               <Button variant="primary" loading={busy} onClick={() => void publish()}>
                 <Megaphone size={15} /> {editing ? "Save changes" : "Publish announcement"}
               </Button>
               {editing && (
-                <Button onClick={() => { setEditing(null); setTitle(""); setBody(""); }}>Cancel</Button>
+                <Button onClick={resetForm}>Cancel</Button>
               )}
             </div>
           </div>
@@ -1446,8 +1494,19 @@ export function AdminContent() {
                   <span>
                     <span className="font-medium">{a.title}</span>
                     <span className="block max-w-sm truncate text-xs text-text-secondary">{a.body}</span>
+                    {(a.starts_at || a.ends_at) && (
+                      <span className="block text-xs text-text-secondary">
+                        {a.starts_at ? `From ${formatDate(a.starts_at)}` : "From now"}
+                        {" · "}
+                        {a.ends_at ? `until ${formatDate(a.ends_at)}` : "no expiry"}
+                      </span>
+                    )}
                   </span>
                 ) },
+                { key: "status", header: "Status", render: (a) => {
+                  const s = announcementStatus(a);
+                  return <Badge tone={s.tone}>{s.label}</Badge>;
+                } },
                 { key: "active", header: "Active", render: (a) => (
                   <Toggle label={`Announcement active: ${a.title}`} checked={a.active}
                     onChange={(v) => {
@@ -1460,7 +1519,7 @@ export function AdminContent() {
                 { key: "actions", header: "", render: (a) => (
                   <span className="flex gap-1.5">
                     <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`Edit announcement ${a.title}`}
-                      onClick={() => { setEditing(a); setTitle(a.title); setBody(a.body); }}>Edit</Button>
+                      onClick={() => { setEditing(a); setTitle(a.title); setBody(a.body); setStartsAt(toLocalInput(a.starts_at)); setEndsAt(toLocalInput(a.ends_at)); }}>Edit</Button>
                     <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Delete ${a.title}`} title={`Delete ${a.title}`}
                       onClick={() => {
                         api.adminDeleteAnnouncement(a.id)

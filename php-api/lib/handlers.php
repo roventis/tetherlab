@@ -421,8 +421,22 @@ function h_networks(): void {
 }
 function h_announcements(): void {
     tl_authenticate();
-    $rows = qAll(tl_db(), 'SELECT * FROM announcements WHERE active = 1 ORDER BY created_at DESC');
-    tl_json(['items' => array_map('tl_fmt_announcement', $rows)]);
+    tl_json(['items' => array_map('tl_fmt_announcement', tl_live_announcements())]);
+}
+/** Public (no auth): live announcements for the landing banner. Same
+    active + schedule-window filter as the signed-in list, newest first. */
+function h_public_announcements(): void {
+    tl_json(['items' => array_map('tl_fmt_announcement', tl_live_announcements())]);
+}
+function tl_live_announcements(): array {
+    tl_ensure_announcement_schema(tl_db(), tl_driver());
+    $now = tl_now();
+    return qAll(tl_db(),
+        'SELECT * FROM announcements
+          WHERE active = 1
+            AND (starts_at IS NULL OR starts_at <= ?)
+            AND (ends_at IS NULL OR ends_at > ?)
+          ORDER BY created_at DESC, updated_at DESC', [$now, $now]);
 }
 function h_dashboard(): void {
     $auth = tl_authenticate();

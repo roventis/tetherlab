@@ -112,7 +112,8 @@ function tl_schema_statements(string $driver): array {
         )$engine",
         "CREATE TABLE IF NOT EXISTS announcements (
             id $id PRIMARY KEY, title VARCHAR(200) NOT NULL, body $text NOT NULL,
-            active $int NOT NULL DEFAULT 1, created_at $int NOT NULL, updated_at $int NOT NULL
+            active $int NOT NULL DEFAULT 1, starts_at $int NULL, ends_at $int NULL,
+            created_at $int NOT NULL, updated_at $int NOT NULL
         )$engine",
         "CREATE TABLE IF NOT EXISTS invoices (
             id $id PRIMARY KEY, reference VARCHAR(40) NOT NULL UNIQUE, user_id VARCHAR(36) NOT NULL,
@@ -182,6 +183,7 @@ function tl_create_schema(PDO $pdo, string $driver): void {
     tl_ensure_credit_purchase_schema($pdo, $driver);
     tl_ensure_user_device_schema($pdo, $driver);
     tl_ensure_subscription_schema($pdo, $driver);
+    tl_ensure_announcement_schema($pdo, $driver);
 }
 
 /** Credit-purchase columns added after first release. Existing installs
@@ -389,5 +391,31 @@ function tl_ensure_subscription_schema(PDO $pdo, string $driver): void {
     tl_ensure_index($pdo, $driver, 'user_subscriptions', 'idx_user_subscriptions_status', 'status, expires_at');
     tl_ensure_index($pdo, $driver, 'messages', 'idx_messages_user', 'user_id, created_at');
     tl_ensure_index($pdo, $driver, 'plans', 'idx_plans_sort', 'active, sort_order');
+    $done = true;
+}
+
+/** Announcement schedule window (starts_at/ends_at, nullable epoch;
+    NULL = open-ended). Idempotent add-column migration for existing
+    installs (installer locked), called by the installer and lazily by
+    the announcement endpoints. Call BEFORE opening a transaction:
+    MySQL ALTER implicitly commits. */
+function tl_ensure_announcement_schema(PDO $pdo, string $driver): void {
+    static $done = false;
+    if ($done) return;
+    $int = $driver === 'mysql' ? 'BIGINT' : 'INTEGER';
+    $cols = ['starts_at' => "$int NULL", 'ends_at' => "$int NULL"];
+    $existing = tl_table_column_names($pdo, $driver, 'announcements');
+    foreach ($cols as $name => $def) {
+        if (in_array($name, $existing, true)) continue;
+        try {
+            $pdo->exec("ALTER TABLE announcements ADD COLUMN $name $def");
+        } catch (Throwable $e) {
+            if (!in_array($name, tl_table_column_names($pdo, $driver, 'announcements'), true)) {
+                error_log('tetherlab php-api: announcement schedule migration failed: ' . $e->getMessage());
+                throw new ApiError(503, 'migration_failed',
+                    'announcement storage is not ready; contact the administrator');
+            }
+        }
+    }
     $done = true;
 }

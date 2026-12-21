@@ -453,6 +453,8 @@ mod tests {
                 title: "T".into(),
                 body: "B".into(),
                 active: true,
+                starts_at: None,
+                ends_at: None,
                 created_at: now(),
                 updated_at: now(),
             });

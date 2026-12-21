@@ -706,6 +706,14 @@ export class TetherLabApi {
   dashboard = (range: "daily" | "weekly" | "monthly" = "daily") =>
     this.request<DashboardStats>("GET", `/dashboard${qs({ range })}`);
   announcements = () => this.request<{ items: Announcement[] }>("GET", "/announcements");
+  /** Public, no auth: live announcements only (landing banner). */
+  publicAnnouncements = () =>
+    this.requestWithOptions<{ items: Announcement[] }>(
+      "GET",
+      "/public/announcements",
+      undefined,
+      { anonymous: true, skipAuthRetry: true },
+    );
 
   runSimulation = (product_id: string, idempotencyKey: string) =>
     this.request<{ run: SimulationRun; wallet: Wallet }>("POST", "/simulations", { product_id }, idempotencyKey);
@@ -827,8 +835,16 @@ export class TetherLabApi {
   adminUpdateSettings = (body: Partial<SystemSettings>) =>
     this.request<{ settings: SystemSettings }>("PATCH", "/admin/settings", body);
   adminAnnouncements = () => this.request<{ items: Announcement[] }>("GET", "/admin/announcements");
-  adminCreateAnnouncement = (title: string, body: string) =>
-    this.request<{ announcement: Announcement }>("POST", "/admin/announcements", { title, body });
+  adminCreateAnnouncement = (
+    title: string,
+    body: string,
+    schedule?: { starts_at: string | null; ends_at: string | null },
+  ) =>
+    this.request<{ announcement: Announcement }>("POST", "/admin/announcements", {
+      title,
+      body,
+      ...(schedule ?? {}),
+    });
   adminUpdateAnnouncement = (id: string, body: Partial<Announcement>) =>
     this.request<{ announcement: Announcement }>("PATCH", `/admin/announcements/${id}`, body);
   adminDeleteAnnouncement = (id: string) => this.request<{ ok: boolean }>("DELETE", `/admin/announcements/${id}`);

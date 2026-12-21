@@ -56,6 +56,7 @@ $routes = [
     ['GET',    '/catalogue/products', 'h_products'],
     ['GET',    '/networks', 'h_networks'],
     ['GET',    '/announcements', 'h_announcements'],
+    ['GET',    '/public/announcements', 'h_public_announcements'],
     ['GET',    '/dashboard', 'h_dashboard'],
     ['GET',    '/simulations', 'h_simulations'],
     ['POST',   '/simulations', 'h_run_simulation'],

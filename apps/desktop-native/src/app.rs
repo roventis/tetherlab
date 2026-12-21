@@ -75,6 +75,8 @@ pub struct State {
     pub loaded_routes: std::collections::HashSet<String>,
     pub last_event_refresh: Option<std::time::Instant>,
     pub credit_screenshot: Option<std::path::PathBuf>,
+    pub seen_announcement_id: Option<String>,
+    pub settings_banner: String,
 }
 
 impl State {
@@ -138,6 +140,8 @@ impl State {
             loaded_routes: std::collections::HashSet::new(),
             last_event_refresh: None,
             credit_screenshot: None,
+            seen_announcement_id: None,
+            settings_banner: String::new(),
         }
     }
     fn flags(&self) -> FeatureFlags {
@@ -285,11 +289,14 @@ pub fn toast(app: &AppWindow, kind: &str, title: &str, body: &str) {
 
 fn apply_config(app: &AppWindow) {
     let st = state();
-    let guard = st.lock().unwrap();
-    if let Some(config) = &guard.config {
+    let mut guard = st.lock().unwrap();
+    if let Some(config) = guard.config.clone() {
         app.set_app_name(config.settings.app_name.clone().into());
         app.set_version(config.settings.version.clone().into());
-        app.set_banner(config.settings.announcement_banner.clone().into());
+        guard.settings_banner = config.settings.announcement_banner.clone();
+        if guard.seen_announcement_id.is_none() {
+            app.set_banner(config.settings.announcement_banner.clone().into());
+        }
         app.set_maintenance(
             if config.settings.maintenance_mode {
                 config.settings.maintenance_message.clone()
@@ -1403,8 +1410,8 @@ fn start_realtime(app: &AppWindow) {
     });
     let st = state();
     let mut guard = st.lock().unwrap();
-    let msg_api = msg_api0;
-    let msg_weak = msg_weak0;
+    let msg_api = msg_api0.clone();
+    let msg_weak = msg_weak0.clone();
     let msg_poll = runtime().spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
@@ -1417,9 +1424,50 @@ fn start_realtime(app: &AppWindow) {
             }
         }
     });
+    // Live announcements (v0.1.22): poll every 60s; latest live
+    // announcement becomes the top banner, a NEW one also toasts.
+    // Server filters active + schedule window; notifications are
+    // created server-side on publish.
+    let ann_api = msg_api0.clone();
+    let ann_weak = msg_weak0.clone();
+    let ann_poll = runtime().spawn(async move {
+        loop {
+            if !ann_api.has_session() { break; }
+            if let Ok(items) = ann_api.announcements().await {
+                let _ = ann_weak.upgrade_in_event_loop(move |app| {
+                    let latest = items.items.first().cloned();
+                    let (is_new, fallback) = {
+                        let st = state();
+                        let mut guard = st.lock().unwrap();
+                        let is_new = match (&guard.seen_announcement_id, &latest) {
+                            (Some(prev), Some(a)) => prev != &a.id,
+                            _ => false,
+                        };
+                        guard.seen_announcement_id = latest.as_ref().map(|a| a.id.clone());
+                        (is_new, guard.settings_banner.clone())
+                    };
+                    match &latest {
+                        Some(a) => {
+                            app.set_banner(format!("{} — {}", a.title, a.body).into());
+                            if is_new {
+                                toast(&app, "info", &a.title, &a.body);
+                            }
+                        }
+                        None => app.set_banner(fallback.into()),
+                    }
+                    let rows: Vec<RowData> = items.items.iter().map(|a| {
+                        row(&a.id, &a.title, &a.body, "", "", "", &format_date(&a.created_at), "", false, 0.0)
+                    }).collect();
+                    app.set_announcement_rows(model(rows));
+                });
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
     guard.tasks.push(sse.abort_handle());
     guard.tasks.push(health.abort_handle());
     guard.tasks.push(msg_poll.abort_handle());
+    guard.tasks.push(ann_poll.abort_handle());
 }
 fn stop_realtime() {
     let st = state();
@@ -1973,7 +2021,6 @@ fn navigate(app: &AppWindow, route: &str) {
         "notfound"
     };
     state().lock().unwrap().route = route.to_owned();
-    app.set_mobile_open(false);
     load_route(app);
 }
 

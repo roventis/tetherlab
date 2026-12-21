@@ -600,6 +600,29 @@ function h_admin_update_settings(): void {
 function tl_validate_announcement(array $a): void {
     if (strlen(trim($a['title'])) < 3 || strlen($a['title']) > 200) throw errBad('announcement title must be 3-200 characters');
     if (strlen(trim($a['body'])) < 3 || strlen($a['body']) > 5000) throw errBad('announcement body must be 3-5000 characters');
+    $starts = $a['starts_at'] ?? null;
+    $ends = $a['ends_at'] ?? null;
+    if ($starts !== null && $ends !== null && (int)$ends <= (int)$starts) {
+        throw errBad('announcement ends_at must be after starts_at');
+    }
+}
+/** Schedule bound from a request body: absent key => keep $current
+    (null on create); explicit null/'' => clear; ISO-8601 string with a
+    timezone designator (the tl_iso output format) => epoch. Anything
+    else is a 400, mirroring the Rust API. */
+function tl_announcement_schedule_bound(array $body, string $key, mixed $current): ?int {
+    if (!array_key_exists($key, $body)) {
+        return $current === null ? null : (int)$current;
+    }
+    $value = $body[$key];
+    if ($value === null || $value === '') return null;
+    if (!is_string($value)
+        || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/', trim($value))) {
+        throw errBad("announcement $key must be an ISO-8601 timestamp or null");
+    }
+    $epoch = strtotime(trim($value));
+    if ($epoch === false) throw errBad("announcement $key must be an ISO-8601 timestamp or null");
+    return $epoch;
 }
 function h_admin_notify_users(): void {
     $auth = tl_require_admin();
@@ -627,12 +650,14 @@ function h_admin_notify_users(): void {
 }
 function h_admin_announcements(): void {
     tl_require_admin();
+    tl_ensure_announcement_schema(tl_db(), tl_driver());
     $rows = qAll(tl_db(), 'SELECT * FROM announcements ORDER BY created_at DESC');
     tl_json(['items' => array_map('tl_fmt_announcement', $rows)]);
 }
 function h_admin_create_announcement(): void {
     $auth = tl_require_admin();
     tl_admin_rate($auth['user']);
+    tl_ensure_announcement_schema(tl_db(), tl_driver());
     $body = tl_body();
     $announcement = tl_tx(function (PDO $pdo) use ($auth, $body) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
@@ -641,12 +666,17 @@ function h_admin_create_announcement(): void {
             'id' => tl_uuid(), 'title' => trim((string)($body['title'] ?? '')),
             'body' => trim((string)($body['body'] ?? '')),
             'active' => !isset($body['active']) || $body['active'] ? 1 : 0,
+            'starts_at' => tl_announcement_schedule_bound($body, 'starts_at', null),
+            'ends_at' => tl_announcement_schedule_bound($body, 'ends_at', null),
             'created_at' => $now, 'updated_at' => $now,
         ];
         tl_validate_announcement($candidate);
-        qExec($pdo, 'INSERT INTO announcements (id, title, body, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [$candidate['id'], $candidate['title'], $candidate['body'], $candidate['active'], $now, $now]);
-        if ($candidate['active']) {
+        qExec($pdo, 'INSERT INTO announcements (id, title, body, active, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$candidate['id'], $candidate['title'], $candidate['body'], $candidate['active'],
+             $candidate['starts_at'], $candidate['ends_at'], $now, $now]);
+        // Notify only when live right now; a scheduled/expired/disabled
+        // announcement notifies nobody (it still shows when its window opens).
+        if (tl_announcement_is_live($candidate, $now)) {
             foreach (qAll($pdo, 'SELECT id FROM users') as $u) {
                 tl_notify($pdo, $u['id'], $candidate['title'], $candidate['body'], 'announcement');
             }
@@ -659,6 +689,7 @@ function h_admin_create_announcement(): void {
 function h_admin_update_announcement(string $id): void {
     $auth = tl_require_admin();
     tl_admin_rate($auth['user']);
+    tl_ensure_announcement_schema(tl_db(), tl_driver());
     $body = tl_body();
     $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
@@ -667,10 +698,14 @@ function h_admin_update_announcement(string $id): void {
         if (isset($body['title'])) $candidate['title'] = trim((string)$body['title']);
         if (isset($body['body'])) $candidate['body'] = trim((string)$body['body']);
         if (isset($body['active'])) $candidate['active'] = $body['active'] ? 1 : 0;
+        // Explicit null clears a bound; an absent key keeps the stored one.
+        $candidate['starts_at'] = tl_announcement_schedule_bound($body, 'starts_at', $candidate['starts_at'] ?? null);
+        $candidate['ends_at'] = tl_announcement_schedule_bound($body, 'ends_at', $candidate['ends_at'] ?? null);
         tl_validate_announcement($candidate);
         $candidate['updated_at'] = tl_now();
-        qExec($pdo, 'UPDATE announcements SET title = ?, body = ?, active = ?, updated_at = ? WHERE id = ?',
-            [$candidate['title'], $candidate['body'], $candidate['active'], $candidate['updated_at'], $id]);
+        qExec($pdo, 'UPDATE announcements SET title = ?, body = ?, active = ?, starts_at = ?, ends_at = ?, updated_at = ? WHERE id = ?',
+            [$candidate['title'], $candidate['body'], $candidate['active'],
+             $candidate['starts_at'], $candidate['ends_at'], $candidate['updated_at'], $id]);
         tl_audit($pdo, $admin, 'admin.announcement_update', 'announcement', $id, $candidate['title']);
         return $candidate;
     });

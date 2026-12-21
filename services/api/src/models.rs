@@ -581,6 +581,12 @@ pub struct Announcement {
     pub title: String,
     pub body: String,
     pub active: bool,
+    /// Schedule window; None = open-ended. Live when active and
+    /// starts_at <= now < ends_at (see announcement_is_live).
+    #[serde(default)]
+    pub starts_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub ends_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

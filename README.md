@@ -13,10 +13,16 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
-> **v0.1.22 (2026-12-21):** Admin Products search internal error fixed
-> (PHP LIKE escape broke on live MySQL; now portable `ESCAPE '!'`, all
-> searches fixed, Rust parity). Deploy `tetherlab-api-v0.1.22.zip` to
-> `/htdocs/api` (static unchanged). Tests: PHP 302/302, Rust API 81/81.
+> **v0.1.22 (2026-12-21):** Software: permanent left icon-only rail
+> (symbols only), bottom arrow expands/slides to show names, collapse
+> back; hamburger removed from header; Deposit History removed from
+> rail; Overview Network breakdown + Recent runs removed; Transactions
+> page only two options (left Deposit history, right USDT history);
+> live announcements polling banner/toast. Admin/website: live
+> announcements create/edit/enable/disable/schedule (start/end),
+> public endpoint, landing banner when active. Admin Products search
+> internal error fixed (portable `ESCAPE '!'`). Tests: PHP 327/327,
+> Rust API 83/83, native first-click PASS.
 
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![Slint](https://img.shields.io/badge/Slint-1.19.1-blue)](https://slint.dev/)
@@ -56,6 +62,7 @@ yet — admin must set it in admin Settings before credit purchases work).
 | --- |
 | ![Website landing page](docs/screenshots/website-landing-v0.1.21.png) |
 
+| ![Rail collapsed, dark](docs/screenshots/software-rail-collapsed-dark-v0.1.22.png) | ![Rail expanded, white](docs/screenshots/software-rail-expanded-white-v0.1.22.png) |
 | ![Software USDT compact, dark](docs/screenshots/software-usdt-dark-v0.1.20.png) | ![Software Subscription, dark](docs/screenshots/software-subscription-dark-v0.1.20.png) |
 | ![Software Messages, dark](docs/screenshots/software-messages-dark-v0.1.20.png) | ![Drawer under header, no Networks](docs/screenshots/software-drawer-dark-v0.1.20.png) |
 

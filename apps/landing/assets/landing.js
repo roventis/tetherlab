@@ -17,6 +17,34 @@ btn.addEventListener('click',function(){apply(root.dataset.theme==='dark'?'light
   document.addEventListener(ev,function(e){e.preventDefault()});
 });
 document.querySelectorAll('img').forEach(function(im){im.draggable=false});
+
+/* live announcement banner: same-origin public endpoint, only when an
+   active in-window announcement exists. Text via textContent (never
+   innerHTML) so admin content cannot inject markup. Silent on error. */
+(function(){
+  var box=document.getElementById('announcement');
+  if(!box||!window.fetch)return;
+  fetch('/api/public/announcements',{headers:{'Accept':'application/json'}})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(data){
+      var item=data&&data.items&&data.items[0];
+      if(!item||typeof item.title!=='string'||typeof item.body!=='string'||!item.title||!item.body)return;
+      var text=document.createElement('p');
+      var title=document.createElement('strong');title.textContent=item.title;
+      text.appendChild(title);
+      text.appendChild(document.createTextNode(' — '+item.body));
+      var close=document.createElement('button');
+      close.type='button';close.className='announcement-close';
+      close.setAttribute('aria-label','Dismiss announcement');
+      close.textContent='\u00d7';
+      close.addEventListener('click',function(){
+        box.hidden=true;document.body.classList.remove('has-announcement');
+      });
+      box.appendChild(text);box.appendChild(close);
+      box.hidden=false;document.body.classList.add('has-announcement');
+    })
+    .catch(function(){});
+})();
 var mt=document.getElementById('mtrack');if(mt)mt.innerHTML+=mt.innerHTML;
 
 /* scroll reveal + progress (rAF-throttled) */

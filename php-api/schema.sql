@@ -124,9 +124,13 @@ CREATE TABLE IF NOT EXISTS notifications (
             created_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- starts_at/ends_at: nullable epoch schedule window (NULL = open-ended).
+-- Existing installs get these columns from the idempotent migration in
+-- lib/schema.php (tl_ensure_announcement_schema), no manual ALTER needed.
 CREATE TABLE IF NOT EXISTS announcements (
             id VARCHAR(36) NOT NULL PRIMARY KEY, title VARCHAR(200) NOT NULL, body TEXT NOT NULL,
-            active BIGINT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+            active BIGINT NOT NULL DEFAULT 1, starts_at BIGINT NULL, ends_at BIGINT NULL,
+            created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS invoices (

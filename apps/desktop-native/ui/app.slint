@@ -685,6 +685,7 @@ component NavItem inherits Rectangle {
     in property <bool> in-modal: false;
     in property <bool> selected;
     in property <bool> compact: false;
+    in property <bool> show-label: true;
     out property <bool> has-focus: fs.has-focus;
     callback clicked;
     public function focus-control() { fs.focus(); }
@@ -717,7 +718,7 @@ component NavItem inherits Rectangle {
             background: selected ? (Theme.dark ? #14b8a62e : #0d94881f) : transparent;
             Image { source: icon; width: compact ? 17px : 18px; height: compact ? 17px : 18px; x: compact ? 4.5px : 6px; y: compact ? 4.5px : 6px; colorize: selected ? Theme.accent : Theme.secondary; }
         }
-        Text {
+        if show-label: Text {
             text: label;
             color: selected ? Theme.text : Theme.secondary;
             font-family: "Plus Jakarta Sans";
@@ -1124,10 +1125,6 @@ export component AppWindow inherits Window {
         if (drawer-open) { FocusState.invoker-id = FocusState.last-focused-id; }
         else { FocusState.restore-target-id = FocusState.invoker-id; FocusState.restore-seq += 1; }
     }
-    changed mobile-open => {
-        if (mobile-open) { FocusState.invoker-id = FocusState.last-focused-id; }
-        else { FocusState.restore-target-id = FocusState.invoker-id; FocusState.restore-seq += 1; }
-    }
 
     forward-focus: root-scope;
     root-scope := FocusScope {
@@ -1145,19 +1142,18 @@ export component AppWindow inherits Window {
                 if (root.confirm-open) { if (!root.confirm-busy) { root.confirm-open = false; } return accept; }
                 if (root.credit-open) { if (!root.credit-busy) { root.credit-open = false; } return accept; }
                 if (root.drawer-open) { root.drawer-open = false; return accept; }
-                if (root.mobile-open) { root.mobile-open = false; return accept; }
                 return reject;
             }
             if ((event.modifiers.control || event.modifiers.meta) && (event.text == "k" || event.text == "K")) {
                 if (root.palette-open) { root.palette-open = false; return accept; }
-                if (FocusState.text-editing-id != "" || root.confirm-open || root.credit-open || root.drawer-open || root.mobile-open) {
+                if (FocusState.text-editing-id != "" || root.confirm-open || root.credit-open || root.drawer-open) {
                     return reject;
                 }
                 root.action("palette", "");
                 return accept;
             }
             if (event.modifiers.control || event.modifiers.meta) {
-                if (FocusState.text-editing-id != "" || root.palette-open || root.confirm-open || root.credit-open || root.drawer-open || root.mobile-open) {
+                if (FocusState.text-editing-id != "" || root.palette-open || root.confirm-open || root.credit-open || root.drawer-open) {
                     return reject;
                 }
                 if (event.text == "1") { root.action("navigate", "overview"); return accept; }
@@ -1409,7 +1405,6 @@ export component AppWindow inherits Window {
                         padding-left: 18px;
                         padding-right: 6px;
                         spacing: 10px;
-                        if root.width < 1100px: IconButton { label: root.mobile-open ? "Close navigation" : "Open navigation"; focus-id: "header-open-navigation"; glyph: "☰"; clicked => { root.mobile-open = !root.mobile-open; } }
                         FocusableRow {
                             width: 210px;
                             a11y-label: root.app-name + " overview";
@@ -1460,47 +1455,36 @@ export component AppWindow inherits Window {
 
                 HorizontalLayout {
                     vertical-stretch: 1;
-                    if root.width >= 1100px: Rectangle {
-                        width: 262px;
-                        background: Theme.background;
+                    // Permanent left rail (v0.1.22): icon-only symbols;
+                    // bottom arrow expands/slides to show names, collapse back.
+                    // mobile-open = rail expanded (name kept for evidence hooks).
+                    Rectangle {
+                        width: root.mobile-open ? 216px : 64px;
+                        animate width { duration: 260ms; easing: ease-out; }
+                        background: Theme.surface;
                         accessible-role: AccessibleRole.navigation;
                         accessible-label: "Primary navigation";
+                        Rectangle { x: parent.width - 1px; width: 1px; height: parent.height; background: Theme.border; }
                         VerticalLayout {
-                            padding: 16px;
-                            spacing: 12px;
-                            Card {
-                                VerticalLayout {
-                                    padding: 8px;
-                                    spacing: 2px;
-                                    NavItem { label: "Overview"; focus-id: "sidebar-nav-overview"; icon: @image-url("icons/overview.svg"); selected: root.route == "overview"; clicked => { root.action("navigate", "overview"); } }
-                                    NavItem { label: "USDT"; focus-id: "sidebar-nav-usdt-demo"; icon: @image-url("icons/usdt.svg"); selected: root.route == "simulator"; clicked => { root.action("navigate", "simulator"); } }
-                                    NavItem { label: "Wallet"; focus-id: "sidebar-nav-wallet"; icon: @image-url("icons/wallet.svg"); selected: root.route == "wallet"; clicked => { root.action("navigate", "wallet"); } }
-                                    NavItem { label: "Subscription"; focus-id: "sidebar-nav-subscription"; icon: @image-url("icons/subscription.svg"); selected: root.route == "subscription"; clicked => { root.action("navigate", "subscription"); } }
-                                    NavItem { label: "Transactions"; focus-id: "sidebar-nav-transactions"; icon: @image-url("icons/transactions.svg"); selected: root.route == "transactions" || root.route == "deposits"; clicked => { root.action("navigate", "transactions"); } }
-                                    NavItem { label: "Deposit History"; focus-id: "sidebar-nav-deposit-history"; icon: @image-url("icons/deposits.svg"); selected: root.route == "deposits"; clicked => { root.action("navigate", "deposits"); } }
-                                    NavItem { label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications"; focus-id: "sidebar-nav-notifications"; icon: @image-url("icons/notifications.svg"); selected: root.route == "notifications"; clicked => { root.action("navigate", "notifications"); } }
-                                    NavItem { label: "Settings"; focus-id: "sidebar-nav-settings"; icon: @image-url("icons/settings.svg"); selected: root.route == "settings"; clicked => { root.action("navigate", "settings"); } }
-                                    NavItem { label: "Help and Support"; focus-id: "sidebar-nav-help-and-support"; icon: @image-url("icons/support.svg"); selected: root.route == "support"; clicked => { root.action("navigate", "support"); } }
-                                }
-                            }
-                            Card {
-                                VerticalLayout {
-                                    padding: 14px;
-                                    spacing: 7px;
-                                    TText { text: root.user-name; font-weight: 600; }
-                                    Muted { text: root.user-email; font-size: 12px; }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        alignment: start;
-                                        Badge { label: root.user-status; tone: "accent"; }
-                                        Badge { label: root.user-tier; }
-                                        if root.unread > 0: Badge { label: root.unread + " unread"; tone: "warning"; }
-                                    }
-                                    TButton { label: "Sign out"; variant: "ghost"; clicked => { root.action("logout", ""); } }
-                                }
-                            }
+                            padding: 10px;
+                            spacing: 4px;
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Overview"; focus-id: "rail-nav-overview"; icon: @image-url("icons/overview.svg"); selected: root.route == "overview"; clicked => { root.action("navigate", "overview"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "USDT"; focus-id: "rail-nav-usdt"; icon: @image-url("icons/usdt.svg"); selected: root.route == "simulator"; clicked => { root.action("navigate", "simulator"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Wallet"; focus-id: "rail-nav-wallet"; icon: @image-url("icons/wallet.svg"); selected: root.route == "wallet"; clicked => { root.action("navigate", "wallet"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Subscription"; focus-id: "rail-nav-subscription"; icon: @image-url("icons/subscription.svg"); selected: root.route == "subscription"; clicked => { root.action("navigate", "subscription"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Transactions"; focus-id: "rail-nav-transactions"; icon: @image-url("icons/transactions.svg"); selected: root.route == "transactions" || root.route == "deposits"; clicked => { root.action("navigate", "transactions"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications"; focus-id: "rail-nav-notifications"; icon: @image-url("icons/notifications.svg"); selected: root.route == "notifications"; clicked => { root.action("navigate", "notifications"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Settings"; focus-id: "rail-nav-settings"; icon: @image-url("icons/settings.svg"); selected: root.route == "settings"; clicked => { root.action("navigate", "settings"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Help and Support"; focus-id: "rail-nav-support"; icon: @image-url("icons/support.svg"); selected: root.route == "support"; clicked => { root.action("navigate", "support"); } }
                             Rectangle { vertical-stretch: 1; }
-                            AboutSlint { }
+                            if root.mobile-open: VerticalLayout {
+                                spacing: 3px;
+                                TText { text: root.user-name; font-weight: 600; font-size: 13px; }
+                                Muted { text: root.user-email; font-size: 11px; }
+                                Muted { text: root.connected ? "Connected to server" : "Offline"; font-size: 11px; }
+                            }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Sign out"; focus-id: "rail-signout"; icon: @image-url("icons/logout.svg"); selected: false; clicked => { root.action("logout", ""); } }
+                            IconButton { label: root.mobile-open ? "Collapse navigation" : "Expand navigation"; focus-id: "rail-expand-toggle"; glyph: root.mobile-open ? "‹" : "›"; clicked => { root.mobile-open = !root.mobile-open; } }
                         }
                     }
 
@@ -1585,64 +1569,6 @@ export component AppWindow inherits Window {
                                                 }
                                                 Muted { text: row.title; font-size: 10px; horizontal-alignment: center; }
                                                 Muted { text: row.value; font-size: 10px; horizontal-alignment: center; }
-                                            }
-                                        }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    spacing: 16px;
-                                    alignment: start;
-                                    Card {
-                                        horizontal-stretch: 1;
-                                        VerticalLayout {
-                                            padding: 20px;
-                                            spacing: 12px;
-                                            CardTitle { text: "Network breakdown"; }
-                                            Muted { text: "Volume by network"; }
-                                            for row in root.breakdown-rows: VerticalLayout {
-                                                spacing: 6px;
-                                                HorizontalLayout {
-                                                    spacing: 8px;
-                                                    Badge { label: row.badge; tone: "accent"; }
-                                                    Muted { text: row.subtitle; vertical-alignment: center; }
-                                                }
-                                                Rectangle {
-                                                    height: 8px; border-radius: 4px; background: Theme.elevated;
-                                                    Rectangle { width: parent.width * row.fraction; height: parent.height; border-radius: 4px; background: @linear-gradient(90deg, #0d9488 0%, #2dd4bf 100%); animate width { duration: 650ms; easing: ease-out; } }
-                                                }
-                                            }
-                                            TButton { label: "View testnet configuration"; clicked => { root.action("navigate", "networks"); } }
-                                        }
-                                    }
-                                    Card {
-                                        horizontal-stretch: 2;
-                                        VerticalLayout {
-                                            padding: 20px;
-                                            spacing: 10px;
-                                            HorizontalLayout {
-                                                VerticalLayout {
-                                                    horizontal-stretch: 1;
-                                                    spacing: 4px;
-                                                    CardTitle { text: "Recent runs"; }
-                                                    Muted { text: "Local records — references are not transaction hashes"; }
-                                                }
-                                                TButton { label: "View all"; variant: "ghost"; clicked => { root.action("navigate", "transactions"); } }
-                                            }
-                                            if root.recent-rows.length == 0: EmptyState { title: "No runs yet"; body: "Run your first package from the USDT page."; }
-                                            for row in root.recent-rows: FocusableRow {
-                                                min-height: 48px;
-                                                a11y-label: row.title + ", " + row.value + ", " + row.meta + ", " + row.detail;
-                                                focus-id: "recent-demo-" + row.id;
-                                                activated => { root.action("simulation", row.id); }
-                                                HorizontalLayout {
-                                                    padding: 8px;
-                                                    spacing: 10px;
-                                                    TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 150px; vertical-alignment: center; }
-                                                    Badge { label: row.badge; tone: "accent"; }
-                                                    TText { text: row.value; horizontal-stretch: 1; vertical-alignment: center; }
-                                                    Badge { label: row.meta; }
-                                                    Muted { text: row.detail; vertical-alignment: center; }
-                                                }
                                             }
                                         }
                                     }
@@ -2023,6 +1949,11 @@ export component AppWindow inherits Window {
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;
+                                    Chip { label: "Deposit history"; focus-id: "tx-tab-deposits"; selected: false; clicked => { root.action("navigate", "deposits"); } }
+                                    Chip { label: "USDT history"; focus-id: "tx-tab-usdt"; selected: true; clicked => { } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
                                     alignment: start;
                                     TInput { text <=> root.tx-search; placeholder: "Search reference or package…"; label: "Search transactions"; width: 280px; edited(value) => { root.input-changed("tx-search", value); } }
                                     Chip { label: "All networks"; a11y-label: "Network filter: all networks"; focus-id: "tx-network-all"; selected: root.tx-network == 0; clicked => { root.tx-network = 0; root.select-changed("tx-network", 0); } }
@@ -2072,6 +2003,11 @@ export component AppWindow inherits Window {
 
                             if root.route == "deposits": VerticalLayout {
                                 spacing: 18px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Chip { label: "Deposit history"; focus-id: "dep-tab-deposits"; selected: true; clicked => { } }
+                                    Chip { label: "USDT history"; focus-id: "dep-tab-usdt"; selected: false; clicked => { root.action("navigate", "transactions"); } }
+                                }
                                 PageHeader { title: "Deposit History"; subtitle: "Credits added to your wallet, and invoices you created. No real money is held here."; icon: @image-url("icons/deposits.svg"); }
                                 Card {
                                     VerticalLayout {
@@ -2315,97 +2251,6 @@ export component AppWindow inherits Window {
         // handled centrally in the root capture handler. Slint 1.19.1 has
         // no dialog accessible role, so groupbox/search + label/description
         // is used rather than claiming dialog semantics.
-        // Navigation drawer (v0.1.19, Networks removed v0.1.20): opens UNDER the signed-in header.
-        // Header is 72px + 1px border and stays fully visible/clickable
-        // on top; backdrop and panel start at y=73px, never cover it.
-        if root.mobile-open: Rectangle {
-            x: 0px; y: 73px; width: root.width; height: root.height - 73px;
-            background: #0f172a66;
-            accessible-role: AccessibleRole.navigation;
-            accessible-label: "Navigation";
-            TouchArea { accessible-role: none; clicked => { root.mobile-open = false; } }
-            FocusScope {
-                focus-on-tab-navigation: false;
-                focus-on-click: false;
-                property <bool> trap-handled: false;
-                property <bool> trap-inner-done: false;
-                capture-key-pressed(event) => {
-                if (event.text == Key.Tab || event.text == Key.Backtab) {
-                    trap-handled = false;
-                    if (event.modifiers.shift || event.text == Key.Backtab) {
-                        if (!trap-handled && mobile-signout.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } }
-                        if (!trap-handled && mobile-nav-support.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } }
-                        if (!trap-handled && mobile-nav-settings.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } }
-                        if (!trap-handled && mobile-nav-notifications.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } }
-                        if (!trap-handled && mobile-nav-deposits.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } }
-                        if (!trap-handled && mobile-nav-transactions.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } }
-                        if (!trap-handled && mobile-nav-subscription.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } }
-                        if (!trap-handled && mobile-nav-wallet.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } }
-                        if (!trap-handled && mobile-nav-demo.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } }
-                        if (!trap-handled && mobile-nav-overview.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } }
-                        if (!trap-handled && mobile-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } }
-                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } }
-                    } else {
-                        if (!trap-handled && mobile-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } }
-                        if (!trap-handled && mobile-nav-overview.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } }
-                        if (!trap-handled && mobile-nav-demo.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } }
-                        if (!trap-handled && mobile-nav-wallet.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } }
-                        if (!trap-handled && mobile-nav-subscription.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } }
-                        if (!trap-handled && mobile-nav-transactions.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } }
-                        if (!trap-handled && mobile-nav-deposits.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } }
-                        if (!trap-handled && mobile-nav-notifications.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } }
-                        if (!trap-handled && mobile-nav-settings.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } }
-                        if (!trap-handled && mobile-nav-support.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } }
-                        if (!trap-handled && mobile-signout.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } }
-                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; mobile-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-overview.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-demo.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-wallet.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-subscription.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-transactions.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-deposits.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-notifications.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-settings.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-nav-support.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; mobile-signout.focus-control(); } }
-                    }
-                    return accept;
-                }
-                return reject;
-            }
-                Rectangle {
-                    property <bool> entered: false;
-                    init => { entered = true; }
-                    x: entered ? 0px : -262px; y: 0px; width: 242px; height: parent.height;
-                    animate x { duration: 300ms; easing: ease-out; }
-                    background: Theme.surface;
-                    drop-shadow-blur: 18px;
-                    drop-shadow-color: #00000055;
-                    Rectangle { x: parent.width - 1px; width: 1px; height: parent.height; background: Theme.border; }
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            // Header above already shows logo + app name.
-                            Muted { text: "NAVIGATION"; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
-                            mobile-close := IconButton { label: "Close navigation"; focus-id: "modal-mobile-close"; in-modal: true; glyph: "×"; clicked => { root.mobile-open = false; } init => { self.focus-control(); } }
-                        }
-                        // All 9 options + Sign out visible, no scroll:
-                        // 9 x 34px rows + title/footer fit the 567px
-                        // below the header at 1024x640 with margin.
-                        VerticalLayout {
-                                spacing: 2px;
-                        mobile-nav-overview := NavItem { compact: true; label: "Overview"; icon: @image-url("icons/overview.svg"); focus-id: "modal-mobile-overview"; in-modal: true; selected: root.route == "overview"; clicked => { root.mobile-open = false; root.action("navigate", "overview"); } }
-                    mobile-nav-demo := NavItem { compact: true; label: "USDT"; icon: @image-url("icons/usdt.svg"); focus-id: "modal-mobile-demo"; in-modal: true; selected: root.route == "simulator"; clicked => { root.mobile-open = false; root.action("navigate", "simulator"); } }
-                    mobile-nav-wallet := NavItem { compact: true; label: "Wallet"; icon: @image-url("icons/wallet.svg"); focus-id: "modal-mobile-wallet"; in-modal: true; selected: root.route == "wallet"; clicked => { root.mobile-open = false; root.action("navigate", "wallet"); } }
-                    mobile-nav-subscription := NavItem { compact: true; label: "Subscription"; icon: @image-url("icons/subscription.svg"); focus-id: "modal-mobile-subscription"; in-modal: true; selected: root.route == "subscription"; clicked => { root.mobile-open = false; root.action("navigate", "subscription"); } }
-                    mobile-nav-transactions := NavItem { compact: true; label: "Transactions"; icon: @image-url("icons/transactions.svg"); focus-id: "modal-mobile-transactions"; in-modal: true; selected: root.route == "transactions"; clicked => { root.mobile-open = false; root.action("navigate", "transactions"); } }
-                    mobile-nav-deposits := NavItem { compact: true; label: "Deposit History"; icon: @image-url("icons/deposits.svg"); focus-id: "modal-mobile-deposits"; in-modal: true; selected: root.route == "deposits"; clicked => { root.mobile-open = false; root.action("navigate", "deposits"); } }
-                    mobile-nav-notifications := NavItem { compact: true; label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications"; icon: @image-url("icons/notifications.svg"); focus-id: "modal-mobile-notifications"; in-modal: true; selected: root.route == "notifications"; clicked => { root.mobile-open = false; root.action("navigate", "notifications"); } }
-                    mobile-nav-settings := NavItem { compact: true; label: "Settings"; icon: @image-url("icons/settings.svg"); focus-id: "modal-mobile-settings"; in-modal: true; selected: root.route == "settings"; clicked => { root.mobile-open = false; root.action("navigate", "settings"); } }
-                    mobile-nav-support := NavItem { compact: true; label: "Help and Support"; icon: @image-url("icons/support.svg"); focus-id: "modal-mobile-support"; in-modal: true; selected: root.route == "support"; clicked => { root.mobile-open = false; root.action("navigate", "support"); } }
-                        }
-                        Rectangle { vertical-stretch: 1; }
-                        Rectangle { height: 1px; background: Theme.border; }
-                        TText { text: root.user-name; font-weight: 600; font-size: 13px; }
-                        Muted { text: root.user-email; font-size: 11px; }
-                        Muted { text: (root.connected ? "Connected to server" : "Offline") + " · Ctrl+K search pages"; font-size: 11px; accessible-role: AccessibleRole.text; accessible-label: root.connected ? "Connection status: connected" : "Connection status: offline"; accessible-live-region: AccessibleLiveness.polite; }
-                        mobile-signout := TButton { label: "Sign out"; focus-id: "modal-mobile-signout"; in-modal: true; variant: "ghost"; clicked => { root.mobile-open = false; root.action("logout", ""); } }
-                    }
-                }
-            }
-        }
-
         if root.msg-open && root.signed-in: Rectangle {
             x: root.width - 376px; y: 73px; width: 360px; height: 452px;
             background: Theme.surface; border-color: Theme.border; border-width: 1px; border-radius: 14px;
