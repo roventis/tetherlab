@@ -86,6 +86,9 @@ test("Phase 6C auth/session and SSE: memory token, cookie refresh, header SSE", 
     "controller.abort()",
     "Your session expired. Sign in again",
     "Sign-in failed. Check your credentials and try again.",
+    // 429/server errors must not masquerade as wrong credentials.
+    "Too many sign-in attempts. Wait one minute, then try again.",
+    "Sign-in could not be completed right now. Wait a minute and try again.",
     "resolveApiBase",
   ]) {
     assert.ok(core.includes(snippet), `core missing ${snippet}`);

@@ -13,6 +13,8 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.24 (2026-12-21, website/admin only, software stays v0.1.23):** admin sign-in errors fixed — rate-limit (429) and server errors no longer show as "check your credentials"; only a real 401 does. Deploy tetherlab-static-v0.1.24.zip to /htdocs via owner browser (api zip unchanged code). Admin login itself verified locally (PHP 346/346 incl. super-admin login).
+>
 > **v0.1.23 (2026-12-21):** Deposit/USDT history same-to-same shared layout; Overview Activity removed, Volume→USDT; products small cards grid with USDT + Tron/Ethereum/BNB icons, Start→Buy confirm (price/credits/balance, in-app only, no external wallet), Pending order in history + admin user Orders (Complete/Reject-refund); box grids for Settings (fits 1024×640), Subscription, Notifications, Wallet, Networks, Payments, Support; header Messages icon redesigned; admin typing focus-jump fixed (dialog mount-only focus, verified multi-digit typing stays put). Tests PHP 346/346, Rust API 86/86.
 >
 > **v0.1.22 (2026-12-21):** Software: permanent left icon-only rail

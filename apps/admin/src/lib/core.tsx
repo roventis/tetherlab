@@ -178,9 +178,18 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       setSessionNotice(null);
       setUser(res.user);
     } catch (e) {
-      // Generic credential error: never reveal which part failed or whether
-      // the account exists / has an admin role.
+      // Generic credential error for 401 only: never reveal which part
+      // failed or whether the account exists / has an admin role.
+      // Non-credential failures must not masquerade as wrong credentials:
+      // rate limiting (429) and server errors get their own message, or
+      // the admin keeps retyping a correct password into a lockout.
       if (e instanceof ApiError && e.status === 0) throw e;
+      if (e instanceof ApiError && e.status === 429) {
+        throw new ApiError(429, "rate_limited", "Too many sign-in attempts. Wait one minute, then try again.");
+      }
+      if (e instanceof ApiError && e.status !== 401) {
+        throw new ApiError(e.status, "sign_in_unavailable", "Sign-in could not be completed right now. Wait a minute and try again.");
+      }
       throw new ApiError(401, "sign_in_failed", "Sign-in failed. Check your credentials and try again.");
     }
   }, [api, config]);
