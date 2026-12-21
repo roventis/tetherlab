@@ -1,60 +1,49 @@
 //! LOCAL engine.
 //!
-//! Produces an F step log for a fictional transfer. It performs no
+//! Produces order step logs for fictional orders. It performs no
 //! blockchain interaction, creates no hashes, and claims no confirmations.
 //! Testnet mode is a separate, read-only configuration surface (see
 //! `NetworkConfig::broadcast_available`, always false in this build).
 
-use crate::models::{Product, SimulationStep};
+use crate::models::SimulationStep;
 
-pub fn F_steps(product: &Product) -> Vec<SimulationStep> {
-    let (fee_note, confirm_note) = match product.network.as_str() {
-        "trc20" => (
-            "On TRON, transfers consume bandwidth/energy instead of a gas auction; TRC-20 USDT moves on mainnet would need TRX for fees. This charges fictional credits only.",
-            "A real TRC-20 transfer is typically confirmed by solidified blocks in about a minute. No block exists here — this is a local step log, not a confirmation.",
+/// Trimmed amount for user-facing text ("1000", "12.5"), same as PHP.
+pub fn format_amount(amount: f64) -> String {
+    let s = format!("{amount:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Order step logs, same content as php-api/lib/domain.php. Buying
+/// creates a PENDING order: credits are held (already debited) until an
+/// administrator completes or rejects it. Fictional, in-app only —
+/// nothing is ever sent to any external wallet.
+pub fn pending_order_steps(credits: i64) -> Vec<SimulationStep> {
+    vec![SimulationStep {
+        label: "Pending admin review".into(),
+        detail: format!(
+            "{credits} fictional credits are held for this order while an administrator reviews it. Fictional and in-app only — nothing is sent to any external wallet."
         ),
-        "erc20" => (
-            "On Ethereum, an ERC-20 transfer pays gas priced in gwei; the sender needs ETH, not USDT, for fees. This charges fictional credits only.",
-            "A real ERC-20 transfer finalizes after block confirmations on-chain. No block exists here — this is a local step log, not a confirmation.",
+        at_offset_ms: 0,
+    }]
+}
+
+pub fn completed_order_steps(amount: f64) -> Vec<SimulationStep> {
+    vec![SimulationStep {
+        label: "Completed".into(),
+        detail: format!(
+            "Administrator completed this order. {} USDT is fictional and in-app only — nothing was sent to any external wallet and there is no transaction hash.",
+            format_amount(amount)
         ),
-        _ => (
-            "On BNB Smart Chain, a BEP-20 transfer pays gas in BNB. This charges fictional credits only.",
-            "A real BEP-20 transfer confirms within seconds on-chain. No block exists here — this is a local step log, not a confirmation.",
+        at_offset_ms: 0,
+    }]
+}
+
+pub fn rejected_order_steps(credits: i64) -> Vec<SimulationStep> {
+    vec![SimulationStep {
+        label: "Rejected — credits refunded".into(),
+        detail: format!(
+            "{credits} fictional credits were refunded to the in-app balance. Fictional and in-app only — nothing was sent to any external wallet."
         ),
-    };
-    vec![
-        SimulationStep {
-            label: "Created (local only)".into(),
-            detail: format!(
-                "{} USDT on {} — fictional F value, not real USDT and not redeemable.",
-                product.simulated_usdt_amount, product.network.to_uppercase()
-            ),
-            at_offset_ms: 0,
-        },
-        SimulationStep {
-            label: "Credits debited".into(),
-            detail: format!(
-                "{} fictional credits were debited atomically by the server. credits have no cash value.",
-                product.demo_credit_cost
-            ),
-            at_offset_ms: 120,
-        },
-        SimulationStep {
-            label: "Fee model explained".into(),
-            detail: fee_note.into(),
-            at_offset_ms: 450,
-        },
-        SimulationStep {
-            label: "Confirmation model explained".into(),
-            detail: confirm_note.into(),
-            at_offset_ms: 900,
-        },
-        SimulationStep {
-            label: "Completed".into(),
-            detail:
-                "Local run finished. Nothing was broadcast to any network; there is no transaction hash."
-                    .into(),
-            at_offset_ms: 1400,
-        },
-    ]
+        at_offset_ms: 0,
+    }]
 }

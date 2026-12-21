@@ -878,6 +878,115 @@ component FocusableRow inherits Rectangle {
     }
 }
 
+
+// Real network mark + label pill (v0.1.23): TRC20=Tron, ERC20=Ethereum,
+// BEP20=BNB Chain, drawn in-code as vector SVG; other labels plain pill.
+component NetworkBadge inherits Rectangle {
+    in property <string> label;
+    height: 24px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.accent;
+    background: Theme.dark ? #14b8a61f : #0d948814;
+    HorizontalLayout {
+        padding-left: 7px; padding-right: 9px; spacing: 5px; alignment: center;
+        if label == "TRC20": Image { source: @image-url("icons/tron.svg"); width: 16px; height: 16px; y: 4px; }
+        if label == "ERC20": Image { source: @image-url("icons/ethereum.svg"); width: 16px; height: 16px; y: 4px; }
+        if label == "BEP20": Image { source: @image-url("icons/bnb.svg"); width: 16px; height: 16px; y: 4px; }
+        Text { text: label; color: Theme.accent; font-family: "Plus Jakarta Sans"; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+    }
+}
+
+// Transactions history (v0.1.23): Deposit history and USDT history are
+// ONE shared component — identical header, tabs, search, filters, card,
+// rows, spacing and pagination; only the rows/empty copy differ.
+component HistoryPage inherits VerticalLayout {
+    in property <bool> deposit-selected;
+    in property <[RowData]> rows;
+    in property <string> empty-title;
+    in property <string> empty-body;
+    in property <bool> loading;
+    in property <string> error;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <string> summary;
+    in-out property <string> search;
+    in-out property <int> network: 0;
+    in-out property <int> status: 0;
+    callback navigate(string);
+    callback search-edited(string);
+    callback network-changed(int);
+    callback status-changed(int);
+    callback retry;
+    callback page-delta(int);
+    callback row-activated(string);
+    spacing: 18px;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 5px;
+            Heading { text: "Transactions"; }
+            Muted { text: "Your history, saved in this app. Tap a run to see details."; }
+        }
+        Badge { label: "LOCAL · fictional"; tone: "info"; }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Chip { label: "Deposit history"; focus-id: "history-tab-deposits"; selected: root.deposit-selected; clicked => { if (!root.deposit-selected) { root.navigate("deposits"); } } }
+        Chip { label: "USDT history"; focus-id: "history-tab-usdt"; selected: !root.deposit-selected; clicked => { if (root.deposit-selected) { root.navigate("transactions"); } } }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        TInput { text <=> root.search; placeholder: "Search reference or package…"; label: "Search transactions"; width: 280px; edited(value) => { root.search-edited(value); } }
+        Chip { label: "All networks"; a11y-label: "Network filter: all networks"; focus-id: "history-network-all"; selected: root.network == 0; clicked => { root.network = 0; root.network-changed(0); } }
+        Chip { label: "TRC20"; selected: root.network == 1; clicked => { root.network = 1; root.network-changed(1); } }
+        Chip { label: "ERC20"; selected: root.network == 2; clicked => { root.network = 2; root.network-changed(2); } }
+        Chip { label: "BEP20"; selected: root.network == 3; clicked => { root.network = 3; root.network-changed(3); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Chip { label: "All statuses"; selected: root.status == 0; clicked => { root.status = 0; root.status-changed(0); } }
+        Chip { label: "Pending"; selected: root.status == 1; clicked => { root.status = 1; root.status-changed(1); } }
+        Chip { label: "Completed"; selected: root.status == 2; clicked => { root.status = 2; root.status-changed(2); } }
+        Chip { label: "Failed"; selected: root.status == 3; clicked => { root.status = 3; root.status-changed(3); } }
+        Chip { label: "Refunded"; selected: root.status == 4; clicked => { root.status = 4; root.status-changed(4); } }
+    }
+    Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            if root.loading: VerticalLayout { spacing: 10px; Skeleton { } Skeleton { } Skeleton { } Skeleton { } Skeleton { } }
+            if root.error != "": ErrorState { message: root.error; retry => { root.retry(); } }
+            if !root.loading && root.error == "" && root.rows.length == 0: EmptyState { title: root.empty-title; body: root.empty-body; }
+            for row in root.rows: FocusableRow {
+                min-height: 54px;
+                a11y-label: row.title + ", " + row.subtitle + ", " + row.value + ", " + row.meta;
+                focus-id: "history-row-" + row.id;
+                activated => { root.row-activated(row.id); }
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 10px;
+                    TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 145px; vertical-alignment: center; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        TText { text: row.subtitle; font-size: 13px; font-weight: 600; }
+                        Muted { text: row.detail; font-size: 11px; }
+                    }
+                    NetworkBadge { label: row.badge; }
+                    TText { text: row.value; width: 190px; horizontal-alignment: right; vertical-alignment: center; }
+                    Badge { label: row.meta; }
+                }
+            }
+            if root.summary != "": Pagination { page: root.page; pages: root.pages; summary: root.summary; prev => { root.page-delta(-1); } next => { root.page-delta(1); } }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "TETHERLAB";
     // Runtime window/taskbar icon (winit, Linux + Windows). The Windows
@@ -1034,8 +1143,10 @@ export component AppWindow inherits Window {
     in property <int> tx-pages: 1;
     in property <string> tx-summary: "";
 
-    in property <[RowData]> grant-rows;
-    in property <[RowData]> deposit-invoice-rows;
+    in property <[RowData]> deposit-rows;
+    in property <int> deposit-page: 1;
+    in property <int> deposit-pages: 1;
+    in property <string> deposit-summary: "";
 
     in-out property <string> notif-search;
     in property <[RowData]> notif-rows;
@@ -1423,17 +1534,21 @@ export component AppWindow inherits Window {
                         }
                         Rectangle { horizontal-stretch: 1; WindowMoveArea { } }
                         Rectangle {
-                            width: 40px; height: 40px; y: 6px;
-                            border-radius: 10px;
-                            background: root.msg-open ? Theme.elevated : transparent;
+                            width: 42px; height: 42px; y: 5px;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: root.msg-open || msg-touch.has-hover ? Theme.border : transparent;
+                            background: msg-touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : root.msg-open || msg-touch.has-hover ? Theme.elevated : transparent;
+                            animate background { duration: 140ms; easing: ease-out; }
                             accessible-role: AccessibleRole.button;
                             accessible-label: root.msg-unread > 0 ? "Messages, " + root.msg-unread + " unread" : "Messages";
-                            Image { source: @image-url("icons/messages.svg"); width: 20px; height: 20px; x: 10px; y: 10px; colorize: Theme.text; }
+                            Image { source: @image-url("icons/messages.svg"); width: 22px; height: 22px; x: 10px; y: 10px; colorize: root.msg-open ? Theme.accent : Theme.text; }
                             if root.msg-unread > 0: Rectangle {
-                                x: 24px; y: 2px; width: 16px; height: 16px; border-radius: 8px; background: Theme.error;
+                                x: 25px; y: 3px; width: 16px; height: 16px; border-radius: 8px; background: Theme.error;
+                                border-width: 2px; border-color: Theme.surface;
                                 Text { text: root.msg-unread; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
-                            TouchArea { clicked => { root.action("msg-toggle", ""); } }
+                            msg-touch := TouchArea { mouse-cursor: pointer; clicked => { root.action("msg-toggle", ""); } }
                         }
                         ThemeToggle { focus-id: "header-theme-toggle"; y: 19px; clicked => { root.action("theme-toggle", ""); } }
                         IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
@@ -1514,7 +1629,7 @@ export component AppWindow inherits Window {
                                         Muted { text: "All values below are fictional local data."; }
                                     }
                                     TButton { label: "Wallet"; clicked => { root.action("navigate", "wallet"); } }
-                                    TButton { label: root.maintenance != "" ? "Maintenance" : "Start"; a11y-label: root.maintenance != "" ? "Start unavailable during maintenance" : "Start"; variant: "primary"; enabled: root.maintenance == ""; clicked => { root.action("navigate", "simulator"); } }
+                                    TButton { label: root.maintenance != "" ? "Maintenance" : "Buy USDT"; a11y-label: root.maintenance != "" ? "Buy unavailable during maintenance" : "Buy USDT"; variant: "primary"; enabled: root.maintenance == ""; clicked => { root.action("navigate", "simulator"); } }
                                 }
                                 if root.page-loading: HorizontalLayout { spacing: 14px; Skeleton { horizontal-stretch: 1; height: 112px; } Skeleton { horizontal-stretch: 1; height: 112px; } Skeleton { horizontal-stretch: 1; height: 112px; } Skeleton { horizontal-stretch: 1; height: 112px; } }
                                 if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
@@ -1522,56 +1637,8 @@ export component AppWindow inherits Window {
                                     spacing: 14px;
                                     StatCard { motion-delay: 0ms; label: "Credit balance"; value: root.stat-balance; detail: "Fictional credits · no cash value"; horizontal-stretch: 1; }
                                     StatCard { motion-delay: 70ms; label: "Runs"; value: root.stat-runs; detail: "Local Mode only"; horizontal-stretch: 1; }
-                                    StatCard { motion-delay: 140ms; label: "Volume"; value: root.stat-volume; detail: "USDT (fictional)"; horizontal-stretch: 1; }
+                                    StatCard { motion-delay: 140ms; label: "USDT"; value: root.stat-volume; detail: "Fictional amount"; horizontal-stretch: 1; }
                                     StatCard { motion-delay: 210ms; label: "Account"; value: root.stat-account; detail: root.stat-account-detail; horizontal-stretch: 1; }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 4px;
-                                                CardTitle { text: "Activity"; }
-                                                Muted { text: "Runs per period, from your server-side records"; }
-                                            }
-                                            Chip { label: "Daily"; selected: root.range-index == 0; clicked => { root.range-index = 0; root.select-changed("range", 0); } }
-                                            Chip { label: "Weekly"; selected: root.range-index == 1; clicked => { root.range-index = 1; root.select-changed("range", 1); } }
-                                            Chip { label: "Monthly"; selected: root.range-index == 2; clicked => { root.range-index = 2; root.select-changed("range", 2); } }
-                                        }
-                                        if root.activity-rows.length == 0: Muted { text: "No activity in this period yet."; }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            alignment: start;
-                                            accessible-role: AccessibleRole.groupbox;
-                                            accessible-label: "Activity chart";
-                                            for row in root.activity-rows: VerticalLayout {
-                                                width: 54px;
-                                                spacing: 5px;
-                                                Rectangle {
-                                                    height: 110px;
-                                                    background: Theme.elevated;
-                                                    border-radius: 6px;
-                                                    accessible-role: AccessibleRole.text;
-                                                    accessible-label: row.title + " " + row.value + " runs · " + row.detail + " USDT";
-                                                    Rectangle {
-                                                        x: 8px;
-                                                        width: parent.width - 16px;
-                                                        height: max(4px, parent.height * row.fraction);
-                                                        y: parent.height - self.height;
-                                                        background: @linear-gradient(180deg, #2dd4bf 0%, #0d9488 100%);
-                                                        border-radius: 4px;
-                                                        animate height { duration: 650ms; easing: ease-out; }
-                                                        animate y { duration: 650ms; easing: ease-out; }
-                                                    }
-                                                }
-                                                Muted { text: row.title; font-size: 10px; horizontal-alignment: center; }
-                                                Muted { text: row.value; font-size: 10px; horizontal-alignment: center; }
-                                            }
-                                        }
-                                    }
                                 }
                                 Card {
                                     VerticalLayout {
@@ -1608,8 +1675,8 @@ export component AppWindow inherits Window {
                                         }
                                     } }
                                 }
-                                if root.maintenance != "": Banner { text: "Maintenance mode: " + root.maintenance + " You can browse packages, but starting a run is disabled until maintenance ends."; tone: "error"; }
-                                if !root.simulator-enabled && root.maintenance == "": Banner { text: "Currently disabled by the administrator. You can browse packages, but runs are blocked server-side."; tone: "warning"; }
+                                if root.maintenance != "": Banner { text: "Maintenance mode: " + root.maintenance + " You can browse packages, but buying is disabled until maintenance ends."; tone: "error"; }
+                                if !root.simulator-enabled && root.maintenance == "": Banner { text: "Currently disabled by the administrator. You can browse packages, but buying is blocked server-side."; tone: "warning"; }
                                 HorizontalLayout {
                                     spacing: 10px;
                                     alignment: start;
@@ -1622,34 +1689,33 @@ export component AppWindow inherits Window {
                                 if root.page-loading: VerticalLayout { spacing: 12px; Skeleton { } Skeleton { } Skeleton { } }
                                 if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
                                 if !root.page-loading && root.page-error == "" && root.product-rows.length == 0: Card { EmptyState { title: "No packages match"; body: "Try a different search or network filter. Packages are managed remotely by the administrator."; } }
-                                for row in root.product-rows: Card {
-                                    HorizontalLayout {
-                                        padding: 12px; spacing: 12px;
-                                        Rectangle { width: 38px; height: 38px; border-radius: 10px; background: Theme.elevated;
-                                            TText { text: row.meta; font-size: 16px; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
-                                        }
-                                        VerticalLayout { horizontal-stretch: 1; spacing: 2px; alignment: center;
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.product-rows: Card {
+                                        row: floor(index / 3);
+                                        col: mod(index, 3);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 8px;
                                             HorizontalLayout { spacing: 8px; alignment: start;
-                                                TText { text: row.title; font-weight: 700; font-size: 14px; }
-                                                Badge { label: row.badge; tone: "accent"; }
+                                                Image { source: @image-url("icons/usdt-token.svg"); width: 38px; height: 38px; }
+                                                NetworkBadge { label: row.badge; y: 7px; }
+                                                Badge { label: "F"; tone: "warning"; }
                                             }
-                                            Muted { text: row.subtitle; font-size: 11px; }
-                                        }
-                                        VerticalLayout { spacing: 1px; alignment: center;
-                                            TText { text: row.value; font-family: "Space Grotesk"; font-size: 17px; font-weight: 700; horizontal-alignment: right; }
-                                            Muted { text: "USDT · F"; font-size: 10px; horizontal-alignment: right; }
-                                        }
-                                        VerticalLayout { spacing: 1px; alignment: center;
-                                            TText { text: row.detail; font-family: "Space Grotesk"; font-size: 15px; font-weight: 600; horizontal-alignment: right; }
-                                            Muted { text: "credits"; font-size: 10px; horizontal-alignment: right; }
-                                        }
-                                        TButton {
-                                            label: row.action-label;
-                                            a11y-label: row.action-label + ": " + row.title;
-                                            focus-id: "product-" + row.id;
-                                            variant: "primary";
-                                            enabled: row.flag;
-                                            clicked => { root.action("product", row.id); }
+                                            TText { text: row.title; font-weight: 700; font-size: 14px; }
+                                            Muted { text: row.subtitle; font-size: 11px; min-height: 28px; }
+                                            HorizontalLayout { spacing: 6px; alignment: start;
+                                                TText { text: row.value; font-family: "Space Grotesk"; font-size: 20px; font-weight: 700; }
+                                                Muted { text: "USDT · F"; font-size: 10px; vertical-alignment: center; }
+                                            }
+                                            Muted { text: row.detail + " credits"; font-size: 12px; }
+                                            TButton {
+                                                label: row.action-label;
+                                                a11y-label: row.action-label + ": " + row.title;
+                                                focus-id: "product-" + row.id;
+                                                variant: "primary";
+                                                enabled: row.flag;
+                                                clicked => { root.action("product", row.id); }
+                                            }
                                         }
                                     }
                                 }
@@ -1690,7 +1756,11 @@ export component AppWindow inherits Window {
                                 if root.page-loading: VerticalLayout { spacing: 12px; Skeleton { } Skeleton { } }
                                 if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
                                 if !root.page-loading && root.sub-plan-rows.length == 0: Card { EmptyState { title: "No plans yet"; body: "Plans are created by the administrator."; } }
-                                for row in root.sub-plan-rows: Card {
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.sub-plan-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
                                     VerticalLayout { padding: 16px; spacing: 8px;
                                         HorizontalLayout { spacing: 10px;
                                             VerticalLayout { horizontal-stretch: 1; spacing: 3px;
@@ -1710,6 +1780,7 @@ export component AppWindow inherits Window {
                                             TButton { label: root.sub-busy ? "Working…" : row.action-label; variant: "primary"; enabled: !root.sub-busy; focus-id: "sub-buy-" + row.id; clicked => { root.action("sub-buy", row.id); } }
                                         }
                                     }
+                                }
                                 }
                                 if root.sub-history-rows.length > 0: Card { VerticalLayout { padding: 16px; spacing: 8px;
                                     CardTitle { text: "History"; }
@@ -1737,9 +1808,13 @@ export component AppWindow inherits Window {
                                 Banner { text: "Transaction broadcast is unavailable in this build: no wallet signing is integrated, no seed phrase or private key is ever requested, and no testnet hash or confirmation will be fabricated. Use the official faucets/explorers below to explore testnets safely."; tone: "warning"; }
                                 if root.page-loading: VerticalLayout { spacing: 12px; Skeleton { height: 140px; } Skeleton { height: 140px; } Skeleton { height: 140px; } }
                                 if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
-                                for row in root.network-rows: Card {
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.network-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding: 16px;
                                         spacing: 10px;
                                         HorizontalLayout {
                                             spacing: 8px;
@@ -1765,6 +1840,7 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                }
                                 }
                                 Card {
                                     VerticalLayout {
@@ -1806,10 +1882,13 @@ export component AppWindow inherits Window {
                                     StatCard { label: "Pending requests"; value: root.wallet-pending; detail: "Awaiting admin review"; horizontal-stretch: 1; }
                                     StatCard { label: "Ledger entries"; value: root.wallet-ledger-total; detail: "Every credit change, saved"; horizontal-stretch: 1; }
                                 }
+                                GridLayout {
+                                    spacing: 12px;
                                 Card {
+                                    row: 0; col: 0;
                                     VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 12px;
+                                        padding: 16px;
+                                        spacing: 10px;
                                         CardTitle { text: "Credit history"; }
                                         Muted { text: "Every grant, spend and adjustment, recorded server-side"; }
                                         HorizontalLayout {
@@ -1840,8 +1919,9 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Card {
+                                    row: 0; col: 1;
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding: 16px;
                                         spacing: 10px;
                                         CardTitle { text: "Your credit requests"; }
                                         Muted { text: "Reviewed by an administrator"; }
@@ -1859,6 +1939,7 @@ export component AppWindow inherits Window {
                                             Muted { text: row.detail; }
                                         }
                                     }
+                                }
                                 }
                             }
 
@@ -1886,9 +1967,13 @@ export component AppWindow inherits Window {
                                     Chip { label: "BNB Smart Chain (BEP20)"; selected: root.payment-network == 2; clicked => { root.payment-network = 2; root.select-changed("payment-network", 2); } }
                                 }
                                 if root.plan-rows.length == 0: Card { EmptyState { title: "No plans available"; body: "The administrator has not published a subscription plan."; } }
-                                for row in root.plan-rows: Card {
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.plan-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding: 16px;
                                         spacing: 10px;
                                         HorizontalLayout {
                                             spacing: 10px;
@@ -1904,6 +1989,7 @@ export component AppWindow inherits Window {
                                         TText { text: row.value; font-family: "Space Grotesk"; font-size: 28px; font-weight: 700; }
                                         TButton { label: "Create invoice"; a11y-label: "Create payment invoice for " + row.title; focus-id: "plan-" + row.id; variant: "primary"; enabled: root.payments-enabled; loading: root.busy-id == row.id; clicked => { root.action("plan", row.id); } }
                                     }
+                                }
                                 }
                                 Card {
                                     VerticalLayout {
@@ -1935,161 +2021,92 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            if root.route == "transactions": VerticalLayout {
-                                spacing: 18px;
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 5px;
-                                        Heading { text: "Transactions"; }
-                                        Muted { text: "Your past runs, saved in this app. Tap one to see details."; }
-                                    }
-                                    Badge { label: "LOCAL · fictional"; tone: "info"; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Chip { label: "Deposit history"; focus-id: "tx-tab-deposits"; selected: false; clicked => { root.action("navigate", "deposits"); } }
-                                    Chip { label: "USDT history"; focus-id: "tx-tab-usdt"; selected: true; clicked => { } }
-                                }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    alignment: start;
-                                    TInput { text <=> root.tx-search; placeholder: "Search reference or package…"; label: "Search transactions"; width: 280px; edited(value) => { root.input-changed("tx-search", value); } }
-                                    Chip { label: "All networks"; a11y-label: "Network filter: all networks"; focus-id: "tx-network-all"; selected: root.tx-network == 0; clicked => { root.tx-network = 0; root.select-changed("tx-network", 0); } }
-                                    Chip { label: "TRC20"; selected: root.tx-network == 1; clicked => { root.tx-network = 1; root.select-changed("tx-network", 1); } }
-                                    Chip { label: "ERC20"; selected: root.tx-network == 2; clicked => { root.tx-network = 2; root.select-changed("tx-network", 2); } }
-                                    Chip { label: "BEP20"; selected: root.tx-network == 3; clicked => { root.tx-network = 3; root.select-changed("tx-network", 3); } }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    Chip { label: "All statuses"; selected: root.tx-status == 0; clicked => { root.tx-status = 0; root.select-changed("tx-status", 0); } }
-                                    Chip { label: "Completed"; selected: root.tx-status == 1; clicked => { root.tx-status = 1; root.select-changed("tx-status", 1); } }
-                                    Chip { label: "Failed"; selected: root.tx-status == 2; clicked => { root.tx-status = 2; root.select-changed("tx-status", 2); } }
-                                    Chip { label: "Refunded"; selected: root.tx-status == 3; clicked => { root.tx-status = 3; root.select-changed("tx-status", 3); } }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 16px;
-                                        spacing: 8px;
-                                        if root.page-loading: VerticalLayout { spacing: 10px; Skeleton { } Skeleton { } Skeleton { } Skeleton { } Skeleton { } }
-                                        if root.page-error != "": ErrorState { message: root.page-error; retry => { root.action("retry", ""); } }
-                                        if !root.page-loading && root.page-error == "" && root.tx-rows.length == 0: EmptyState { title: "No runs yet"; body: "After your first run, it will show up here."; }
-                                        for row in root.tx-rows: FocusableRow {
-                                            min-height: 54px;
-                                            a11y-label: row.title + ", " + row.subtitle + ", " + row.value + ", " + row.meta;
-                                            focus-id: "tx-demo-" + row.id;
-                                            activated => { root.action("simulation", row.id); }
-                                            HorizontalLayout {
-                                                padding: 8px;
-                                                spacing: 10px;
-                                                TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 145px; vertical-alignment: center; }
-                                                VerticalLayout {
-                                                    horizontal-stretch: 1;
-                                                    spacing: 2px;
-                                                    TText { text: row.subtitle; font-size: 13px; font-weight: 600; }
-                                                    Muted { text: row.detail; font-size: 11px; }
-                                                }
-                                                Badge { label: row.badge; tone: "accent"; }
-                                                TText { text: row.value; width: 190px; horizontal-alignment: right; vertical-alignment: center; }
-                                                Badge { label: row.meta; }
-                                            }
-                                        }
-                                        if root.tx-summary != "": Pagination { page: root.tx-page; pages: root.tx-pages; summary: root.tx-summary; prev => { root.action("page", "tx:-1"); } next => { root.action("page", "tx:1"); } }
-                                    }
-                                }
+                            if root.route == "transactions": HistoryPage {
+                                deposit-selected: false;
+                                rows: root.tx-rows;
+                                empty-title: "No runs yet";
+                                empty-body: "After your first run, it will show up here.";
+                                loading: root.page-loading;
+                                error: root.page-error;
+                                page: root.tx-page;
+                                pages: root.tx-pages;
+                                summary: root.tx-summary;
+                                search <=> root.tx-search;
+                                network <=> root.tx-network;
+                                status <=> root.tx-status;
+                                navigate(route) => { root.action("navigate", route); }
+                                search-edited(value) => { root.input-changed("tx-search", value); }
+                                network-changed(index) => { root.select-changed("tx-network", index); }
+                                status-changed(index) => { root.select-changed("tx-status", index); }
+                                retry => { root.action("retry", ""); }
+                                page-delta(delta) => { root.action("page", "tx:" + delta); }
+                                row-activated(id) => { root.action("simulation", id); }
                             }
 
-                            if root.route == "deposits": VerticalLayout {
-                                spacing: 18px;
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Chip { label: "Deposit history"; focus-id: "dep-tab-deposits"; selected: true; clicked => { } }
-                                    Chip { label: "USDT history"; focus-id: "dep-tab-usdt"; selected: false; clicked => { root.action("navigate", "transactions"); } }
-                                }
-                                PageHeader { title: "Deposit History"; subtitle: "Credits added to your wallet, and invoices you created. No real money is held here."; icon: @image-url("icons/deposits.svg"); }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 10px;
-                                        CardTitle { text: "Credits added"; }
-                                        Muted { text: "Fictional credits added to your wallet"; }
-                                        if root.grant-rows.length == 0: EmptyState { title: "No credits added yet"; body: "When credits are added to your wallet, they will appear here."; }
-                                        for row in root.grant-rows: HorizontalLayout {
-                                            spacing: 12px;
-                                            Badge { label: row.badge; tone: "accent"; }
-                                            TText { text: row.title; horizontal-stretch: 1; font-size: 13px; }
-                                            TText { text: row.value; color: Theme.accent; font-weight: 600; }
-                                            Muted { text: row.detail; }
-                                        }
-                                    }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 10px;
-                                        CardTitle { text: "Invoices"; }
-                                        Muted { text: "Crypto payments for software access only"; }
-                                        if root.deposit-invoice-rows.length == 0: EmptyState { title: "No invoices yet"; body: "Invoices you create will appear here."; }
-                                        for row in root.deposit-invoice-rows: HorizontalLayout {
-                                            spacing: 12px;
-                                            TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 150px; }
-                                            TText { text: row.value; font-weight: 600; horizontal-stretch: 1; }
-                                            Badge { label: row.badge; tone: "accent"; }
-                                            Badge { label: row.meta; }
-                                            if row.flag: Badge { label: "Test invoice"; tone: "warning"; }
-                                            Muted { text: row.detail; }
-                                        }
-                                    }
-                                }
+                            if root.route == "deposits": HistoryPage {
+                                deposit-selected: true;
+                                rows: root.deposit-rows;
+                                empty-title: "No deposits yet";
+                                empty-body: "Credits added to your wallet and invoices you create will appear here.";
+                                loading: root.page-loading;
+                                error: root.page-error;
+                                page: root.deposit-page;
+                                pages: root.deposit-pages;
+                                summary: root.deposit-summary;
+                                search <=> root.tx-search;
+                                network <=> root.tx-network;
+                                status <=> root.tx-status;
+                                navigate(route) => { root.action("navigate", route); }
+                                search-edited(value) => { root.input-changed("tx-search", value); }
+                                network-changed(index) => { root.select-changed("tx-network", index); }
+                                status-changed(index) => { root.select-changed("tx-status", index); }
+                                retry => { root.action("retry", ""); }
+                                page-delta(delta) => { root.action("page", "deposit:" + delta); }
+                                row-activated(id) => { }
                             }
 
                             if root.route == "notifications": VerticalLayout {
-                                spacing: 18px;
+                                spacing: 14px;
                                 HorizontalLayout {
                                     spacing: 12px;
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 5px;
                                         Heading { text: "Notifications"; }
-                                        Muted { text: "Updates about your account and runs."; }
+                                        Muted { text: "Updates about your account and orders."; }
                                     }
                                     TButton { label: "Mark all read"; enabled: root.notif-unread-page > 0; clicked => { root.action("notif-all", ""); } }
                                 }
                                 TInput { text <=> root.notif-search; placeholder: "Search notifications…"; label: "Search notifications"; width: 420px; edited(value) => { root.input-changed("notif-search", value); } }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 16px;
-                                        spacing: 10px;
-                                        if root.page-loading: VerticalLayout { spacing: 10px; Skeleton { } Skeleton { } Skeleton { } Skeleton { } }
-                                        if root.page-error != "": ErrorState { message: root.page-error; retry => { root.action("retry", ""); } }
-                                        if !root.page-loading && root.page-error == "" && root.notif-rows.length == 0: EmptyState { title: "You are all caught up"; body: "New updates will appear here."; }
-                                        for row in root.notif-rows: HorizontalLayout {
-                                            spacing: 12px;
-                                            Rectangle { width: 9px; height: 9px; y: 7px; border-radius: 5px; background: row.flag ? Theme.accent : Theme.border; }
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 4px;
-                                                HorizontalLayout {
-                                                    spacing: 8px;
-                                                    alignment: start;
-                                                    TText { text: row.title; font-weight: 600; }
-                                                    Badge { label: row.badge; tone: row.badge == "success" ? "accent" : row.badge == "warning" ? "warning" : row.badge == "announcement" ? "info" : "neutral"; }
-                                                }
-                                                Muted { text: row.subtitle; }
-                                                Muted { text: row.detail; font-size: 11px; }
+                                if root.page-loading: GridLayout { spacing: 12px; Skeleton { row: 0; col: 0; height: 110px; } Skeleton { row: 0; col: 1; height: 110px; } Skeleton { row: 1; col: 0; height: 110px; } Skeleton { row: 1; col: 1; height: 110px; } }
+                                if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
+                                if !root.page-loading && root.page-error == "" && root.notif-rows.length == 0: Card { EmptyState { title: "You are all caught up"; body: "New updates will appear here."; } }
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.notif-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 6px;
+                                            HorizontalLayout { spacing: 8px; alignment: start;
+                                                Rectangle { width: 9px; height: 9px; y: 5px; border-radius: 5px; background: row.flag ? Theme.accent : Theme.border; }
+                                                TText { text: row.title; font-weight: 600; horizontal-stretch: 1; }
+                                                Badge { label: row.badge; tone: row.badge == "success" ? "accent" : row.badge == "warning" ? "warning" : row.badge == "announcement" ? "info" : "neutral"; }
                                             }
-                                            if row.flag: TButton { label: "Mark read"; a11y-label: "Mark read: " + row.title; focus-id: "notif-read-" + row.id; variant: "ghost"; clicked => { root.action("notif-read", row.id); } }
+                                            Muted { text: row.subtitle; }
+                                            HorizontalLayout { spacing: 8px;
+                                                Muted { text: row.detail; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                                if row.flag: TButton { label: "Mark read"; a11y-label: "Mark read: " + row.title; focus-id: "notif-read-" + row.id; variant: "ghost"; clicked => { root.action("notif-read", row.id); } }
+                                            }
                                         }
-                                        if root.notif-summary != "": Pagination { page: root.notif-page; pages: root.notif-pages; summary: root.notif-summary; prev => { root.action("page", "notif:-1"); } next => { root.action("page", "notif:1"); } }
                                     }
                                 }
+                                if root.notif-summary != "": Pagination { page: root.notif-page; pages: root.notif-pages; summary: root.notif-summary; prev => { root.action("page", "notif:-1"); } next => { root.action("page", "notif:1"); } }
                             }
 
                             if root.route == "docs": VerticalLayout {
                                 spacing: 16px;
-                                PageHeader { title: "Documentation"; subtitle: "How Local Mode, testnet mode, credits and payments work."; }
+                                PageHeader { title: "Documentation"; icon: @image-url("icons/support.svg"); subtitle: "How Local Mode, testnet mode, credits and payments work."; }
                                 TInput { text <=> root.docs-search; placeholder: "Search documentation…"; label: "Search documentation"; width: 420px; edited(value) => { root.input-changed("docs-search", value); } }
                                 if root.doc-rows.length == 0: Card { EmptyState { title: "No matching topics"; body: "Try a different search term."; } }
                                 for row[index] in root.doc-rows: Card {
@@ -2120,89 +2137,85 @@ export component AppWindow inherits Window {
                             }
 
                             if root.route == "settings": VerticalLayout {
-                                spacing: 18px;
-                                PageHeader { title: "Settings"; subtitle: "Profile, security and appearance. Choose dark or white theme; your choice is saved on this device."; }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-                                        CardTitle { text: "Appearance"; }
-                                        Muted { text: Theme.dark ? "Dark theme is on. Switch to white any time; the window frame stays borderless." : "White theme is on. Switch to dark any time; the window frame stays borderless."; }
-                                        HorizontalLayout { alignment: start; ThemeToggle { focus-id: "settings-theme-toggle"; clicked => { root.action("theme-toggle", ""); } } }
-                                    }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-                                        CardTitle { text: "Profile"; }
-                                        Muted { text: "Stored on the TETHERLAB server"; }
-                                        Field { label: "Full name"; TInput { text <=> root.settings-name; label: "Full name"; placeholder: "Your name"; } }
-                                        Field {
-                                            label: "Email";
-                                            hint: "Email changes require re-verification and are not available in this build.";
-                                            TInput { text: root.user-email; label: "Email"; enabled: false; }
+                                spacing: 14px;
+                                PageHeader { title: "Settings"; icon: @image-url("icons/settings.svg"); subtitle: "Profile, security, appearance and updates — all in one view."; }
+                                GridLayout {
+                                    spacing: 12px;
+                                    Card {
+                                        row: 0; col: 0;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Appearance"; }
+                                            Muted { text: Theme.dark ? "Dark theme is on." : "White theme is on."; }
+                                            HorizontalLayout { alignment: start; ThemeToggle { focus-id: "settings-theme-toggle"; clicked => { root.action("theme-toggle", ""); } } }
                                         }
-                                        Muted { text: root.settings-badges; }
-                                        if root.settings-expiry != "": Muted { text: root.settings-expiry; }
-                                        HorizontalLayout { alignment: start; TButton { label: "Save profile"; variant: "primary"; loading: root.settings-busy; clicked => { root.action("settings-save", ""); } } }
                                     }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-                                        CardTitle { text: "Security"; }
-                                        Muted { text: "Password management"; }
-                                        if root.firebase-mode: Muted { text: "Passwords are managed by Firebase Authentication. Use “Forgot password” on the sign-in screen to reset yours; the TETHERLAB server never sees or stores it."; }
-                                        if !root.firebase-mode: VerticalLayout {
-                                            spacing: 14px;
-                                            Field { label: "Current password"; TInput { text <=> root.settings-current; label: "Current password"; password: true; placeholder: "••••••••••"; } }
-                                            Field {
-                                                label: "New password";
-                                                hint: "At least 10 characters with upper, lower and a number.";
-                                                TInput { text <=> root.settings-new; label: "New password"; description: "At least 10 characters with upper, lower and a number."; password: true; placeholder: "••••••••••"; }
+                                    Card {
+                                        row: 0; col: 1;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Software update"; }
+                                            Muted { text: "Version " + root.app-version + " · SHA-256 verified GitHub releases."; }
+                                            if root.update-status != "": Muted { text: root.update-status; }
+                                            HorizontalLayout {
+                                                spacing: 10px; alignment: start;
+                                                TButton { label: "Check for updates"; variant: "ghost"; loading: root.update-busy; clicked => { root.action("update-check", ""); } }
+                                                if root.update-available && !root.update-ready: TButton { label: "Update to " + root.update-version; variant: "primary"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                                                if root.update-ready: TButton { label: "Restart now"; variant: "primary"; clicked => { root.action("update-restart", ""); } }
                                             }
-                                            HorizontalLayout { alignment: start; TButton { label: "Change password"; variant: "primary"; loading: root.settings-busy; clicked => { root.action("settings-password", ""); } } }
-                                        }
-                                        Muted { text: "Sessions"; }
-                                        HorizontalLayout { alignment: start; TButton { label: "Sign out everywhere"; variant: "ghost"; clicked => { root.action("logout-all", ""); } } }
-                                    }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
-                                        CardTitle { text: "Software update"; }
-                                        Muted { text: "Current version " + root.app-version + ". Updates come from the official GitHub releases and are verified by SHA-256 before installing."; }
-                                        if root.update-status != "": Muted { text: root.update-status; }
-                                        HorizontalLayout {
-                                            spacing: 10px; alignment: start;
-                                            TButton { label: "Check for updates"; variant: "ghost"; loading: root.update-busy; clicked => { root.action("update-check", ""); } }
-                                            if root.update-available && !root.update-ready: TButton { label: "Update to " + root.update-version; variant: "primary"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
-                                            if root.update-ready: TButton { label: "Restart now"; variant: "primary"; clicked => { root.action("update-restart", ""); } }
                                         }
                                     }
-                                }
-                                Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 10px;
-                                        CardTitle { text: "Appearance"; }
-                                        Muted { text: "Operating-system preference"; }
-                                        Muted { text: "TetherLab uses a light-first design and automatically follows your operating system dark-mode preference. There is no manual theme switch in this design."; }
+                                    Card {
+                                        row: 1; col: 0;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Profile"; }
+                                            Field { label: "Full name"; TInput { text <=> root.settings-name; label: "Full name"; placeholder: "Your name"; } }
+                                            Field {
+                                                label: "Email";
+                                                hint: "Email changes require re-verification and are not available in this build.";
+                                                TInput { text: root.user-email; label: "Email"; enabled: false; }
+                                            }
+                                            Muted { text: root.settings-badges; }
+                                            if root.settings-expiry != "": Muted { text: root.settings-expiry; }
+                                            HorizontalLayout { alignment: start; TButton { label: "Save profile"; variant: "primary"; loading: root.settings-busy; clicked => { root.action("settings-save", ""); } } }
+                                        }
+                                    }
+                                    Card {
+                                        row: 1; col: 1;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Security"; }
+                                            if root.firebase-mode: Muted { text: "Passwords are managed by Firebase Authentication. Use “Forgot password” on the sign-in screen to reset yours; the TETHERLAB server never sees or stores it."; }
+                                            if !root.firebase-mode: VerticalLayout {
+                                                spacing: 10px;
+                                                Field { label: "Current password"; TInput { text <=> root.settings-current; label: "Current password"; password: true; placeholder: "••••••••••"; } }
+                                                Field {
+                                                    label: "New password";
+                                                    hint: "At least 10 characters with upper, lower and a number.";
+                                                    TInput { text <=> root.settings-new; label: "New password"; description: "At least 10 characters with upper, lower and a number."; password: true; placeholder: "••••••••••"; }
+                                                }
+                                                HorizontalLayout { spacing: 10px; alignment: start;
+                                                    TButton { label: "Change password"; variant: "primary"; loading: root.settings-busy; clicked => { root.action("settings-password", ""); } }
+                                                    TButton { label: "Sign out everywhere"; variant: "ghost"; clicked => { root.action("logout-all", ""); } }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
 
                             if root.route == "support": VerticalLayout {
                                 spacing: 18px;
-                                PageHeader { title: "Help and Support"; subtitle: "Answers first, then a direct line if you still need help."; }
+                                PageHeader { title: "Help and Support"; icon: @image-url("icons/support.svg"); subtitle: "Answers first, then a direct line if you still need help."; }
                                 Banner { text: "Support will never ask for your seed phrase, private key or password. Anyone who does is trying to steal from you — close the conversation."; tone: "error"; }
+                                GridLayout {
+                                    spacing: 12px;
                                 Card {
+                                    row: 0; col: 0;
                                     VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 14px;
+                                        padding: 16px;
+                                        spacing: 12px;
                                         CardTitle { text: "Contact support"; }
                                         Muted { text: root.support-note; }
                                         Field { label: "Subject"; TInput { text <=> root.support-subject; label: "Subject"; placeholder: "What do you need help with?"; } }
@@ -2212,8 +2225,9 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Card {
+                                    row: 0; col: 1;
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding: 16px;
                                         spacing: 12px;
                                         CardTitle { text: "Latest announcements"; }
                                         Muted { text: "Service notices from the admin"; }
@@ -2225,6 +2239,7 @@ export component AppWindow inherits Window {
                                             Muted { text: row.detail; font-size: 11px; }
                                         }
                                     }
+                                }
                                 }
                             }
 
@@ -2498,7 +2513,7 @@ export component AppWindow inherits Window {
                             // Safe default: initial focus is Cancel, not the
                             // credit-spending action.
                             confirm-cancel := TButton { label: "Cancel"; focus-id: "modal-confirm-cancel"; in-modal: true; enabled: !root.confirm-busy; clicked => { root.confirm-open = false; } init => { self.focus-control(); } }
-                            confirm-run := TButton { label: root.maintenance != "" ? "Maintenance" : "Run"; focus-id: "modal-confirm-run"; in-modal: true; variant: "primary"; enabled: root.maintenance == ""; loading: root.confirm-busy; clicked => { root.action("confirm-run", ""); } }
+                            confirm-run := TButton { label: root.maintenance != "" ? "Maintenance" : "Buy"; focus-id: "modal-confirm-run"; in-modal: true; variant: "primary"; enabled: root.maintenance == ""; loading: root.confirm-busy; clicked => { root.action("confirm-run", ""); } }
                         }
                     }
                 }

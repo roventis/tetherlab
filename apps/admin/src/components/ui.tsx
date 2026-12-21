@@ -227,13 +227,18 @@ export function Pagination({
 
 function useDialog(onClose: () => void) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Latest onClose in a ref: callers pass inline arrows, so depending on
+  // onClose re-ran this effect on EVERY render (each keystroke) and the
+  // initial-focus call yanked focus back to the first field (v0.1.23 fix).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
     panel?.querySelector<HTMLElement>("input, select, textarea, button:not([aria-label='Close'])")?.focus();
     const handler = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !panel) return;
@@ -255,7 +260,7 @@ function useDialog(onClose: () => void) {
       document.removeEventListener("keydown", handler);
       previous?.focus();
     };
-  }, [onClose]);
+  }, []);
   return panelRef;
 }
 

@@ -416,7 +416,7 @@ pub struct SimulationRun {
     pub mode: String, // always "local_simulation"
     pub simulated_usdt_amount: f64,
     pub demo_credits_spent: i64,
-    pub status: String, // completed | failed | refunded
+    pub status: String, // pending | completed | failed | refunded
     pub steps: Vec<SimulationStep>,
     pub created_at: DateTime<Utc>,
 }

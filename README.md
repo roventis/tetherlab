@@ -13,6 +13,8 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.23 (2026-12-21):** Deposit/USDT history same-to-same shared layout; Overview Activity removed, Volume→USDT; products small cards grid with USDT + Tron/Ethereum/BNB icons, Start→Buy confirm (price/credits/balance, in-app only, no external wallet), Pending order in history + admin user Orders (Complete/Reject-refund); box grids for Settings (fits 1024×640), Subscription, Notifications, Wallet, Networks, Payments, Support; header Messages icon redesigned; admin typing focus-jump fixed (dialog mount-only focus, verified multi-digit typing stays put). Tests PHP 346/346, Rust API 86/86.
+>
 > **v0.1.22 (2026-12-21):** Software: permanent left icon-only rail
 > (symbols only), bottom arrow expands/slides to show names, collapse
 > back; hamburger removed from header; Deposit History removed from
@@ -62,6 +64,8 @@ yet — admin must set it in admin Settings before credit purchases work).
 | --- |
 | ![Website landing page](docs/screenshots/website-landing-v0.1.21.png) |
 
+| ![USDT product cards, dark](docs/screenshots/software-usdt-cards-dark-v0.1.23.png) | ![Settings boxes, white](docs/screenshots/software-settings-white-v0.1.23.png) |
+| ![Deposit history, dark](docs/screenshots/software-transactions-deposit-dark-v0.1.23.png) | ![USDT history, white](docs/screenshots/software-transactions-usdt-white-v0.1.23.png) |
 | ![Rail collapsed, dark](docs/screenshots/software-rail-collapsed-dark-v0.1.22.png) | ![Rail expanded, white](docs/screenshots/software-rail-expanded-white-v0.1.22.png) |
 | ![Software USDT compact, dark](docs/screenshots/software-usdt-dark-v0.1.20.png) | ![Software Subscription, dark](docs/screenshots/software-subscription-dark-v0.1.20.png) |
 | ![Software Messages, dark](docs/screenshots/software-messages-dark-v0.1.20.png) | ![Drawer under header, no Networks](docs/screenshots/software-drawer-dark-v0.1.20.png) |

@@ -83,6 +83,27 @@ export interface ThreadDetail {
   user?: Record<string, unknown> | null;
 }
 
+/** Pending-order review (POST /admin/orders/{id}/review). The shared
+ *  SimulationStatus type predates "pending", so status stays string. */
+export type OrderReviewAction = "complete" | "reject";
+
+export interface OrderRow {
+  id: string;
+  reference: string;
+  user_id: string;
+  product_name: string;
+  network: string;
+  simulated_usdt_amount: number;
+  demo_credits_spent: number;
+  status: string; // pending | completed | refunded | failed
+  created_at: string;
+}
+
+export interface OrderReviewResponse {
+  run: OrderRow;
+  wallet?: { user_id: string; demo_credit_balance: number } | null;
+}
+
 /** Accept {items}, {plans}/{subscriptions}/{threads}, or a bare array. */
 export function unwrapList<T>(data: unknown, ...keys: string[]): T[] {
   if (Array.isArray(data)) return data as T[];
@@ -160,4 +181,8 @@ export const extraApi = {
     api.request<unknown>("POST", `/admin/messages/${enc(userId)}`, { body }),
   markThreadRead: (api: TetherLabApi, userId: string) =>
     api.request<unknown>("POST", `/admin/messages/${enc(userId)}/read`, {}),
+
+  /** Complete a pending order, or reject it (credits refunded). */
+  reviewOrder: (api: TetherLabApi, id: string, action: OrderReviewAction) =>
+    api.request<OrderReviewResponse>("POST", `/admin/orders/${enc(id)}/review`, { action }),
 };

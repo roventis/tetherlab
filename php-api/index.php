@@ -92,6 +92,7 @@ $routes = [
     ['DELETE', '/admin/users/{id}', 'h_admin_delete_user'],
     ['POST',   '/admin/users/{id}/reset-password', 'h_admin_reset_user_password'],
     ['GET',    '/admin/users/{id}/simulations', 'h_admin_user_simulations'],
+    ['POST',   '/admin/orders/{id}/review', 'h_admin_review_order'],
     ['POST',   '/admin/credits/adjust', 'h_admin_adjust_credits'],
     ['GET',    '/admin/credit-requests', 'h_admin_credit_requests'],
     ['POST',   '/admin/credit-requests/{id}/review', 'h_admin_review_credit_request'],

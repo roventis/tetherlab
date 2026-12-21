@@ -190,7 +190,7 @@ export interface CreditRequest {
   reviewed_at: string | null;
 }
 
-export type SimulationStatus = "completed" | "failed" | "refunded";
+export type SimulationStatus = "pending" | "completed" | "failed" | "refunded";
 
 /** A LOCAL record. Fictional values; no blockchain interaction. */
 export interface SimulationRun {

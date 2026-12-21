@@ -443,39 +443,32 @@ function tl_normalize_tx_hash(string $network, string $txHash): string {
     }
     return '0x' . strtolower(substr($txHash, -64));
 }
-/** F step log, same content as services/api/src/simulator.rs. */
-function tl_F_steps(array $product): array {
-    [$feeNote, $confirmNote] = match ($product['network']) {
-        'trc20' => [
-            'On TRON, transfers consume bandwidth/energy instead of a gas auction; TRC-20 USDT moves on mainnet would need TRX for fees. This charges fictional credits only.',
-            'A real TRC-20 transfer is typically confirmed by solidified blocks in about a minute. No block exists here — this is a local step log, not a confirmation.',
-        ],
-        'erc20' => [
-            'On Ethereum, an ERC-20 transfer pays gas priced in gwei; the sender needs ETH, not USDT, for fees. This charges fictional credits only.',
-            'A real ERC-20 transfer finalizes after block confirmations on-chain. No block exists here — this is a local step log, not a confirmation.',
-        ],
-        default => [
-            'On BNB Smart Chain, a BEP-20 transfer pays gas in BNB. This charges fictional credits only.',
-            'A real BEP-20 transfer confirms within seconds on-chain. No block exists here — this is a local step log, not a confirmation.',
-        ],
-    };
-    $amount = (float)$product['simulated_usdt_amount'];
-    $amountStr = rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
+/** Order step logs, same content as services/api/src/simulator.rs.
+   Buying creates a PENDING order: credits are held (already debited)
+   until an administrator completes or rejects it. Fictional, in-app
+   only — nothing is ever sent to any external wallet. */
+function tl_pending_order_steps(int $credits): array {
     return [
-        ['label' => 'Created (local only)',
-         'detail' => "$amountStr USDT on " . strtoupper($product['network']) . ' — fictional F value, not real USDT and not redeemable.',
+        ['label' => 'Pending admin review',
+         'detail' => "$credits fictional credits are held for this order while an administrator reviews it. Fictional and in-app only — nothing is sent to any external wallet.",
          'at_offset_ms' => 0],
-        ['label' => 'Credits debited',
-         'detail' => ((int)$product['demo_credit_cost']) . ' fictional credits were debited atomically by the server. credits have no cash value.',
-         'at_offset_ms' => 120],
-        ['label' => 'Fee model explained', 'detail' => $feeNote, 'at_offset_ms' => 450],
-        ['label' => 'Confirmation model explained', 'detail' => $confirmNote, 'at_offset_ms' => 900],
-        ['label' => 'Completed',
-         'detail' => 'Local run finished. Nothing was broadcast to any network; there is no transaction hash.',
-         'at_offset_ms' => 1400],
     ];
 }
-
+function tl_completed_order_steps(float $amount): array {
+    $amountStr = rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
+    return [
+        ['label' => 'Completed',
+         'detail' => "Administrator completed this order. $amountStr USDT is fictional and in-app only — nothing was sent to any external wallet and there is no transaction hash.",
+         'at_offset_ms' => 0],
+    ];
+}
+function tl_rejected_order_steps(int $credits): array {
+    return [
+        ['label' => 'Rejected — credits refunded',
+         'detail' => "$credits fictional credits were refunded to the in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
+         'at_offset_ms' => 0],
+    ];
+}
 /* ---------------- config only: networks + settings, no demo data ---------------- */
 function tl_seed_networks(): array {
     return [

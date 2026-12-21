@@ -169,3 +169,13 @@ test("accessible navigation and icon-only destructive actions are labelled", () 
   assert.match(pages, /aria-label=\{`Delete \$\{a\.title\}`\}/);
   assert.match(pages, /aria-label=\{`Role for \$\{u\.email\}`\}/);
 });
+
+test("dialog focus does not jump to first field while typing (v0.1.23)", () => {
+  const ui = read("apps/admin/src/components/ui.tsx");
+  // Inline onClose arrows change identity every render; the dialog
+  // effect must run once on mount, never depend on onClose, or each
+  // keystroke refocuses the first input (product name).
+  assert.match(ui, /const onCloseRef = useRef\(onClose\);/);
+  assert.match(ui, /onCloseRef\.current\(\);/);
+  assert.doesNotMatch(ui, /\}, \[onClose\]\);/);
+});

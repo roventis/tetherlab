@@ -14,6 +14,7 @@ import {
   newIdempotencyKey, type Announcement, type CreditRequest, type Product, type User,
 } from "@tetherlab/shared";
 import { errorMessage, useAdmin, useAsync } from "../lib/core";
+import { extraApi, type OrderReviewAction } from "../lib/extraApi";
 
 export function StatusBadge({ status }: { status: string }) {
   const tone =
@@ -21,7 +22,7 @@ export function StatusBadge({ status }: { status: string }) {
       ? "accent"
       : ["pending", "awaiting_payment", "confirming"].includes(status)
         ? "warning"
-        : ["suspended", "rejected", "expired", "failed", "cancelled", "canceled"].includes(status)
+        : ["suspended", "rejected", "refunded", "expired", "failed", "cancelled", "canceled"].includes(status)
           ? "danger"
           : "neutral";
   const label = status.replaceAll("_", " ");
@@ -477,6 +478,7 @@ export function AdminUsers() {
   const [notifyTitle, setNotifyTitle] = useState("");
   const [notifyBody, setNotifyBody] = useState("");
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
 
   const { data: all, error, loading, reload } = useAsync(
     () => fetchAll((p) => api.adminUsers({ page: p, page_size: 100 })),
@@ -589,6 +591,17 @@ export function AdminUsers() {
     } catch (e) { toast("error", "Adjustment failed", errorMessage(e)); }
     finally { setBusy(false); }
   }
+  async function reviewOrder(orderId: string, action: OrderReviewAction) {
+    setOrderBusyId(orderId);
+    try {
+      const res = await extraApi.reviewOrder(api, orderId, action);
+      toast("success",
+        action === "complete" ? "Order completed" : "Order rejected — credits refunded",
+        `${res.run.reference} · ${res.run.status} (fictional, in-app only)`);
+      userDetail.reload();
+    } catch (e) { toast("error", "Order review failed", errorMessage(e)); userDetail.reload(); }
+    finally { setOrderBusyId(null); }
+  }
   const toggleCheck = (id: string) => setChecked((prev) => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -596,7 +609,13 @@ export function AdminUsers() {
   });
   const sel = userDetail.data?.user ?? selected;
   const d = userDetail.data;
-  const tabs = ["profile", "credits", "ip", "device", "sessions", "activity", "transfers", "payments", "requests", "notifications"] as const;
+  const tabs = ["profile", "credits", "ip", "device", "sessions", "activity", "orders", "payments", "requests", "notifications"] as const;
+  // Pending orders first (server also orders them first within the
+  // latest-20 cap); shared SimulationStatus predates "pending".
+  const orders = [...(d?.recent.runs ?? [])].sort((a, b) =>
+    Number((b.status as string) === "pending") - Number((a.status as string) === "pending"));
+  const pendingOrders = orders.filter((r) => (r.status as string) === "pending");
+  const otherOrders = orders.filter((r) => (r.status as string) !== "pending");
   const kv = (rows: Array<[string, unknown]>) => (
     <dl className="space-y-2 text-[13px]">
       {rows.map(([k, v]) => (
@@ -868,7 +887,7 @@ export function AdminUsers() {
             {tab === "activity" && (
               <div className="grid grid-cols-2 gap-2 text-[13px]">
                 {([
-                  ["Runs / transactions", d?.counts.runs], ["Ledger entries", d?.counts.ledger_entries],
+                  ["Orders", d?.counts.runs], ["Ledger entries", d?.counts.ledger_entries],
                   ["Credit requests", d?.counts.credit_requests], ["Pending requests", d?.counts.pending_credit_requests],
                   ["Invoices", d?.counts.invoices], ["Paid invoices", d?.counts.paid_invoices],
                   ["Notifications", d?.counts.notifications], ["Unread", d?.counts.unread_notifications],
@@ -881,13 +900,69 @@ export function AdminUsers() {
                 ))}
               </div>
             )}
-            {tab === "transfers" && (
+            {tab === "orders" && (
               <div className="space-y-4">
-                <ActivityList title="Transfers / transactions (latest 20)" rows={(d?.recent.runs ?? []).map((r) => ({
-                  id: r.id,
-                  main: `${r.reference} · ${r.product_name} · ${formatSimulatedUsdt(r.simulated_usdt_amount)} USDT (fictional)`,
-                  sub: `${r.network.toUpperCase()} · ${r.status} · ${formatDemoCredits(r.demo_credits_spent)} credits · ${formatDate(r.created_at)}`,
-                }))} />
+                <div>
+                  <h4 className="mb-2 text-sm font-semibold">
+                    Orders (latest 20, pending first)
+                    {pendingOrders.length > 0 && (
+                      <span className="ml-2"><Badge tone="warning">{pendingOrders.length} pending</Badge></span>
+                    )}
+                  </h4>
+                  <p className="mb-2 text-[12px] text-text-secondary">
+                    Buying holds the credits as a pending order. Complete it, or reject it to refund
+                    the held credits. Fictional and in-app only — nothing is sent to any external wallet.
+                  </p>
+                  {orders.length === 0 ? (
+                    <p className="text-[13px] text-text-secondary">No orders.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {pendingOrders.map((r) => (
+                        <li key={r.id} className="rounded-lg border border-amber-500/60 bg-amber-500/10 px-3 py-2 text-sm">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium break-all">
+                              {r.reference} · {r.product_name} · {formatSimulatedUsdt(r.simulated_usdt_amount)} USDT (fictional)
+                            </span>
+                            <StatusBadge status={r.status as string} />
+                          </span>
+                          <span className="block text-xs text-text-secondary break-all">
+                            {r.network.toUpperCase()} · {formatDemoCredits(r.demo_credits_spent)} credits held · {formatDate(r.created_at)}
+                          </span>
+                          <span className="mt-2 flex flex-wrap gap-2">
+                            <Button variant="primary" className="px-2.5 py-1 text-xs"
+                              loading={orderBusyId === r.id}
+                              disabled={orderBusyId !== null || sel.id === me?.id}
+                              onClick={() => void reviewOrder(r.id, "complete")}>
+                              Complete
+                            </Button>
+                            <Button variant="danger" className="px-2.5 py-1 text-xs"
+                              loading={orderBusyId === r.id}
+                              disabled={orderBusyId !== null || sel.id === me?.id}
+                              onClick={() => void reviewOrder(r.id, "reject")}>
+                              Reject (refund credits)
+                            </Button>
+                            {sel.id === me?.id && (
+                              <span className="text-[12px] text-text-secondary">You cannot review your own order.</span>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                      {otherOrders.map((r) => (
+                        <li key={r.id} className="rounded-lg border border-border px-3 py-2 text-sm">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium break-all">
+                              {r.reference} · {r.product_name} · {formatSimulatedUsdt(r.simulated_usdt_amount)} USDT (fictional)
+                            </span>
+                            <StatusBadge status={r.status as string} />
+                          </span>
+                          <span className="block text-xs text-text-secondary break-all">
+                            {r.network.toUpperCase()} · {formatDemoCredits(r.demo_credits_spent)} credits · {formatDate(r.created_at)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 <ActivityList title="Testnet records (latest 20)" rows={(d?.recent.testnet_records ?? []).map((r) => ({
                   id: r.id, main: `${r.network.toUpperCase()} · ${r.status.replaceAll("_", " ")}`,
                   sub: `${r.note} · ${formatDate(r.created_at)}`,

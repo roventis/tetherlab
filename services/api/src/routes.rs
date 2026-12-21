@@ -870,6 +870,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(admin_reset_password),
         )
         .route("/admin/users/{id}/simulations", get(admin_user_simulations))
+        .route("/admin/orders/{id}/review", post(admin_review_order))
         .route("/admin/credits/adjust", post(admin_adjust_credits))
         .route("/admin/credit-requests", get(admin_list_credit_requests))
         .route(
@@ -2386,6 +2387,91 @@ struct RunSimulationBody {
     product_id: String,
 }
 
+/// Buying a product creates a PENDING order: credits are debited
+/// atomically (held) in the caller's transaction and stay held until an
+/// administrator completes or rejects the order (reject refunds via the
+/// ledger — see review_order_db). Fictional, in-app only; nothing is
+/// sent to any external wallet. Mirrors PHP h_run_simulation.
+fn create_pending_order_db(
+    db: &mut Db,
+    user: &UserRecord,
+    product_id: &str,
+    key: &str,
+    fingerprint: &str,
+) -> Result<Value, ApiErr> {
+    match db.idempotent_replay("simulation", key, &user.id, fingerprint) {
+        Ok(Some(replay)) => return Ok(replay),
+        Ok(None) => {}
+        Err(e) => return Err(err(StatusCode::CONFLICT, "idempotency_conflict", e)),
+    }
+    if let Some(settings) = &db.settings {
+        if !settings.feature_flags.simulator_enabled && !user.role.is_admin() {
+            return Err(forbidden("currently disabled by the administrator"));
+        }
+    }
+    let product = db
+        .products
+        .iter()
+        .find(|p| p.id == product_id && p.active)
+        .cloned()
+        .ok_or_else(|| not_found("active product"))?;
+    if !db
+        .networks
+        .iter()
+        .any(|n| n.id == product.network && n.enabled)
+    {
+        return Err(forbidden(format!(
+            "network {} is currently disabled",
+            product.network
+        )));
+    }
+    let run_id = new_id();
+    db.apply_credit_delta(
+        &user.id,
+        -product.demo_credit_cost,
+        "simulation_spend",
+        &format!("Local: {} (fictional credits)", product.name),
+        Some(&run_id),
+        Some(&user.id),
+    )
+    .map_err(|e| err(StatusCode::PAYMENT_REQUIRED, "insufficient_demo_credits", e))?;
+    let run = SimulationRun {
+        id: run_id,
+        reference: reference("TL"),
+        user_id: user.id.clone(),
+        product_id: product.id.clone(),
+        product_name: product.name.clone(),
+        network: product.network.clone(),
+        mode: "local_simulation".into(),
+        simulated_usdt_amount: product.simulated_usdt_amount,
+        demo_credits_spent: product.demo_credit_cost,
+        status: "pending".into(),
+        steps: crate::simulator::pending_order_steps(product.demo_credit_cost),
+        created_at: now(),
+    };
+    db.simulations.push(run.clone());
+    db.notify(
+        &user.id,
+        "Order pending",
+        &format!(
+            "{} — {} USDT (fictional, in-app only). Reference {}. Credits are held until an administrator completes or rejects this order; nothing is sent to any external wallet.",
+            product.name,
+            crate::simulator::format_amount(product.simulated_usdt_amount),
+            run.reference
+        ),
+        "info",
+    );
+    let wallet = db
+        .wallets
+        .iter()
+        .find(|w| w.user_id == user.id)
+        .cloned()
+        .unwrap();
+    let response = json!({ "run": run, "wallet": wallet });
+    db.record_idempotency("simulation", key, &user.id, fingerprint, response.clone());
+    Ok(response)
+}
+
 async fn run_simulation(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -2397,81 +2483,14 @@ async fn run_simulation(
     let key = idempotency_key(&headers)
         .ok_or_else(|| bad("Idempotency-Key header is required for runs"))?;
     let fingerprint = crate::db::sha256_hex(format!("simulation:{}", body.product_id).as_bytes());
-    // One SQL transaction: idempotency check, balance debit, ledger entry,
-    // record, notification and idempotency record commit or
-    // roll back together. Concurrent duplicates serialize on BEGIN
-    // IMMEDIATE, so a second request replays instead of double-spending.
+    // One SQL transaction: idempotency check, balance debit (held),
+    // ledger entry, pending order, notification and idempotency record
+    // commit or roll back together. Concurrent duplicates serialize on
+    // BEGIN IMMEDIATE, so a second request replays instead of
+    // double-spending.
     let response = transact(&state, |db| {
         revalidate_user_session(db, &user, session_id.as_deref())?;
-        match db.idempotent_replay("simulation", &key, &user.id, &fingerprint) {
-            Ok(Some(replay)) => return Ok(replay),
-            Ok(None) => {}
-            Err(e) => return Err(err(StatusCode::CONFLICT, "idempotency_conflict", e)),
-        }
-        if let Some(settings) = &db.settings {
-            if !settings.feature_flags.simulator_enabled && !user.role.is_admin() {
-                return Err(forbidden("currently disabled by the administrator"));
-            }
-        }
-        let product = db
-            .products
-            .iter()
-            .find(|p| p.id == body.product_id && p.active)
-            .cloned()
-            .ok_or_else(|| not_found("active product"))?;
-        if !db
-            .networks
-            .iter()
-            .any(|n| n.id == product.network && n.enabled)
-        {
-            return Err(forbidden(format!(
-                "network {} is currently disabled",
-                product.network
-            )));
-        }
-        let run_id = new_id();
-        db.apply_credit_delta(
-            &user.id,
-            -product.demo_credit_cost,
-            "simulation_spend",
-            &format!("Local: {} (fictional credits)", product.name),
-            Some(&run_id),
-            Some(&user.id),
-        )
-        .map_err(|e| err(StatusCode::PAYMENT_REQUIRED, "insufficient_demo_credits", e))?;
-        let run = SimulationRun {
-            id: run_id,
-            reference: reference("TL"),
-            user_id: user.id.clone(),
-            product_id: product.id.clone(),
-            product_name: product.name.clone(),
-            network: product.network.clone(),
-            mode: "local_simulation".into(),
-            simulated_usdt_amount: product.simulated_usdt_amount,
-            demo_credits_spent: product.demo_credit_cost,
-            status: "completed".into(),
-            steps: crate::simulator::F_steps(&product),
-            created_at: now(),
-        };
-        db.simulations.push(run.clone());
-        db.notify(
-            &user.id,
-            "Completed",
-            &format!(
-                "{} — {} USDT (fictional, local only). Reference {}",
-                product.name, product.simulated_usdt_amount, run.reference
-            ),
-            "success",
-        );
-        let wallet = db
-            .wallets
-            .iter()
-            .find(|w| w.user_id == user.id)
-            .cloned()
-            .unwrap();
-        let response = json!({ "run": run, "wallet": wallet });
-        db.record_idempotency("simulation", &key, &user.id, &fingerprint, response.clone());
-        Ok(response)
+        create_pending_order_db(db, &user, &body.product_id, &key, &fingerprint)
     })?;
     state.emit("simulation");
     Ok(Json(response))
@@ -3386,6 +3405,7 @@ async fn simulate_verified_webhook(
 // RBAC matrix (Phase 6C):
 // - admin + super_admin: stats, products CRUD/reorder, announcements,
 //   users list/simulations, credit-request list/review (not own),
+//   order review complete/reject (not own; reject refunds credits),
 //   payments list/review-reject (not own), audit logs,
 //   networks/plans/settings GET.
 // - super_admin only: settings/networks/plans PATCH, credit adjust
@@ -3812,6 +3832,19 @@ async fn admin_user_detail(
             .max(),
     );
     let now = chrono::Utc::now();
+    // Pending orders first so they never fall off the 20 cap.
+    let mut recent_runs: Vec<SimulationRun> = db
+        .simulations
+        .iter()
+        .filter(|r| r.user_id == id)
+        .cloned()
+        .collect();
+    recent_runs.sort_by(|a, b| {
+        (a.status != "pending")
+            .cmp(&(b.status != "pending"))
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
+    recent_runs.truncate(20);
     Ok(Json(json!({
         "user": PublicUser::admin_from(user),
         "device_history": recent20(db.device_history.iter().filter(|d| d.user_id == id).collect(), |d| d.created_at),
@@ -3834,7 +3867,7 @@ async fn admin_user_detail(
             "active_sessions": db.sessions.iter().filter(|s| s.user_id == id && s.revoked_at.is_none() && s.expires_at > now).count(),
         },
         "recent": {
-            "runs": recent20(db.simulations.iter().filter(|r| r.user_id == id).collect(), |r| r.created_at),
+            "runs": recent_runs,
             "ledger": recent20(db.ledger.iter().filter(|e| e.user_id == id).collect(), |r| r.created_at),
             "invoices": recent20(db.invoices.iter().filter(|i| i.user_id == id).collect(), |r| r.created_at),
             "credit_requests": recent20(db.credit_requests.iter().filter(|r| r.user_id == id).collect(), |r| r.created_at),
@@ -4344,6 +4377,132 @@ async fn admin_review_credit_request(
     })?;
     state.emit("credits");
     Ok(Json(json!({ "request": updated })))
+}
+
+/// Review a pending order (core, unit-testable): complete moves
+/// pending -> completed; reject moves pending -> refunded and refunds
+/// the held credits atomically via the ledger (entry_type
+/// refund_simulation) in the caller's transaction. Never your own
+/// order; non-pending => 409 already_reviewed (second review too).
+/// Fictional, in-app only — completing sends nothing to any external
+/// wallet. Mirrors PHP h_admin_review_order.
+fn review_order_db(
+    db: &mut Db,
+    admin: &UserRecord,
+    id: &str,
+    action: &str,
+) -> Result<Value, ApiErr> {
+    if !matches!(action, "complete" | "reject") {
+        return Err(bad("action must be complete or reject"));
+    }
+    let idx = db
+        .simulations
+        .iter()
+        .position(|r| r.id == id)
+        .ok_or_else(|| not_found("order"))?;
+    if db.simulations[idx].user_id == admin.id {
+        return Err(forbidden("you cannot review your own order"));
+    }
+    if db.simulations[idx].status != "pending" {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "already_reviewed",
+            "this order was already reviewed",
+        ));
+    }
+    let run = db.simulations[idx].clone();
+    let credits = run.demo_credits_spent;
+    if action == "complete" {
+        db.simulations[idx].status = "completed".into();
+        db.simulations[idx].steps =
+            crate::simulator::completed_order_steps(run.simulated_usdt_amount);
+    } else {
+        db.apply_credit_delta(
+            &run.user_id,
+            credits,
+            "refund_simulation",
+            &format!(
+                "Refund for rejected order {}: {} (fictional credits)",
+                run.reference, run.product_name
+            ),
+            Some(&run.id),
+            Some(&admin.id),
+        )
+        .map_err(bad)?;
+        db.simulations[idx].status = "refunded".into();
+        db.simulations[idx].steps = crate::simulator::rejected_order_steps(credits);
+    }
+    let updated = db.simulations[idx].clone();
+    if action == "complete" {
+        db.notify(
+            &run.user_id,
+            "Order completed",
+            &format!(
+                "{} — {} USDT (fictional, in-app only). Reference {}. Nothing was sent to any external wallet.",
+                run.product_name,
+                crate::simulator::format_amount(run.simulated_usdt_amount),
+                run.reference
+            ),
+            "success",
+        );
+        db.audit(
+            Some(admin),
+            "admin.order_review",
+            "order",
+            Some(id),
+            format!("completed {} ({credits} credits held)", run.reference),
+        );
+    } else {
+        db.notify(
+            &run.user_id,
+            "Order rejected — credits refunded",
+            &format!(
+                "{} order {} was rejected by an administrator. {credits} fictional credits were refunded to your in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
+                run.product_name, run.reference
+            ),
+            "warning",
+        );
+        db.audit(
+            Some(admin),
+            "admin.order_review",
+            "order",
+            Some(id),
+            format!("rejected {}; refunded {credits} credits", run.reference),
+        );
+    }
+    let wallet = db
+        .wallets
+        .iter()
+        .find(|w| w.user_id == run.user_id)
+        .cloned();
+    Ok(json!({ "run": updated, "wallet": wallet }))
+}
+
+#[derive(Deserialize)]
+struct OrderReviewBody {
+    action: Option<String>,
+}
+
+/// POST /admin/orders/{id}/review {action: "complete"|"reject"} —
+/// admin + super_admin, same pattern as credit-request review.
+async fn admin_review_order(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<OrderReviewBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let action = body.action.unwrap_or_default();
+    if !matches!(action.as_str(), "complete" | "reject") {
+        return Err(bad("action must be complete or reject"));
+    }
+    let response = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        review_order_db(db, &admin, &id, &action)
+    })?;
+    state.emit("orders");
+    Ok(Json(response))
 }
 
 /// Serve a credit-request payment screenshot to admins only. There is no
@@ -7446,5 +7605,122 @@ mod tests {
         assert!(db.messages.is_empty());
         assert!(db.ledger.iter().all(|e| e.user_id != user.id));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn order_db() -> (Db, UserRecord, UserRecord) {
+        let mut db = Db::default();
+        crate::seed::seed_catalogue(&mut db);
+        let user = actor("u-order", Role::User);
+        let admin = actor("a-order", Role::Admin);
+        db.users.push(user.clone());
+        db.users.push(admin.clone());
+        db.products.push(product()); // p1, trc20, 1000 USDT, 60 credits
+        db.apply_credit_delta(&user.id, 500, "admin_grant", "test grant", None, None)
+            .unwrap();
+        (db, user, admin)
+    }
+
+    #[test]
+    fn buy_creates_pending_order_and_admin_completes() {
+        let (mut db, user, admin) = order_db();
+        let bought = create_pending_order_db(&mut db, &user, "p1", "ord-1", "fp-1").unwrap();
+        assert_eq!(bought["run"]["status"], "pending");
+        assert_eq!(bought["run"]["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(bought["run"]["steps"][0]["label"], "Pending admin review");
+        // Credits held: debited atomically at buy time.
+        assert_eq!(bought["wallet"]["demo_credit_balance"], 440);
+        assert!(db
+            .ledger
+            .iter()
+            .any(|e| e.entry_type == "simulation_spend" && e.amount == -60));
+        assert!(db.notifications.iter().any(|n| {
+            n.user_id == user.id
+                && n.title == "Order pending"
+                && n.body.contains("in-app only")
+                && n.body.contains("external wallet")
+        }));
+        // Replay: same pending order, no second debit.
+        let replay = create_pending_order_db(&mut db, &user, "p1", "ord-1", "fp-1").unwrap();
+        assert_eq!(replay["run"]["id"], bought["run"]["id"]);
+        assert_eq!(db.simulations.len(), 1);
+
+        let order_id = bought["run"]["id"].as_str().unwrap().to_string();
+        // Invalid action and missing order fail before any change.
+        assert_eq!(
+            review_order_db(&mut db, &admin, &order_id, "approve")
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            review_order_db(&mut db, &admin, "missing", "complete")
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let done = review_order_db(&mut db, &admin, &order_id, "complete").unwrap();
+        assert_eq!(done["run"]["status"], "completed");
+        assert_eq!(done["wallet"]["demo_credit_balance"], 440);
+        assert!(db
+            .notifications
+            .iter()
+            .any(|n| n.user_id == user.id && n.title == "Order completed"));
+        assert!(db
+            .audit_logs
+            .iter()
+            .any(|a| a.action == "admin.order_review" && a.detail.contains("completed")));
+        // Second review conflicts, whichever action.
+        let err = review_order_db(&mut db, &admin, &order_id, "reject").unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert_eq!(err.1, "already_reviewed");
+    }
+
+    #[test]
+    fn admin_reject_refunds_held_credits() {
+        let (mut db, user, admin) = order_db();
+        let bought = create_pending_order_db(&mut db, &user, "p1", "ord-2", "fp-2").unwrap();
+        let order_id = bought["run"]["id"].as_str().unwrap().to_string();
+        assert_eq!(bought["wallet"]["demo_credit_balance"], 440);
+        let rejected = review_order_db(&mut db, &admin, &order_id, "reject").unwrap();
+        assert_eq!(rejected["run"]["status"], "refunded");
+        assert_eq!(rejected["wallet"]["demo_credit_balance"], 500);
+        assert!(db.ledger.iter().any(|e| {
+            e.entry_type == "refund_simulation"
+                && e.amount == 60
+                && e.reference_id.as_deref() == Some(order_id.as_str())
+                && e.actor_id.as_deref() == Some(admin.id.as_str())
+        }));
+        assert!(db.notifications.iter().any(|n| {
+            n.user_id == user.id
+                && n.title == "Order rejected — credits refunded"
+                && n.body.contains("refunded")
+        }));
+        assert!(db
+            .audit_logs
+            .iter()
+            .any(|a| a.action == "admin.order_review" && a.detail.contains("refunded 60")));
+        // No double refund: second review conflicts, balance unchanged.
+        let err = review_order_db(&mut db, &admin, &order_id, "reject").unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert_eq!(
+            db.wallets
+                .iter()
+                .find(|w| w.user_id == user.id)
+                .unwrap()
+                .demo_credit_balance,
+            500
+        );
+    }
+
+    #[test]
+    fn admin_cannot_review_own_order() {
+        let (mut db, _user, admin) = order_db();
+        db.apply_credit_delta(&admin.id, 500, "admin_grant", "test grant", None, None)
+            .unwrap();
+        let bought = create_pending_order_db(&mut db, &admin, "p1", "ord-3", "fp-3").unwrap();
+        let order_id = bought["run"]["id"].as_str().unwrap().to_string();
+        let err = review_order_db(&mut db, &admin, &order_id, "complete").unwrap_err();
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+        assert_eq!(db.simulations[0].status, "pending");
     }
 }

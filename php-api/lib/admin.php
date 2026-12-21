@@ -3,6 +3,7 @@ declare(strict_types=1);
 /* Admin handlers. RBAC matrix (same as Rust routes.rs):
    - admin + super_admin: stats, products CRUD/reorder, announcements,
      users list/simulations, credit-request list/review (not own),
+     order review complete/reject (not own; reject refunds credits),
      payments list/review-reject (not own), audit logs, settings/networks/
      plans read.
    - super_admin only: settings/networks/plans PATCH, credit adjust (never
@@ -276,8 +277,9 @@ function h_admin_user_detail(string $id): void {
         // activity is stored anywhere). Each list capped at 20, newest
         // first; counts above give totals.
         'recent' => [
+            // Pending orders first so they never fall off the 20 cap.
             'runs' => array_map('tl_fmt_run', qAll($pdo,
-                'SELECT * FROM runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+                "SELECT * FROM runs WHERE user_id = ? ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 20", [$id])),
             'ledger' => array_map('tl_fmt_ledger', qAll($pdo,
                 'SELECT * FROM ledger WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
             'invoices' => array_map('tl_fmt_invoice', qAll($pdo,
@@ -472,6 +474,61 @@ function h_admin_review_credit_request(string $id): void {
         return $request;
     });
     tl_json(['request' => tl_fmt_credit_request($updated)]);
+}
+/* ---------------- orders (pending buys) ---------------- */
+/** Review a pending order: POST /admin/orders/{id}/review
+   {action: "complete"|"reject"}. Same pattern as credit-request review:
+   admin + super_admin, never your own order, non-pending => 409.
+   Complete: pending -> completed. Reject: pending -> refunded and the
+   held credits are refunded atomically via the ledger
+   (entry_type refund_simulation). Fictional, in-app only — completing
+   an order sends nothing to any external wallet. */
+function h_admin_review_order(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $action = (string)($body['action'] ?? '');
+    if (!in_array($action, ['complete', 'reject'], true)) {
+        throw errBad('action must be complete or reject');
+    }
+    $response = tl_tx(function (PDO $pdo) use ($auth, $id, $action) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $run = q1($pdo, 'SELECT * FROM runs WHERE id = ?' . tl_for_update(), [$id]);
+        if ($run === null) throw errNotFound('order');
+        if ($run['user_id'] === $admin['id']) throw errForbidden('you cannot review your own order');
+        if ($run['status'] !== 'pending') throw errConflict('already_reviewed', 'this order was already reviewed');
+        $credits = (int)$run['demo_credits_spent'];
+        $amountStr = rtrim(rtrim(number_format((float)$run['simulated_usdt_amount'], 2, '.', ''), '0'), '.');
+        if ($action === 'complete') {
+            $status = 'completed';
+            $steps = tl_completed_order_steps((float)$run['simulated_usdt_amount']);
+        } else {
+            $status = 'refunded';
+            $steps = tl_rejected_order_steps($credits);
+            // Refund the held credits in the same transaction.
+            tl_apply_credit_delta($pdo, $run['user_id'], $credits, 'refund_simulation',
+                "Refund for rejected order {$run['reference']}: {$run['product_name']} (fictional credits)",
+                $run['id'], $admin['id']);
+        }
+        qExec($pdo, "UPDATE runs SET status = ?, steps_json = ? WHERE id = ? AND status = 'pending'",
+            [$status, json_encode($steps), $id]);
+        $run = q1($pdo, 'SELECT * FROM runs WHERE id = ?', [$id]);
+        if ($action === 'complete') {
+            tl_notify($pdo, $run['user_id'], 'Order completed',
+                "{$run['product_name']} — $amountStr USDT (fictional, in-app only). Reference {$run['reference']}. Nothing was sent to any external wallet.",
+                'success');
+            tl_audit($pdo, $admin, 'admin.order_review', 'order', $id,
+                "completed {$run['reference']} ($credits credits held)");
+        } else {
+            tl_notify($pdo, $run['user_id'], 'Order rejected — credits refunded',
+                "{$run['product_name']} order {$run['reference']} was rejected by an administrator. $credits fictional credits were refunded to your in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
+                'warning');
+            tl_audit($pdo, $admin, 'admin.order_review', 'order', $id,
+                "rejected {$run['reference']}; refunded $credits credits");
+        }
+        return ['run' => tl_fmt_run($run), 'wallet' => tl_wallet($pdo, $run['user_id'])];
+    });
+    tl_json($response);
 }
 /** Serve a credit-request payment screenshot to admins only. There is no
     public URL for screenshots; the stored random filename is never sent. */

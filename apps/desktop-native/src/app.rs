@@ -58,6 +58,8 @@ pub struct State {
     pub tx_sort: String,
     pub tx_dir: String,
     pub tx_page: i64,
+    pub deposit_page: i64,
+    pub deposit_rows_all: Vec<RowData>,
     pub notif_search: String,
     pub notif_page: i64,
     pub docs_search: String,
@@ -123,6 +125,8 @@ impl State {
             tx_sort: "created".into(),
             tx_dir: "desc".into(),
             tx_page: 1,
+            deposit_page: 1,
+            deposit_rows_all: Vec::new(),
             notif_search: String::new(),
             notif_page: 1,
             docs_search: String::new(),
@@ -246,6 +250,75 @@ fn summary(page: i64, page_size: i64, total: i64) -> (String, i32) {
     let from = (page - 1) * page_size + 1;
     let to = (page * page_size).min(total);
     (format!("{from}–{to} of {total}"), pages as i32)
+}
+
+/// Deposit-history rows use the exact RowData shape of USDT-history rows
+/// (v0.1.23 same-to-same HistoryPage). `action_label` carries the raw
+/// status key used only for the shared status filter.
+fn deposit_status_key(raw: &str) -> &'static str {
+    match raw {
+        "completed" | "paid" | "confirmed" | "credited" => "completed",
+        "failed" | "expired" | "cancelled" | "canceled" | "rejected" => "failed",
+        "refunded" => "refunded",
+        "pending" | "awaiting_payment" => "pending",
+        _ => "other",
+    }
+}
+
+fn deposit_row_matches(row: &RowData, search: &str, network: &str, status: &str) -> bool {
+    if !network.is_empty() && !row.badge.eq_ignore_ascii_case(network) {
+        return false;
+    }
+    if !status.is_empty() && row.action_label.as_str() != status {
+        return false;
+    }
+    let needle = search.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    [
+        row.title.as_str(),
+        row.subtitle.as_str(),
+        row.value.as_str(),
+        row.badge.as_str(),
+        row.meta.as_str(),
+    ]
+    .iter()
+    .any(|field| field.to_lowercase().contains(&needle))
+}
+
+/// Apply the shared search/network/status filters + pagination to the
+/// merged deposit rows, mirroring the server-side USDT-history behaviour.
+fn apply_deposit_rows(app: &AppWindow) {
+    let (rows, page, pages, text) = {
+        let st = state();
+        let mut guard = st.lock().unwrap();
+        let filtered: Vec<RowData> = guard
+            .deposit_rows_all
+            .iter()
+            .filter(|row| {
+                deposit_row_matches(row, &guard.tx_search, &guard.tx_network, &guard.tx_status)
+            })
+            .cloned()
+            .collect();
+        let total = filtered.len() as i64;
+        let page_size = 15i64;
+        let pages = ((total + page_size - 1) / page_size).max(1);
+        guard.deposit_page = guard.deposit_page.clamp(1, pages);
+        let page = guard.deposit_page;
+        let start = ((page - 1) * page_size) as usize;
+        let rows: Vec<RowData> = filtered
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .collect();
+        let (text, pages) = summary(page, page_size, total);
+        (rows, page as i32, pages, text)
+    };
+    app.set_deposit_page(page);
+    app.set_deposit_pages(pages);
+    app.set_deposit_summary(text.into());
+    app.set_deposit_rows(model(rows));
 }
 
 pub fn toast(app: &AppWindow, kind: &str, title: &str, body: &str) {
@@ -553,16 +626,39 @@ fn icon_glyph(icon: &str) -> &'static str {
     }
 }
 
-
 fn apply_messages(app: &AppWindow, st: MessagesState) {
     app.set_msg_unread(st.unread as i32);
-    app.set_msg_rows(model(st.messages.iter().map(|m| row(&m.id,&m.body,"","",if m.sender=="admin"{"Support"}else{"You"},"",&format_date(&m.created_at),"",m.sender!="admin",0.0)).collect()));
+    app.set_msg_rows(model(
+        st.messages
+            .iter()
+            .map(|m| {
+                row(
+                    &m.id,
+                    &m.body,
+                    "",
+                    "",
+                    if m.sender == "admin" {
+                        "Support"
+                    } else {
+                        "You"
+                    },
+                    "",
+                    &format_date(&m.created_at),
+                    "",
+                    m.sender != "admin",
+                    0.0,
+                )
+            })
+            .collect(),
+    ));
 }
 fn load_messages(app: &AppWindow, mark_read: bool) {
     let api = state().lock().unwrap().api.clone();
     let weak = app.as_weak();
     spawn(async move {
-        if mark_read { let _ = api.read_messages().await; }
+        if mark_read {
+            let _ = api.read_messages().await;
+        }
         if let Ok(st) = api.messages().await {
             let _ = weak.upgrade_in_event_loop(move |app| apply_messages(&app, st));
         }
@@ -769,7 +865,11 @@ pub fn load_route(app: &AppWindow) {
                     ("page", Some(page.to_string())),
                     ("page_size", Some("12".into())),
                 ]);
-                let (products, wallet, sims) = tokio::join!(api.products(&query), api.wallet(), api.simulations("?page_size=4"));
+                let (products, wallet, sims) = tokio::join!(
+                    api.products(&query),
+                    api.wallet(),
+                    api.simulations("?page_size=4")
+                );
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if !current(generation) {
                         return;
@@ -794,7 +894,26 @@ pub fn load_route(app: &AppWindow) {
                     }
                     app.set_sim_balance(credits(balance).into());
                     if let Ok(page_data) = sims {
-                        app.set_recent_rows(model(page_data.items.iter().map(|run| row(&run.id,&run.reference,"",&status_label(&run.status),&run.network.to_uppercase(),&simulated(run.simulated_usdt_amount),&format_date(&run.created_at),"",false,0.0)).collect()));
+                        app.set_recent_rows(model(
+                            page_data
+                                .items
+                                .iter()
+                                .map(|run| {
+                                    row(
+                                        &run.id,
+                                        &run.reference,
+                                        "",
+                                        &status_label(&run.status),
+                                        &run.network.to_uppercase(),
+                                        &simulated(run.simulated_usdt_amount),
+                                        &format_date(&run.created_at),
+                                        "",
+                                        false,
+                                        0.0,
+                                    )
+                                })
+                                .collect(),
+                        ));
                     }
                     match products {
                         Ok(page_data) => {
@@ -827,7 +946,7 @@ pub fn load_route(app: &AppWindow) {
                                                     format_number(p.demo_credit_cost - balance)
                                                 )
                                             } else {
-                                                "Start".to_owned()
+                                                "Buy".to_owned()
                                             },
                                             enabled && affordable && !maintenance,
                                             0.0,
@@ -843,7 +962,9 @@ pub fn load_route(app: &AppWindow) {
             "subscription" => {
                 let (plans, sub) = tokio::join!(api.subscription_plans(), api.subscription());
                 let _ = weak.upgrade_in_event_loop(move |app| {
-                    if !current(generation) { return; }
+                    if !current(generation) {
+                        return;
+                    }
                     app.set_page_loading(false);
                     match sub {
                         Ok(st) => {
@@ -851,23 +972,80 @@ pub fn load_route(app: &AppWindow) {
                             match &st.current {
                                 Some(c) => {
                                     app.set_sub_current(c.plan_name.clone().into());
-                                    app.set_sub_expiry(format!("Active until {}", format_date(&c.expires_at)).into());
+                                    app.set_sub_expiry(
+                                        format!("Active until {}", format_date(&c.expires_at))
+                                            .into(),
+                                    );
                                 }
                                 None => {
                                     app.set_sub_current("Free".into());
                                     app.set_sub_expiry("No active subscription".into());
                                 }
                             }
-                            app.set_sub_history_rows(model(st.history.iter().map(|h| row(&h.id,&h.plan_name,&format!("{} · {} credits", h.source, h.credits_paid),"",&h.status.to_uppercase(),&format_date(&h.started_at),&format!("until {}",format_date(&h.expires_at)),"",h.status=="active",0.0)).collect()));
+                            app.set_sub_history_rows(model(
+                                st.history
+                                    .iter()
+                                    .map(|h| {
+                                        row(
+                                            &h.id,
+                                            &h.plan_name,
+                                            &format!("{} · {} credits", h.source, h.credits_paid),
+                                            "",
+                                            &h.status.to_uppercase(),
+                                            &format_date(&h.started_at),
+                                            &format!("until {}", format_date(&h.expires_at)),
+                                            "",
+                                            h.status == "active",
+                                            0.0,
+                                        )
+                                    })
+                                    .collect(),
+                            ));
                         }
                         Err(e) => app.set_page_error(e.message.into()),
                     }
                     match plans {
-                        Ok(items) => app.set_sub_plan_rows(model(items.items.iter().map(|pl| {
-                            let price = if pl.price_credits>0 { pl.price_credits } else { pl.price_amount.parse::<f64>().unwrap_or(0.0) as i64 };
-                            let feats = if pl.features.trim().is_empty() { pl.description.clone() } else { pl.features.replace('\n'," · ") };
-                            row(&pl.id,&pl.name,&feats,&format!("{} days{}",pl.duration_days,if pl.credits_included>0{format!(" · +{} credits included",pl.credits_included)}else{String::new()}),if pl.popular{"POPULAR"}else{""},&format!("{} credits",price),&format!("≈ {} USDT",pl.price_amount),"Buy with credits",true,0.0)
-                        }).collect())),
+                        Ok(items) => app.set_sub_plan_rows(model(
+                            items
+                                .items
+                                .iter()
+                                .map(|pl| {
+                                    let price = if pl.price_credits > 0 {
+                                        pl.price_credits
+                                    } else {
+                                        pl.price_amount.parse::<f64>().unwrap_or(0.0) as i64
+                                    };
+                                    let feats = if pl.features.trim().is_empty() {
+                                        pl.description.clone()
+                                    } else {
+                                        pl.features.replace('\n', " · ")
+                                    };
+                                    row(
+                                        &pl.id,
+                                        &pl.name,
+                                        &feats,
+                                        &format!(
+                                            "{} days{}",
+                                            pl.duration_days,
+                                            if pl.credits_included > 0 {
+                                                format!(
+                                                    " · +{} credits included",
+                                                    pl.credits_included
+                                                )
+                                            } else {
+                                                String::new()
+                                            }
+                                        ),
+                                        if pl.popular { "POPULAR" } else { "" },
+                                        &format!("{} credits", price),
+                                        &format!("≈ {} USDT", pl.price_amount),
+                                        "Buy with credits",
+                                        true,
+                                        0.0,
+                                    )
+                                })
+                                .collect(),
+                        )),
                         Err(e) => app.set_page_error(e.message.into()),
                     }
                 });
@@ -1193,58 +1371,55 @@ pub fn load_route(app: &AppWindow) {
                         return;
                     }
                     app.set_page_loading(false);
-                    let grants = ledger
-                        .map(|page_data| {
-                            page_data
-                                .items
-                                .into_iter()
-                                .filter(|entry| entry.amount > 0.0)
-                                .map(|entry| {
-                                    row(
-                                        &entry.id,
-                                        &entry.reason,
-                                        "",
-                                        "",
-                                        &ledger_entry_label(&entry.entry_type),
-                                        &format!("+{}", credits(entry.amount)),
-                                        &format_date(&entry.created_at),
-                                        "",
-                                        true,
-                                        0.0,
-                                    )
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    app.set_grant_rows(model(grants));
-                    let rows = invoices
-                        .map(|page_data| {
-                            page_data
-                                .items
-                                .into_iter()
-                                .map(|invoice| {
-                                    row(
-                                        &invoice.id,
-                                        &invoice.reference,
-                                        "",
-                                        &status_label(&invoice.status),
-                                        &invoice.network.to_uppercase(),
-                                        &format!("{} {}", invoice.amount, invoice.currency),
-                                        invoice
-                                            .paid_at
-                                            .as_deref()
-                                            .map(format_date)
-                                            .unwrap_or_else(|| "—".into())
-                                            .as_str(),
-                                        "",
-                                        invoice.provider_is_test_double,
-                                        0.0,
-                                    )
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    app.set_deposit_invoice_rows(model(rows));
+                    // One merged list, same row shape as USDT history:
+                    // title / subtitle / status / network-or-type badge /
+                    // value / date. Sorted newest first across both kinds.
+                    let mut merged: Vec<(String, RowData)> = Vec::new();
+                    if let Ok(page_data) = ledger {
+                        for entry in page_data.items.into_iter().filter(|e| e.amount > 0.0) {
+                            merged.push((
+                                entry.created_at.clone(),
+                                row(
+                                    &entry.id,
+                                    &entry.reason,
+                                    "Credits added",
+                                    "Completed",
+                                    &ledger_entry_label(&entry.entry_type),
+                                    &format!("+{}", credits(entry.amount)),
+                                    &format_date(&entry.created_at),
+                                    deposit_status_key("completed"),
+                                    true,
+                                    0.0,
+                                ),
+                            ));
+                        }
+                    }
+                    if let Ok(page_data) = invoices {
+                        for invoice in page_data.items {
+                            merged.push((
+                                invoice.created_at.clone(),
+                                row(
+                                    &invoice.id,
+                                    &invoice.reference,
+                                    &invoice.plan_name,
+                                    &status_label(&invoice.status),
+                                    &invoice.network.to_uppercase(),
+                                    &format!("{} {}", invoice.amount, invoice.currency),
+                                    &format_date(&invoice.created_at),
+                                    deposit_status_key(&invoice.status),
+                                    invoice.provider_is_test_double,
+                                    0.0,
+                                ),
+                            ));
+                        }
+                    }
+                    merged.sort_by(|a, b| b.0.cmp(&a.0));
+                    {
+                        let st = state();
+                        let mut guard = st.lock().unwrap();
+                        guard.deposit_rows_all = merged.into_iter().map(|(_, row)| row).collect();
+                    }
+                    apply_deposit_rows(&app);
                 });
             }
             "notifications" => {
@@ -1415,11 +1590,16 @@ fn start_realtime(app: &AppWindow) {
     let msg_poll = runtime().spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-            if !msg_api.has_session() { break; }
+            if !msg_api.has_session() {
+                break;
+            }
             if let Ok(st) = msg_api.messages().await {
                 let _ = msg_weak.upgrade_in_event_loop(move |app| {
-                    if app.get_msg_open() { apply_messages(&app, st); }
-                    else { app.set_msg_unread(st.unread as i32); }
+                    if app.get_msg_open() {
+                        apply_messages(&app, st);
+                    } else {
+                        app.set_msg_unread(st.unread as i32);
+                    }
                 });
             }
         }
@@ -1432,7 +1612,9 @@ fn start_realtime(app: &AppWindow) {
     let ann_weak = msg_weak0.clone();
     let ann_poll = runtime().spawn(async move {
         loop {
-            if !ann_api.has_session() { break; }
+            if !ann_api.has_session() {
+                break;
+            }
             if let Ok(items) = ann_api.announcements().await {
                 let _ = ann_weak.upgrade_in_event_loop(move |app| {
                     let latest = items.items.first().cloned();
@@ -1455,9 +1637,24 @@ fn start_realtime(app: &AppWindow) {
                         }
                         None => app.set_banner(fallback.into()),
                     }
-                    let rows: Vec<RowData> = items.items.iter().map(|a| {
-                        row(&a.id, &a.title, &a.body, "", "", "", &format_date(&a.created_at), "", false, 0.0)
-                    }).collect();
+                    let rows: Vec<RowData> = items
+                        .items
+                        .iter()
+                        .map(|a| {
+                            row(
+                                &a.id,
+                                &a.title,
+                                &a.body,
+                                "",
+                                "",
+                                "",
+                                &format_date(&a.created_at),
+                                "",
+                                false,
+                                0.0,
+                            )
+                        })
+                        .collect();
                     app.set_announcement_rows(model(rows));
                 });
             }
@@ -2140,12 +2337,22 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
             let api = state().lock().unwrap().api.clone();
             let weak = app.as_weak();
             spawn(async move {
-                let result = api.purchase_subscription(&plan_id, &new_idempotency_key()).await;
+                let result = api
+                    .purchase_subscription(&plan_id, &new_idempotency_key())
+                    .await;
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_sub_busy(false);
                     match result {
-                        Ok(_) => { toast(&app,"success","Subscription active","Plan purchased with credits."); load_route(&app); }
-                        Err(e) => toast(&app,"error","Purchase failed",&e.message),
+                        Ok(_) => {
+                            toast(
+                                &app,
+                                "success",
+                                "Subscription active",
+                                "Plan purchased with credits.",
+                            );
+                            load_route(&app);
+                        }
+                        Err(e) => toast(&app, "error", "Purchase failed", &e.message),
                     }
                 });
             });
@@ -2153,21 +2360,34 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
         "msg-toggle" => {
             let open = !app.get_msg_open();
             app.set_msg_open(open);
-            if open { load_messages(app, true); }
+            if open {
+                load_messages(app, true);
+            }
         }
         "msg-send" => {
             let body = app.get_msg_input().trim().to_owned();
-            if body.is_empty() { return; }
+            if body.is_empty() {
+                return;
+            }
             app.set_msg_busy(true);
             let api = state().lock().unwrap().api.clone();
             let weak = app.as_weak();
             spawn(async move {
                 let result = api.send_message(&body).await;
-                let messages = if result.is_ok() { api.messages().await.ok() } else { None };
+                let messages = if result.is_ok() {
+                    api.messages().await.ok()
+                } else {
+                    None
+                };
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_msg_busy(false);
                     match result {
-                        Ok(_) => { app.set_msg_input("".into()); if let Some(st) = messages { apply_messages(&app, st); } }
+                        Ok(_) => {
+                            app.set_msg_input("".into());
+                            if let Some(st) = messages {
+                                apply_messages(&app, st);
+                            }
+                        }
                         Err(e) => app.set_msg_error(e.message.into()),
                     }
                 });
@@ -2189,14 +2409,15 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                     guard.selected_product = Some(product.clone());
                     guard.sim_key = None;
                 }
-                app.set_confirm_title(product.name.clone().into());
+                app.set_confirm_title(format!("Buy {}", product.name).into());
                 app.set_confirm_body(
                     format!(
-                        "{} · {}\nAmount: {}\nCredit cost: {}\nBalance after: {}",
+                        "{} · {}\nPrice: {}\nCost: {}\nYour balance: {}\nBalance after: {}\n\nPaid from your in-app credit balance only. Your order stays Pending until the admin completes it. No external wallet is needed.",
                         "LOCAL · fictional",
                         product.network.to_uppercase(),
                         simulated(product.simulated_usdt_amount),
                         credits(product.demo_credit_cost),
+                        credits(balance),
                         credits(balance - product.demo_credit_cost)
                     )
                     .into(),
@@ -2234,18 +2455,18 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                                     .insert(envelope.run.id.clone(), envelope.run.clone());
                             }
                             app.set_confirm_open(false);
-                            open_simulation(&app, &envelope.run.id);
                             toast(
                                 &app,
                                 "success",
-                                "Local run finished",
+                                "Order pending",
                                 &format!(
-                                    "{} processed in Local Mode. New balance: {}.",
+                                    "{} · {} is Pending in your history. New balance: {}.",
+                                    envelope.run.reference,
                                     simulated(envelope.run.simulated_usdt_amount),
                                     credits(envelope.wallet.demo_credit_balance)
                                 ),
                             );
-                            refresh(&app);
+                            handle_action(&app, "navigate", "transactions");
                         }
                         Err(error) => toast(&app, "error", "Failed", &error.message),
                     }
@@ -2499,11 +2720,16 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                         "ledger" => guard.ledger_page = (guard.ledger_page + delta).max(1),
                         "invoice" => guard.invoice_page = (guard.invoice_page + delta).max(1),
                         "tx" => guard.tx_page = (guard.tx_page + delta).max(1),
+                        "deposit" => guard.deposit_page = (guard.deposit_page + delta).max(1),
                         "notif" => guard.notif_page = (guard.notif_page + delta).max(1),
                         _ => {}
                     }
                 }
-                load_route(app);
+                if kind == "deposit" {
+                    apply_deposit_rows(app);
+                } else {
+                    load_route(app);
+                }
             }
         }
         "notif-read" => {
@@ -2644,6 +2870,7 @@ fn handle_input(app: &AppWindow, name: &str, value: &str) {
             "tx-search" => {
                 guard.tx_search = value.to_owned();
                 guard.tx_page = 1;
+                guard.deposit_page = 1;
             }
             "tx-from" => {
                 guard.tx_from = value.to_owned();
@@ -2665,6 +2892,7 @@ fn handle_input(app: &AppWindow, name: &str, value: &str) {
     match name {
         "docs-search" => apply_docs(app),
         "palette" => apply_palette(app),
+        "tx-search" if state().lock().unwrap().route == "deposits" => apply_deposit_rows(app),
         _ => load_route(app),
     }
 }
@@ -2700,15 +2928,21 @@ fn handle_select(app: &AppWindow, name: &str, index: i32) {
             "tx-network" => {
                 guard.tx_network = ["", "trc20", "erc20", "bep20"][index as usize].into();
                 guard.tx_page = 1;
+                guard.deposit_page = 1;
             }
             "tx-status" => {
-                guard.tx_status = ["", "completed", "failed", "refunded"][index as usize].into();
+                guard.tx_status = ["", "pending", "completed", "failed", "refunded"][index as usize].into();
                 guard.tx_page = 1;
+                guard.deposit_page = 1;
             }
             _ => return,
         }
     }
-    load_route(app);
+    if matches!(name, "tx-network" | "tx-status") && state().lock().unwrap().route == "deposits" {
+        apply_deposit_rows(app);
+    } else {
+        load_route(app);
+    }
 }
 
 /// Local theme preference (dark/white), persisted on this device only —
@@ -2798,4 +3032,91 @@ pub fn configure(app: &AppWindow) {
             let _ = app.window().hide();
         }
     });
+}
+
+#[cfg(test)]
+mod deposit_history_tests {
+    use super::*;
+
+    fn sample() -> Vec<RowData> {
+        vec![
+            row(
+                "1",
+                "Welcome credits",
+                "Credits added",
+                "Completed",
+                "Admin grant",
+                "+100 credits",
+                "21 Dec 2026",
+                deposit_status_key("completed"),
+                true,
+                0.0,
+            ),
+            row(
+                "2",
+                "TL-INV-1",
+                "Pro plan",
+                "Paid",
+                "TRC20",
+                "10 USDT",
+                "21 Dec 2026",
+                deposit_status_key("paid"),
+                false,
+                0.0,
+            ),
+            row(
+                "3",
+                "TL-INV-2",
+                "Pro plan",
+                "Expired",
+                "BEP20",
+                "10 USDT",
+                "20 Dec 2026",
+                deposit_status_key("expired"),
+                false,
+                0.0,
+            ),
+        ]
+    }
+
+    #[test]
+    fn shared_filters_match_usdt_history_semantics() {
+        let rows = sample();
+        assert_eq!(
+            rows.iter()
+                .filter(|r| deposit_row_matches(r, "", "", ""))
+                .count(),
+            3
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| deposit_row_matches(r, "", "trc20", ""))
+                .count(),
+            1
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| deposit_row_matches(r, "", "", "completed"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| deposit_row_matches(r, "", "", "failed"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| deposit_row_matches(r, "tl-inv", "", ""))
+                .count(),
+            2
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| deposit_row_matches(r, "welcome", "", ""))
+                .count(),
+            1
+        );
+    }
 }

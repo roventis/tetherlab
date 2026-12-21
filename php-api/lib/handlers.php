@@ -513,17 +513,21 @@ function h_run_simulation(): void {
             'network' => $product['network'],
             'simulated_usdt_amount' => (float)$product['simulated_usdt_amount'],
             'demo_credits_spent' => (int)$product['demo_credit_cost'],
-            'status' => 'completed', 'steps_json' => json_encode(tl_F_steps($product)),
+            // Buying creates a PENDING order: credits above are held
+            // (debited) until an admin completes or rejects it (reject
+            // refunds via the ledger). Fictional, in-app only.
+            'status' => 'pending',
+            'steps_json' => json_encode(tl_pending_order_steps((int)$product['demo_credit_cost'])),
             'created_at' => tl_now(),
         ];
         qExec($pdo, 'INSERT INTO runs (id, reference, user_id, product_id, product_name, network, simulated_usdt_amount, demo_credits_spent, status, steps_json, created_at)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$run['id'], $run['reference'], $run['user_id'], $run['product_id'], $run['product_name'],
-             $run['network'], $run['simulated_usdt_amount'], $run['demo_credits_spent'], 'completed',
+             $run['network'], $run['simulated_usdt_amount'], $run['demo_credits_spent'], $run['status'],
              $run['steps_json'], $run['created_at']]);
         $amountStr = rtrim(rtrim(number_format((float)$product['simulated_usdt_amount'], 2, '.', ''), '0'), '.');
-        tl_notify($pdo, $user['id'], 'Completed',
-            "{$product['name']} — $amountStr USDT (fictional, local only). Reference {$run['reference']}", 'success');
+        tl_notify($pdo, $user['id'], 'Order pending',
+            "{$product['name']} — $amountStr USDT (fictional, in-app only). Reference {$run['reference']}. Credits are held until an administrator completes or rejects this order; nothing is sent to any external wallet.", 'info');
         $response = ['run' => tl_fmt_run($run), 'wallet' => tl_wallet($pdo, $user['id'])];
         tl_record_idempotency($pdo, 'simulation', $key, $user['id'], $fingerprint, $response);
         return $response;
