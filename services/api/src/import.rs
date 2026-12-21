@@ -189,6 +189,20 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
                 product.id
             ));
         }
+        // Duration prices: absent/0 is the legacy fallback and loads
+        // fine; negative is never valid.
+        if product.price_90_credits < 0 {
+            errors.push(format!(
+                "product {} has negative price_90_credits",
+                product.id
+            ));
+        }
+        if product.price_180_credits < 0 {
+            errors.push(format!(
+                "product {} has negative price_180_credits",
+                product.id
+            ));
+        }
     }
     for wallet in &db.wallets {
         if !user_ids.contains(wallet.user_id.as_str()) {
@@ -212,6 +226,14 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
         }
         if let Err(e) = amount_to_micro(run.simulated_usdt_amount) {
             errors.push(format!("run {} amount: {e}", run.id));
+        }
+        // Absent duration_days already defaulted to 90 on load; any
+        // other stored value than 90/180 is invalid.
+        if !matches!(run.duration_days, 90 | 180) {
+            errors.push(format!(
+                "run {} has invalid duration_days {}",
+                run.id, run.duration_days
+            ));
         }
     }
     for plan in &db.plans {
@@ -492,10 +514,19 @@ mod tests {
         let mut db = Db::default();
         crate::seed::seed_catalogue(&mut db);
         db.products.push(Product {
-            id: new_id(), name: "Bad precision".into(), network: "trc20".into(),
-            simulated_usdt_amount: 1.0000001, demo_credit_cost: 1,
-            description: String::new(), icon: "zap".into(), active: true,
-            sort_order: 1, created_at: now(), updated_at: now(),
+            id: new_id(),
+            name: "Bad precision".into(),
+            network: "trc20".into(),
+            simulated_usdt_amount: 1.0000001,
+            demo_credit_cost: 1,
+            price_90_credits: 1,
+            price_180_credits: -5,
+            description: String::new(),
+            icon: "zap".into(),
+            active: true,
+            sort_order: 1,
+            created_at: now(),
+            updated_at: now(),
         });
         db.wallets.push(Wallet {
             user_id: "ghost".into(),
@@ -508,6 +539,10 @@ mod tests {
         assert!(!report.errors.is_empty());
         assert!(report.errors.iter().any(|e| e.contains("missing user")));
         assert!(report.errors.iter().any(|e| e.contains("precision")));
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| e.contains("negative price_180_credits")));
         // Unsupported field.
         let path2 = dir.join("bad2.json");
         std::fs::write(&path2, "{\"users\":[],\"surprise\":true}").unwrap();

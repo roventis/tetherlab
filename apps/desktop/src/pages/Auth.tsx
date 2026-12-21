@@ -61,35 +61,43 @@ export function AuthPage() {
     setView(next);
   }
 
-  async function submit(e: FormEvent) {
+  async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Password-manager autofill may set DOM values without React onChange;
+    // read the actual form fields so saved-password login submits them.
+    const form = new FormData(e.currentTarget);
+    const emailValue = String(form.get("email") ?? email);
+    const passwordValue = String(form.get("password") ?? password);
+    const confirmValue = String(form.get("confirm-password") ?? confirm);
+    const fullNameValue = String(form.get("name") ?? fullName);
+    setEmail(emailValue); setPassword(passwordValue); setConfirm(confirmValue); setFullName(fullNameValue);
     setError(null);
     setFieldErrors({});
     setNotice(null);
-    if (view !== "reset" && !isValidEmail(email)) {
+    if (view !== "reset" && !isValidEmail(emailValue)) {
       setFieldErrors({ email: "Enter a valid email address." });
       return;
     }
     if (view === "reset") {
       if (!resetToken.trim()) return setFieldErrors({ token: "Enter the reset token from your email." });
-      const issues = passwordIssues(password);
+      const issues = passwordIssues(passwordValue);
       if (issues.length) return setFieldErrors({ password: `Password needs ${issues.join(", ")}.` });
-      if (password !== confirm) return setFieldErrors({ confirm: "Passwords do not match." });
+      if (passwordValue !== confirmValue) return setFieldErrors({ confirm: "Passwords do not match." });
     }
     if (view === "register") {
-      if (fullName.trim().length < 2) return setFieldErrors({ name: "Enter your full name." });
-      const issues = passwordIssues(password);
+      if (fullNameValue.trim().length < 2) return setFieldErrors({ name: "Enter your full name." });
+      const issues = passwordIssues(passwordValue);
       if (issues.length) return setFieldErrors({ password: `Password needs ${issues.join(", ")}.` });
-      if (password !== confirm) return setFieldErrors({ confirm: "Passwords do not match." });
+      if (passwordValue !== confirmValue) return setFieldErrors({ confirm: "Passwords do not match." });
       if (!terms) return setError("Accept the terms to create an account.");
     }
     setBusy(true);
     try {
       if (view === "login") {
-        await login(email.trim(), password);
+        await login(emailValue.trim(), passwordValue);
         toast("success", "Signed in", "Welcome back to TETHERLAB.");
       } else if (view === "register") {
-        await register(fullName.trim(), email.trim(), password);
+        await register(fullNameValue.trim(), emailValue.trim(), passwordValue);
         toast(
           "success",
           "Account created",
@@ -98,10 +106,10 @@ export function AuthPage() {
             : "Your account starts empty — request credits from the Wallet page.",
         );
       } else if (view === "forgot") {
-        const message = await forgotPassword(email.trim());
+        const message = await forgotPassword(emailValue.trim());
         setNotice(message);
       } else {
-        const message = await resetPassword(resetToken.trim(), password);
+        const message = await resetPassword(resetToken.trim(), passwordValue);
         setResetToken("");
         setPassword("");
         setConfirm("");
@@ -185,10 +193,10 @@ export function AuthPage() {
             {notice && <Feedback tone="success">{notice}</Feedback>}
             {error && <div key={error} className="authx-shake"><Feedback tone="error">{error}</Feedback></div>}
 
-            <FormCard onSubmit={submit}>
+            <FormCard method="post" onSubmit={submit}>
               {view === "register" && (
                 <Field label="Full name" error={fieldErrors.name}>
-                  <Input autoComplete="name" className="min-h-12 text-base" aria-invalid={!!fieldErrors.name} placeholder="Your name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+                  <Input id="auth-name" name="name" autoComplete="name" className="min-h-12 text-base" aria-invalid={!!fieldErrors.name} placeholder="Your name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
                 </Field>
               )}
               {view === "reset" ? (
@@ -197,12 +205,14 @@ export function AuthPage() {
                 </Field>
               ) : (
                 <Field label="Email address" error={fieldErrors.email}>
-                  <Input type="email" inputMode="email" autoComplete="email" className="min-h-12 text-base" aria-invalid={!!fieldErrors.email} placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+                  <Input id="auth-email" name="email" type="email" inputMode="email" autoComplete={view === "login" ? "username" : "email"} className="min-h-12 text-base" aria-invalid={!!fieldErrors.email} placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
                 </Field>
               )}
               {view !== "forgot" && (
                 <Field label={view === "reset" ? "New password" : "Password"} hint={view === "register" || view === "reset" ? "At least 10 characters with upper, lower and a number." : undefined} error={fieldErrors.password}>
                   <PasswordInput
+                    id="auth-password"
+                    name="password"
                     aria-invalid={!!fieldErrors.password}
                     autoComplete={view === "register" || view === "reset" ? "new-password" : "current-password"}
                     placeholder="Enter your password"
@@ -214,7 +224,7 @@ export function AuthPage() {
               {view === "register" && (
                 <>
                   <Field label="Confirm password" error={fieldErrors.confirm}>
-                    <PasswordInput autoComplete="new-password" aria-invalid={!!fieldErrors.confirm} placeholder="Re-enter your password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                    <PasswordInput id="auth-confirm-password" name="confirm-password" autoComplete="new-password" aria-invalid={!!fieldErrors.confirm} placeholder="Re-enter your password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                   </Field>
                   <label className="flex items-start gap-3 text-sm leading-relaxed text-text-secondary">
                     <Checkbox className="mt-1" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
@@ -226,7 +236,7 @@ export function AuthPage() {
               )}
               {view === "reset" && (
                 <Field label="Confirm new password" error={fieldErrors.confirm}>
-                  <PasswordInput autoComplete="new-password" aria-invalid={!!fieldErrors.confirm} placeholder="Re-enter your password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                  <PasswordInput id="auth-confirm-password" name="confirm-password" autoComplete="new-password" aria-invalid={!!fieldErrors.confirm} placeholder="Re-enter your password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                 </Field>
               )}
               <Button variant="primary" size="auth" className="w-full" loading={busy} type="submit">

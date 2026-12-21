@@ -226,7 +226,7 @@ export function AdminProducts() {
   const [deleting, setDeleting] = useState<Product | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
-    name: "", network: "trc20", amount: "1000", cost: "60",
+    name: "", network: "trc20", amount: "1000", cost90: "60", cost180: "60",
     description: "", icon: "zap", active: true,
   });
 
@@ -237,26 +237,36 @@ export function AdminProducts() {
   const items = data?.items ?? [];
 
   function openCreate() {
-    setForm({ name: "", network: "trc20", amount: "1000", cost: "60", description: "", icon: "zap", active: true });
+    setForm({ name: "", network: "trc20", amount: "1000", cost90: "60", cost180: "60", description: "", icon: "zap", active: true });
     setCreating(true);
   }
   function openEdit(p: Product) {
     setForm({
       name: p.name, network: p.network, amount: String(p.simulated_usdt_amount),
-      cost: String(p.demo_credit_cost), description: p.description,
+      cost90: String(p.price_90_credits ?? p.demo_credit_cost),
+      cost180: String(p.price_180_credits ?? p.price_90_credits ?? p.demo_credit_cost),
+      description: p.description,
       icon: p.icon, active: p.active,
     });
     setEditing(p);
   }
 
   async function save() {
+    const price90 = Number.parseInt(form.cost90, 10);
+    const price180 = Number.parseInt(form.cost180, 10);
+    if (!(price90 > 0) || !(price180 > 0)) {
+      toast("error", "Set both prices", "90-day and 180-day prices must both be above 0 credits.");
+      return;
+    }
     setBusy(true);
     try {
       const body = {
         name: form.name.trim(),
         network: form.network as Product["network"],
         simulated_usdt_amount: Number(form.amount),
-        demo_credit_cost: Number.parseInt(form.cost, 10),
+        demo_credit_cost: Number.parseInt(form.cost90, 10),
+        price_90_credits: Number.parseInt(form.cost90, 10),
+        price_180_credits: Number.parseInt(form.cost180, 10),
         description: form.description.trim(),
         icon: form.icon,
         active: form.active,
@@ -334,7 +344,7 @@ export function AdminProducts() {
               ) },
               { key: "network", header: "Network", render: (p) => <NetworkBadge network={p.network} /> },
               { key: "amount", header: "Amount", render: (p) => <span className="font-mono">{formatSimulatedUsdt(p.simulated_usdt_amount)}</span> },
-              { key: "cost", header: "Credit cost", render: (p) => <span className="font-mono">{formatNumber(p.demo_credit_cost)}</span> },
+              { key: "cost", header: "Price 90 / 180 days", render: (p) => <span className="font-mono">{formatNumber(p.price_90_credits ?? p.demo_credit_cost)} / {formatNumber(p.price_180_credits ?? p.price_90_credits ?? p.demo_credit_cost)} cr</span> },
               { key: "active", header: "Active", render: (p) => (
                 <Toggle label={`Active in catalogue: ${p.name}`} checked={p.active} onChange={() => void toggleActive(p)} />
               ) },
@@ -378,9 +388,13 @@ export function AdminProducts() {
               <Input type="number" min={1} aria-label="USDT amount (fictional)" value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })} />
             </Field>
-            <Field label="Credit cost (fictional)">
-              <Input type="number" min={0} aria-label="Credit cost (fictional)" value={form.cost}
-                onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+            <Field label="Price 90 days (credits)">
+              <Input type="number" min={1} required aria-label="Price 90 days (credits)" value={form.cost90}
+                onChange={(e) => setForm({ ...form, cost90: e.target.value })} />
+            </Field>
+            <Field label="Price 180 days (credits)">
+              <Input type="number" min={1} required aria-label="Price 180 days (credits)" value={form.cost180}
+                onChange={(e) => setForm({ ...form, cost180: e.target.value })} />
             </Field>
             <Field label="Icon">
               <Select aria-label="Product icon" value={form.icon} onChange={(e) => setForm({ ...form, icon: e.target.value })}>
@@ -926,7 +940,7 @@ export function AdminUsers() {
                             <StatusBadge status={r.status as string} />
                           </span>
                           <span className="block text-xs text-text-secondary break-all">
-                            {r.network.toUpperCase()} · {formatDemoCredits(r.demo_credits_spent)} credits held · {formatDate(r.created_at)}
+                            {r.network.toUpperCase()} · {r.duration_days ?? 90} days · {formatDemoCredits(r.demo_credits_spent)} credits held · {formatDate(r.created_at)}
                           </span>
                           <span className="mt-2 flex flex-wrap gap-2">
                             <Button variant="primary" className="px-2.5 py-1 text-xs"
@@ -956,7 +970,7 @@ export function AdminUsers() {
                             <StatusBadge status={r.status as string} />
                           </span>
                           <span className="block text-xs text-text-secondary break-all">
-                            {r.network.toUpperCase()} · {formatDemoCredits(r.demo_credits_spent)} credits · {formatDate(r.created_at)}
+                            {r.network.toUpperCase()} · {r.duration_days ?? 90} days · {formatDemoCredits(r.demo_credits_spent)} credits · {formatDate(r.created_at)}
                           </span>
                         </li>
                       ))}

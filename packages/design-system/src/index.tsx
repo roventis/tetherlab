@@ -4,6 +4,7 @@ import {
   useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type FormHTMLAttributes,
   type HTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
@@ -286,7 +287,7 @@ export function Card({
 export function FormCard({
   className,
   ...props
-}: HTMLAttributes<HTMLFormElement>) {
+}: FormHTMLAttributes<HTMLFormElement>) {
   return <form className={cn(cardClasses.form, className)} {...props} />;
 }
 

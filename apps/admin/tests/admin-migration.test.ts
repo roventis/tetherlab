@@ -182,3 +182,23 @@ test("dialog focus does not jump to first field while typing (v0.1.23)", () => {
   assert.match(ui, /onCloseRef\.current\(\);/);
   assert.doesNotMatch(ui, /\}, \[onClose\]\);/);
 });
+
+test("admin login works with browser-saved password autofill", () => {
+  // Real form, stable name/id, credential autocomplete tokens.
+  assert.match(app, /<FormCard className="mt-3" method="post" onSubmit=\{submit\}>/);
+  assert.match(app, /id="admin-email"\s+name="email"\s+type="email"[\s\S]*?autoComplete="username"/);
+  assert.match(app, /id="admin-password"\s+name="password"\s+autoComplete="current-password"/);
+  assert.doesNotMatch(app, /autoComplete="off"/);
+  // Autofill may set DOM values without React onChange: submit reads FormData.
+  assert.match(app, /new FormData\(e\.currentTarget\)/);
+  assert.match(app, /form\.get\("email"\)/);
+  assert.match(app, /form\.get\("password"\)/);
+});
+
+test("products have 90-day and 180-day prices in admin", () => {
+  assert.match(pages, /Price 90 days \(credits\)/);
+  assert.match(pages, /Price 180 days \(credits\)/);
+  assert.match(pages, /price_90_credits: Number\.parseInt\(form\.cost90, 10\)/);
+  assert.match(pages, /price_180_credits: Number\.parseInt\(form\.cost180, 10\)/);
+  assert.match(pages, /duration_days \?\? 90/);
+});

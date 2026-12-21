@@ -715,8 +715,8 @@ export class TetherLabApi {
       { anonymous: true, skipAuthRetry: true },
     );
 
-  runSimulation = (product_id: string, idempotencyKey: string) =>
-    this.request<{ run: SimulationRun; wallet: Wallet }>("POST", "/simulations", { product_id }, idempotencyKey);
+  runSimulation = (product_id: string, idempotencyKey: string, duration_days: 90 | 180 = 90) =>
+    this.request<{ run: SimulationRun; wallet: Wallet }>("POST", "/simulations", { product_id, duration_days }, idempotencyKey);
   simulations = (params?: QueryParams) => this.request<Paginated<SimulationRun>>("GET", `/simulations${qs(params)}`);
   testnetRecords = () => this.request<{ items: TestnetRecord[] }>("GET", "/testnet/records");
 

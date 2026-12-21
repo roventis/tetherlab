@@ -122,6 +122,7 @@ const MIGRATION_5: &str = include_str!("../migrations/0005_credit_purchase.sql")
 const MIGRATION_6: &str = include_str!("../migrations/0006_user_ip_device_geo.sql");
 const MIGRATION_7: &str = include_str!("../migrations/0007_subscriptions_messages.sql");
 const MIGRATION_8: &str = include_str!("../migrations/0008_announcement_schedule.sql");
+const MIGRATION_9: &str = include_str!("../migrations/0009_duration_pricing.sql");
 
 fn migrations() -> Vec<(i64, &'static str, &'static str)> {
     vec![
@@ -133,6 +134,7 @@ fn migrations() -> Vec<(i64, &'static str, &'static str)> {
         (6, "user_ip_device_geo", MIGRATION_6),
         (7, "subscriptions_messages", MIGRATION_7),
         (8, "announcement_schedule", MIGRATION_8),
+        (9, "duration_pricing", MIGRATION_9),
     ]
 }
 
@@ -263,19 +265,42 @@ impl Database {
                     }
                 }
                 None => {
-                    let tx = conn
-                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    // Table-rebuild migrations (0004, 0009) need FK
+                    // enforcement off around the transaction — the
+                    // pragma is a no-op inside one — and a
+                    // foreign_key_check before re-enabling it, per
+                    // SQLite's recommended rebuild procedure.
+                    conn.pragma_update(None, "foreign_keys", "OFF").map_err(e)?;
+                    let result = (|| -> DbResult<()> {
+                        let tx = conn
+                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                            .map_err(e)?;
+                        tx.execute_batch(sql).map_err(|err| {
+                            format!(
+                                "migration {version} ({name}) failed and was rolled back: {err}"
+                            )
+                        })?;
+                        tx.execute(
+                            "INSERT INTO schema_migrations(version, name, checksum, applied_at)
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![version, name, checksum, ts(now())],
+                        )
                         .map_err(e)?;
-                    tx.execute_batch(sql).map_err(|err| {
-                        format!("migration {version} ({name}) failed and was rolled back: {err}")
-                    })?;
-                    tx.execute(
-                        "INSERT INTO schema_migrations(version, name, checksum, applied_at)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![version, name, checksum, ts(now())],
-                    )
-                    .map_err(e)?;
-                    tx.commit().map_err(e)?;
+                        let violations: i64 = tx
+                            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                                row.get(0)
+                            })
+                            .map_err(e)?;
+                        if violations > 0 {
+                            return Err(format!(
+                                "migration {version} ({name}) left {violations} foreign key violation(s); rolled back"
+                            ));
+                        }
+                        tx.commit().map_err(e)?;
+                        Ok(())
+                    })();
+                    conn.pragma_update(None, "foreign_keys", "ON").map_err(e)?;
+                    result?;
                     applied_now.push(version);
                 }
             }
@@ -686,7 +711,7 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
         }
     }
     {
-        let mut stmt = conn.prepare("SELECT id,name,network,simulated_usdt_micro,demo_credit_cost,description,icon,active,sort_order,created_at,updated_at FROM products ORDER BY rowid").map_err(e)?;
+        let mut stmt = conn.prepare("SELECT id,name,network,simulated_usdt_micro,demo_credit_cost,price_90_credits,price_180_credits,description,icon,active,sort_order,created_at,updated_at FROM products ORDER BY rowid").map_err(e)?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -695,30 +720,38 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, i64>(7)?,
-                    row.get::<_, i64>(8)?,
-                    row.get::<_, String>(9)?,
-                    row.get::<_, String>(10)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, i64>(9)?,
+                    row.get::<_, i64>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, String>(12)?,
                 ))
             })
             .map_err(e)?;
         for row in rows {
             let r = row.map_err(e)?;
-            db.products.push(Product {
+            let mut product = Product {
                 id: r.0,
                 name: r.1,
                 network: r.2,
                 simulated_usdt_amount: micro_to_amount(r.3),
                 demo_credit_cost: r.4,
-                description: r.5,
-                icon: r.6,
-                active: bool_col(r.7),
-                sort_order: r.8,
-                created_at: parse_ts(&r.9)?,
-                updated_at: parse_ts(&r.10)?,
-            });
+                price_90_credits: r.5,
+                price_180_credits: r.6,
+                description: r.7,
+                icon: r.8,
+                active: bool_col(r.9),
+                sort_order: r.10,
+                created_at: parse_ts(&r.11)?,
+                updated_at: parse_ts(&r.12)?,
+            };
+            // 0-price rows (pre-migration/manual) materialize their
+            // fallback prices; demo_credit_cost re-syncs to price_90.
+            product.normalize_prices();
+            db.products.push(product);
         }
     }
     {
@@ -820,7 +853,7 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
         }
     }
     {
-        let mut stmt = conn.prepare("SELECT id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,status,created_at FROM simulations ORDER BY rowid").map_err(e)?;
+        let mut stmt = conn.prepare("SELECT id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,duration_days,status,created_at FROM simulations ORDER BY rowid").map_err(e)?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -833,8 +866,9 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                     row.get::<_, String>(6)?,
                     row.get::<_, i64>(7)?,
                     row.get::<_, i64>(8)?,
-                    row.get::<_, String>(9)?,
+                    row.get::<_, i64>(9)?,
                     row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
                 ))
             })
             .map_err(e)?;
@@ -869,9 +903,10 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                 mode: r.6,
                 simulated_usdt_amount: micro_to_amount(r.7),
                 demo_credits_spent: r.8,
-                status: r.9,
+                duration_days: r.9,
+                status: r.10,
                 steps,
-                created_at: parse_ts(&r.10)?,
+                created_at: parse_ts(&r.11)?,
             });
         }
     }
@@ -1505,8 +1540,8 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         |p| p.id.clone(),
         false,
         |conn, p| {
-            conn.execute("INSERT INTO products(id,name,network,simulated_usdt_micro,demo_credit_cost,description,icon,active,sort_order,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET name=?2,network=?3,simulated_usdt_micro=?4,demo_credit_cost=?5,description=?6,icon=?7,active=?8,sort_order=?9,created_at=?10,updated_at=?11",
-            params![p.id,p.name,p.network,amount_to_micro(p.simulated_usdt_amount)?,p.demo_credit_cost,p.description,p.icon,p.active as i64,p.sort_order,ts(p.created_at),ts(p.updated_at)]).map_err(e)?;
+            conn.execute("INSERT INTO products(id,name,network,simulated_usdt_micro,demo_credit_cost,price_90_credits,price_180_credits,description,icon,active,sort_order,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) ON CONFLICT(id) DO UPDATE SET name=?2,network=?3,simulated_usdt_micro=?4,demo_credit_cost=?5,price_90_credits=?6,price_180_credits=?7,description=?8,icon=?9,active=?10,sort_order=?11,created_at=?12,updated_at=?13",
+            params![p.id,p.name,p.network,amount_to_micro(p.simulated_usdt_amount)?,p.effective_price_90(),p.effective_price_90(),p.effective_price_180(),p.description,p.icon,p.active as i64,p.sort_order,ts(p.created_at),ts(p.updated_at)]).map_err(e)?;
             Ok(())
         },
         |conn, p| {
@@ -1682,8 +1717,8 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         |s| s.id.clone(),
         false,
         |conn, s| {
-            conn.execute("INSERT INTO simulations(id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,status,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET reference=?2,user_id=?3,product_id=?4,product_name=?5,network=?6,mode=?7,simulated_usdt_micro=?8,demo_credits_spent=?9,status=?10,created_at=?11",
-                params![s.id,s.reference,s.user_id,s.product_id,s.product_name,s.network,s.mode,amount_to_micro(s.simulated_usdt_amount)?,s.demo_credits_spent,s.status,ts(s.created_at)]).map_err(e)?;
+            conn.execute("INSERT INTO simulations(id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,duration_days,status,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(id) DO UPDATE SET reference=?2,user_id=?3,product_id=?4,product_name=?5,network=?6,mode=?7,simulated_usdt_micro=?8,demo_credits_spent=?9,duration_days=?10,status=?11,created_at=?12",
+                params![s.id,s.reference,s.user_id,s.product_id,s.product_name,s.network,s.mode,amount_to_micro(s.simulated_usdt_amount)?,s.demo_credits_spent,s.duration_days,s.status,ts(s.created_at)]).map_err(e)?;
             conn.execute(
                 "DELETE FROM simulation_steps WHERE simulation_id=?1",
                 params![s.id],
@@ -2066,7 +2101,8 @@ mod tests {
         let path = temp_db("migrate");
         let db = Database::open(&path).unwrap();
         let status = db.migration_status().unwrap();
-        assert_eq!(status.len(), 7);
+        assert_eq!(status.len(), 8);
+        assert_eq!(status[7].0, 9);
         assert_eq!(status[6].0, 8);
         assert_eq!(status[5].0, 7);
         assert_eq!(status[4].0, 6);
@@ -2262,6 +2298,149 @@ mod tests {
         assert_eq!(db.announcements.len(), 1);
         assert_eq!(db.announcements[0].starts_at, Some(starts));
         assert_eq!(db.announcements[0].ends_at, Some(ends));
+    }
+
+    #[test]
+    fn migration_9_duration_pricing_backfill_and_pending_status() {
+        // Pre-duration schema: products without price columns,
+        // simulations without duration_days and with the 0001 status
+        // CHECK that predates pending orders. Existing rows backfill
+        // both prices from demo_credit_cost, runs default to 90 days,
+        // and simulation_steps survive the table rebuild.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (id TEXT PRIMARY KEY);
+             INSERT INTO users VALUES ('u1');
+             CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT, network TEXT,
+               simulated_usdt_micro INTEGER, demo_credit_cost INTEGER,
+               description TEXT, icon TEXT, active INTEGER, sort_order INTEGER,
+               created_at TEXT, updated_at TEXT);
+             INSERT INTO products VALUES ('p1','Old','trc20',1000000000,60,'','zap',1,1,
+               '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+             CREATE TABLE simulations (
+               id TEXT PRIMARY KEY, reference TEXT NOT NULL UNIQUE,
+               user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+               product_id TEXT NOT NULL, product_name TEXT NOT NULL,
+               network TEXT NOT NULL,
+               mode TEXT NOT NULL CHECK (mode = 'local_simulation'),
+               simulated_usdt_micro INTEGER NOT NULL,
+               demo_credits_spent INTEGER NOT NULL,
+               status TEXT NOT NULL CHECK (status IN ('completed','failed','refunded')),
+               created_at TEXT NOT NULL);
+             CREATE INDEX idx_simulations_user_created ON simulations(user_id, created_at);
+             CREATE TABLE simulation_steps (
+               simulation_id TEXT NOT NULL REFERENCES simulations(id) ON DELETE CASCADE,
+               position INTEGER NOT NULL, label TEXT NOT NULL,
+               detail TEXT NOT NULL, at_offset_ms INTEGER NOT NULL,
+               PRIMARY KEY (simulation_id, position));
+             INSERT INTO simulations VALUES ('r1','TL-OLD','u1','p1','Old','trc20',
+               'local_simulation',1000000000,60,'completed','2026-01-01T00:00:00Z');
+             INSERT INTO simulation_steps VALUES ('r1',0,'Completed','done',0);",
+        )
+        .unwrap();
+        // Apply exactly like migrate(): FK enforcement off around the
+        // transaction (pragma is a no-op inside one), back on after.
+        conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute_batch(MIGRATION_9).unwrap();
+        tx.commit().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let prices: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT demo_credit_cost, price_90_credits, price_180_credits FROM products WHERE id='p1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(prices, (60, 60, 60));
+        let duration: i64 = conn
+            .query_row(
+                "SELECT duration_days FROM simulations WHERE id='r1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(duration, 90);
+        // Steps preserved and still FK-linked to the rebuilt table.
+        let steps: i64 = conn
+            .query_row("SELECT COUNT(*) FROM simulation_steps", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(steps, 1);
+        let violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(violations, 0);
+        // Pending 180-day orders now insert; other durations rejected.
+        conn.execute(
+            "INSERT INTO simulations(id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,duration_days,status,created_at)
+             VALUES ('r2','TL-NEW','u1','p1','Old','trc20','local_simulation',1000000000,100,180,'pending','2026-01-02T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        assert!(conn
+            .execute(
+                "INSERT INTO simulations(id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,duration_days,status,created_at)
+                 VALUES ('r3','TL-BAD','u1','p1','Old','trc20','local_simulation',1000000000,10,30,'pending','2026-01-02T00:00:00Z')",
+                [],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn existing_db_upgrades_to_duration_pricing_on_open() {
+        // Build a pre-0009 database (migrations < 9 recorded), seed
+        // catalogue + order rows, then open through Database::open:
+        // migration 9 must apply, backfill, and preserve steps.
+        let path = temp_db("upgrade-duration");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                    checksum TEXT NOT NULL, applied_at TEXT NOT NULL);",
+            )
+            .unwrap();
+            for (version, name, sql) in migrations() {
+                if version >= 9 {
+                    continue;
+                }
+                conn.execute_batch(sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_migrations(version,name,checksum,applied_at) VALUES (?1,?2,?3,'2026-01-01T00:00:00Z')",
+                    params![version, name, sha256_hex(sql.as_bytes())],
+                )
+                .unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO networks(id,label,standard,testnet_name,explorer_url,official_test_token_note,broadcast_available,enabled)
+                 VALUES ('trc20','TRC20','TRC-20','Shasta','https://example.invalid','note',0,1);
+                 INSERT INTO products(id,name,network,simulated_usdt_micro,demo_credit_cost,description,icon,active,sort_order,created_at,updated_at)
+                 VALUES ('p1','Old','trc20',1000000000,60,'','zap',1,1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+                 INSERT INTO users(id,email,email_lower,full_name,role,status,email_verified,auth_provider,subscription_tier,is_demonstration_account,created_at)
+                 VALUES ('u1','a@example.com','a@example.com','A','user','active',0,'local','free',0,'2026-01-01T00:00:00Z');
+                 INSERT INTO simulations(id,reference,user_id,product_id,product_name,network,mode,simulated_usdt_micro,demo_credits_spent,status,created_at)
+                 VALUES ('r1','TL-OLD','u1','p1','Old','trc20','local_simulation',1000000000,60,'completed','2026-01-01T00:00:00Z');
+                 INSERT INTO simulation_steps(simulation_id,position,label,detail,at_offset_ms)
+                 VALUES ('r1',0,'Completed','done',0);",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        let status = db.migration_status().unwrap();
+        assert_eq!(status.last().unwrap().0, 9);
+        // Repeated migrate is a no-op (idempotent).
+        assert!(db.migrate().unwrap().is_empty());
+        let (snapshot, _) = db.load_snapshot().unwrap();
+        assert_eq!(snapshot.products[0].price_90_credits, 60);
+        assert_eq!(snapshot.products[0].price_180_credits, 60);
+        assert_eq!(snapshot.products[0].demo_credit_cost, 60);
+        assert_eq!(snapshot.simulations[0].duration_days, 90);
+        assert_eq!(snapshot.simulations[0].steps.len(), 1);
     }
 
     #[test]

@@ -2255,7 +2255,7 @@ fn sort_products(items: &mut [Product], q: &ListQuery) {
                 .partial_cmp(&b.simulated_usdt_amount)
                 .unwrap()
         }),
-        Some("cost") => items.sort_by_key(|p| p.demo_credit_cost),
+        Some("cost") => items.sort_by_key(|p| p.effective_price_90()),
         Some("name") => items.sort_by(|a, b| a.name.cmp(&b.name)),
         _ => items.sort_by_key(|p| p.sort_order),
     }
@@ -2385,20 +2385,30 @@ async fn dashboard(
 #[derive(Deserialize)]
 struct RunSimulationBody {
     product_id: String,
+    /// Optional; absent = 90. Only 90/180 are sold (else 400).
+    #[serde(default)]
+    duration_days: Option<i64>,
 }
 
 /// Buying a product creates a PENDING order: credits are debited
 /// atomically (held) in the caller's transaction and stay held until an
 /// administrator completes or rejects the order (reject refunds via the
-/// ledger — see review_order_db). Fictional, in-app only; nothing is
-/// sent to any external wallet. Mirrors PHP h_run_simulation.
+/// ledger — see review_order_db). The server picks the price from the
+/// product's 90/180-day prices; the client never sends a price. The run
+/// snapshots both `duration_days` and the charged
+/// `demo_credits_spent`. Fictional, in-app only; nothing is sent to any
+/// external wallet. Mirrors PHP h_run_simulation.
 fn create_pending_order_db(
     db: &mut Db,
     user: &UserRecord,
     product_id: &str,
+    duration_days: i64,
     key: &str,
     fingerprint: &str,
 ) -> Result<Value, ApiErr> {
+    if !matches!(duration_days, 90 | 180) {
+        return Err(bad("duration_days must be 90 or 180"));
+    }
     match db.idempotent_replay("simulation", key, &user.id, fingerprint) {
         Ok(Some(replay)) => return Ok(replay),
         Ok(None) => {}
@@ -2425,12 +2435,18 @@ fn create_pending_order_db(
             product.network
         )));
     }
+    let price = product
+        .price_for_duration(duration_days)
+        .ok_or_else(|| bad("duration_days must be 90 or 180"))?;
     let run_id = new_id();
     db.apply_credit_delta(
         &user.id,
-        -product.demo_credit_cost,
+        -price,
         "simulation_spend",
-        &format!("Local: {} (fictional credits)", product.name),
+        &format!(
+            "Local: {} ({duration_days} days, fictional credits)",
+            product.name
+        ),
         Some(&run_id),
         Some(&user.id),
     )
@@ -2444,9 +2460,10 @@ fn create_pending_order_db(
         network: product.network.clone(),
         mode: "local_simulation".into(),
         simulated_usdt_amount: product.simulated_usdt_amount,
-        demo_credits_spent: product.demo_credit_cost,
+        demo_credits_spent: price,
+        duration_days,
         status: "pending".into(),
-        steps: crate::simulator::pending_order_steps(product.demo_credit_cost),
+        steps: crate::simulator::pending_order_steps(price, duration_days),
         created_at: now(),
     };
     db.simulations.push(run.clone());
@@ -2454,12 +2471,22 @@ fn create_pending_order_db(
         &user.id,
         "Order pending",
         &format!(
-            "{} — {} USDT (fictional, in-app only). Reference {}. Credits are held until an administrator completes or rejects this order; nothing is sent to any external wallet.",
+            "{} — {} USDT, {duration_days} days (fictional, in-app only). Reference {}. {price} credits are held until an administrator completes or rejects this order; nothing is sent to any external wallet.",
             product.name,
             crate::simulator::format_amount(product.simulated_usdt_amount),
             run.reference
         ),
         "info",
+    );
+    db.audit(
+        Some(user),
+        "simulation.create",
+        "order",
+        Some(&run.id),
+        format!(
+            "pending {} ({} {duration_days} days, {price} credits held)",
+            run.reference, product.name
+        ),
     );
     let wallet = db
         .wallets
@@ -2482,7 +2509,11 @@ async fn run_simulation(
     maintenance_block(&state, &user)?;
     let key = idempotency_key(&headers)
         .ok_or_else(|| bad("Idempotency-Key header is required for runs"))?;
-    let fingerprint = crate::db::sha256_hex(format!("simulation:{}", body.product_id).as_bytes());
+    let duration_days = body.duration_days.unwrap_or(90);
+    // Duration is part of the fingerprint: replaying a key with a
+    // different duration is a conflict, never a silent replay.
+    let fingerprint =
+        crate::db::sha256_hex(format!("simulation:{}:{duration_days}", body.product_id).as_bytes());
     // One SQL transaction: idempotency check, balance debit (held),
     // ledger entry, pending order, notification and idempotency record
     // commit or roll back together. Concurrent duplicates serialize on
@@ -2490,7 +2521,14 @@ async fn run_simulation(
     // double-spending.
     let response = transact(&state, |db| {
         revalidate_user_session(db, &user, session_id.as_deref())?;
-        create_pending_order_db(db, &user, &body.product_id, &key, &fingerprint)
+        create_pending_order_db(
+            db,
+            &user,
+            &body.product_id,
+            duration_days,
+            &key,
+            &fingerprint,
+        )
     })?;
     state.emit("simulation");
     Ok(Json(response))
@@ -3457,16 +3495,93 @@ async fn admin_list_products(
     Ok(Json(paginate(items, q.page(), q.page_size())))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct ProductBody {
     name: Option<String>,
     network: Option<String>,
     simulated_usdt_amount: Option<f64>,
+    /// Legacy alias: sets the 90-day price when `price_90_credits`
+    /// is absent; always re-synced to the effective 90-day price.
     demo_credit_cost: Option<i64>,
+    price_90_credits: Option<i64>,
+    price_180_credits: Option<i64>,
     description: Option<String>,
     icon: Option<String>,
     active: Option<bool>,
     sort_order: Option<i64>,
+}
+
+/// Create candidate from an admin body. Price resolution: price_90 =
+/// price_90_credits, else legacy demo_credit_cost, else 60; price_180 =
+/// price_180_credits, else price_90. An explicit 0 falls back per
+/// Product::normalize_prices (price_90 0 -> demo_credit_cost,
+/// price_180 0 -> price_90).
+fn product_from_body(body: &ProductBody, sort_order: i64) -> Product {
+    let demo_credit_cost = body.demo_credit_cost.unwrap_or(60);
+    let price_90_credits = body.price_90_credits.unwrap_or(demo_credit_cost);
+    let price_180_credits = body.price_180_credits.unwrap_or(price_90_credits);
+    let mut candidate = Product {
+        id: new_id(),
+        name: body
+            .name
+            .clone()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default(),
+        network: body.network.clone().unwrap_or_else(|| "trc20".into()),
+        simulated_usdt_amount: body.simulated_usdt_amount.unwrap_or(1000.0),
+        demo_credit_cost,
+        price_90_credits,
+        price_180_credits,
+        description: body.description.clone().unwrap_or_default(),
+        icon: body.icon.clone().unwrap_or_else(|| "zap".into()),
+        active: body.active.unwrap_or(true),
+        sort_order,
+        created_at: now(),
+        updated_at: now(),
+    };
+    candidate.normalize_prices();
+    candidate
+}
+
+/// Apply an admin update body to an existing product. Absent fields
+/// keep their existing values; legacy demo_credit_cost sets price_90
+/// only when price_90_credits is absent. Prices normalize afterwards
+/// (explicit 0 = fallback, demo_credit_cost re-syncs to price_90).
+fn apply_product_update(candidate: &mut Product, body: &ProductBody) {
+    if let Some(name) = &body.name {
+        candidate.name = name.trim().to_string();
+    }
+    if let Some(network) = &body.network {
+        candidate.network = network.clone();
+    }
+    if let Some(amount) = body.simulated_usdt_amount {
+        candidate.simulated_usdt_amount = amount;
+    }
+    if let Some(cost) = body.demo_credit_cost {
+        if body.price_90_credits.is_none() {
+            candidate.price_90_credits = cost;
+        }
+        candidate.demo_credit_cost = cost;
+    }
+    if let Some(price) = body.price_90_credits {
+        candidate.price_90_credits = price;
+    }
+    if let Some(price) = body.price_180_credits {
+        candidate.price_180_credits = price;
+    }
+    if let Some(description) = &body.description {
+        candidate.description = description.clone();
+    }
+    if let Some(icon) = &body.icon {
+        candidate.icon = icon.clone();
+    }
+    if let Some(active) = body.active {
+        candidate.active = active;
+    }
+    if let Some(sort_order) = body.sort_order {
+        candidate.sort_order = sort_order;
+    }
+    candidate.normalize_prices();
 }
 
 fn validate_product(candidate: &Product) -> Result<(), ApiErr> {
@@ -3484,7 +3599,13 @@ fn validate_product(candidate: &Product) -> Result<(), ApiErr> {
             "amount must be finite, greater than 0 and at most 1,000,000,000",
         ));
     }
-    if !(1..=1_000_000).contains(&candidate.demo_credit_cost) {
+    // Both effective duration prices (and the legacy alias, which
+    // admin writes keep synced to price_90) must be in range. A stored
+    // 0 is the fallback sentinel and validates via its effective value.
+    if !(1..=1_000_000).contains(&candidate.demo_credit_cost)
+        || !(1..=1_000_000).contains(&candidate.effective_price_90())
+        || !(1..=1_000_000).contains(&candidate.effective_price_180())
+    {
         return Err(bad("credit cost must be between 1 and 1,000,000"));
     }
     if candidate.description.len() > 2000 {
@@ -3508,25 +3629,10 @@ async fn admin_create_product(
     admin_rate_ok(&state, &admin)?;
     let product = transact(&state, |db| {
         let admin = revalidate_actor(db, &admin, false)?;
-        let candidate = Product {
-            id: new_id(),
-            name: body
-                .name
-                .clone()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default(),
-            network: body.network.clone().unwrap_or_else(|| "trc20".into()),
-            simulated_usdt_amount: body.simulated_usdt_amount.unwrap_or(1000.0),
-            demo_credit_cost: body.demo_credit_cost.unwrap_or(60),
-            description: body.description.clone().unwrap_or_default(),
-            icon: body.icon.clone().unwrap_or_else(|| "zap".into()),
-            active: body.active.unwrap_or(true),
-            sort_order: body
-                .sort_order
-                .unwrap_or_else(|| db.products.iter().map(|p| p.sort_order).max().unwrap_or(0) + 1),
-            created_at: now(),
-            updated_at: now(),
-        };
+        let sort_order = body
+            .sort_order
+            .unwrap_or_else(|| db.products.iter().map(|p| p.sort_order).max().unwrap_or(0) + 1);
+        let candidate = product_from_body(&body, sort_order);
         validate_product(&candidate)?;
         db.products.push(candidate.clone());
         db.audit(
@@ -3534,7 +3640,10 @@ async fn admin_create_product(
             "admin.product_create",
             "product",
             Some(&candidate.id),
-            candidate.name.clone(),
+            format!(
+                "{} price_90_credits={} price_180_credits={}",
+                candidate.name, candidate.price_90_credits, candidate.price_180_credits
+            ),
         );
         Ok(candidate)
     })?;
@@ -3558,30 +3667,7 @@ async fn admin_update_product(
             .position(|p| p.id == id)
             .ok_or_else(|| not_found("product"))?;
         let mut candidate = db.products[idx].clone();
-        if let Some(name) = &body.name {
-            candidate.name = name.trim().to_string();
-        }
-        if let Some(network) = &body.network {
-            candidate.network = network.clone();
-        }
-        if let Some(amount) = body.simulated_usdt_amount {
-            candidate.simulated_usdt_amount = amount;
-        }
-        if let Some(cost) = body.demo_credit_cost {
-            candidate.demo_credit_cost = cost;
-        }
-        if let Some(description) = &body.description {
-            candidate.description = description.clone();
-        }
-        if let Some(icon) = &body.icon {
-            candidate.icon = icon.clone();
-        }
-        if let Some(active) = body.active {
-            candidate.active = active;
-        }
-        if let Some(sort_order) = body.sort_order {
-            candidate.sort_order = sort_order;
-        }
+        apply_product_update(&mut candidate, &body);
         validate_product(&candidate)?;
         candidate.updated_at = now();
         db.products[idx] = candidate.clone();
@@ -3591,8 +3677,12 @@ async fn admin_update_product(
             "product",
             Some(&id),
             format!(
-                "{} active={} cost={}",
-                candidate.name, candidate.active, candidate.demo_credit_cost
+                "{} active={} cost={} price_90_credits={} price_180_credits={}",
+                candidate.name,
+                candidate.active,
+                candidate.demo_credit_cost,
+                candidate.price_90_credits,
+                candidate.price_180_credits
             ),
         );
         Ok(candidate)
@@ -4411,18 +4501,21 @@ fn review_order_db(
         ));
     }
     let run = db.simulations[idx].clone();
+    // Refund is always the charged snapshot, whatever the product's
+    // current prices are.
     let credits = run.demo_credits_spent;
+    let duration_days = run.duration_days;
     if action == "complete" {
         db.simulations[idx].status = "completed".into();
         db.simulations[idx].steps =
-            crate::simulator::completed_order_steps(run.simulated_usdt_amount);
+            crate::simulator::completed_order_steps(run.simulated_usdt_amount, duration_days);
     } else {
         db.apply_credit_delta(
             &run.user_id,
             credits,
             "refund_simulation",
             &format!(
-                "Refund for rejected order {}: {} (fictional credits)",
+                "Refund for rejected order {}: {} ({duration_days} days, fictional credits)",
                 run.reference, run.product_name
             ),
             Some(&run.id),
@@ -4430,7 +4523,7 @@ fn review_order_db(
         )
         .map_err(bad)?;
         db.simulations[idx].status = "refunded".into();
-        db.simulations[idx].steps = crate::simulator::rejected_order_steps(credits);
+        db.simulations[idx].steps = crate::simulator::rejected_order_steps(credits, duration_days);
     }
     let updated = db.simulations[idx].clone();
     if action == "complete" {
@@ -4438,7 +4531,7 @@ fn review_order_db(
             &run.user_id,
             "Order completed",
             &format!(
-                "{} — {} USDT (fictional, in-app only). Reference {}. Nothing was sent to any external wallet.",
+                "{} — {} USDT, {duration_days} days (fictional, in-app only). Reference {}. Nothing was sent to any external wallet.",
                 run.product_name,
                 crate::simulator::format_amount(run.simulated_usdt_amount),
                 run.reference
@@ -4450,14 +4543,17 @@ fn review_order_db(
             "admin.order_review",
             "order",
             Some(id),
-            format!("completed {} ({credits} credits held)", run.reference),
+            format!(
+                "completed {} ({credits} credits held, {duration_days} days)",
+                run.reference
+            ),
         );
     } else {
         db.notify(
             &run.user_id,
             "Order rejected — credits refunded",
             &format!(
-                "{} order {} was rejected by an administrator. {credits} fictional credits were refunded to your in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
+                "{} order {} ({duration_days} days) was rejected by an administrator. {credits} fictional credits were refunded to your in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
                 run.product_name, run.reference
             ),
             "warning",
@@ -4467,7 +4563,10 @@ fn review_order_db(
             "admin.order_review",
             "order",
             Some(id),
-            format!("rejected {}; refunded {credits} credits", run.reference),
+            format!(
+                "rejected {}; refunded {credits} credits ({duration_days} days)",
+                run.reference
+            ),
         );
     }
     let wallet = db
@@ -6488,6 +6587,8 @@ mod tests {
             network: "trc20".into(),
             simulated_usdt_amount: 1000.0,
             demo_credit_cost: 60,
+            price_90_credits: 60,
+            price_180_credits: 100,
             description: "d".into(),
             icon: "zap".into(),
             active: true,
@@ -7139,11 +7240,23 @@ mod tests {
         assert!(validate_plan(&plan("0", "USDT")).is_ok());
         assert!(validate_plan(&plan("-1", "USDT")).is_err());
         assert!(validate_plan(&plan("0.01", "USDT")).is_ok());
-        // Product credit cost must be at least 1.
+        // Product credit cost must be at least 1 (both duration
+        // prices; demo_credit_cost mirrors price_90).
         let mut c = product();
         c.demo_credit_cost = 0;
+        c.price_90_credits = 0;
+        c.price_180_credits = 0;
         assert!(validate_product(&c).is_err());
         c.demo_credit_cost = 1;
+        c.price_90_credits = 1;
+        c.price_180_credits = 1;
+        assert!(validate_product(&c).is_ok());
+        // Out-of-range 180-day price rejected; 0 falls back to price_90.
+        c.price_180_credits = 1_000_001;
+        assert!(validate_product(&c).is_err());
+        c.price_180_credits = -1;
+        assert!(validate_product(&c).is_err());
+        c.price_180_credits = 0;
         assert!(validate_product(&c).is_ok());
     }
 
@@ -7623,8 +7736,11 @@ mod tests {
     #[test]
     fn buy_creates_pending_order_and_admin_completes() {
         let (mut db, user, admin) = order_db();
-        let bought = create_pending_order_db(&mut db, &user, "p1", "ord-1", "fp-1").unwrap();
+        let bought = create_pending_order_db(&mut db, &user, "p1", 90, "ord-1", "fp-1").unwrap();
         assert_eq!(bought["run"]["status"], "pending");
+        // Default duration: 90 days at the 90-day price.
+        assert_eq!(bought["run"]["duration_days"], 90);
+        assert_eq!(bought["run"]["demo_credits_spent"], 60);
         assert_eq!(bought["run"]["steps"].as_array().unwrap().len(), 1);
         assert_eq!(bought["run"]["steps"][0]["label"], "Pending admin review");
         // Credits held: debited atomically at buy time.
@@ -7640,7 +7756,7 @@ mod tests {
                 && n.body.contains("external wallet")
         }));
         // Replay: same pending order, no second debit.
-        let replay = create_pending_order_db(&mut db, &user, "p1", "ord-1", "fp-1").unwrap();
+        let replay = create_pending_order_db(&mut db, &user, "p1", 90, "ord-1", "fp-1").unwrap();
         assert_eq!(replay["run"]["id"], bought["run"]["id"]);
         assert_eq!(db.simulations.len(), 1);
 
@@ -7678,7 +7794,7 @@ mod tests {
     #[test]
     fn admin_reject_refunds_held_credits() {
         let (mut db, user, admin) = order_db();
-        let bought = create_pending_order_db(&mut db, &user, "p1", "ord-2", "fp-2").unwrap();
+        let bought = create_pending_order_db(&mut db, &user, "p1", 90, "ord-2", "fp-2").unwrap();
         let order_id = bought["run"]["id"].as_str().unwrap().to_string();
         assert_eq!(bought["wallet"]["demo_credit_balance"], 440);
         let rejected = review_order_db(&mut db, &admin, &order_id, "reject").unwrap();
@@ -7717,10 +7833,164 @@ mod tests {
         let (mut db, _user, admin) = order_db();
         db.apply_credit_delta(&admin.id, 500, "admin_grant", "test grant", None, None)
             .unwrap();
-        let bought = create_pending_order_db(&mut db, &admin, "p1", "ord-3", "fp-3").unwrap();
+        let bought = create_pending_order_db(&mut db, &admin, "p1", 90, "ord-3", "fp-3").unwrap();
         let order_id = bought["run"]["id"].as_str().unwrap().to_string();
         let err = review_order_db(&mut db, &admin, &order_id, "complete").unwrap_err();
         assert_eq!(err.0, StatusCode::FORBIDDEN);
         assert_eq!(db.simulations[0].status, "pending");
+    }
+
+    #[test]
+    fn buy_180_charges_distinct_price_and_stores_duration() {
+        // Fixture product: price_90=60, price_180=100, balance 500.
+        let (mut db, user, admin) = order_db();
+        let bought =
+            create_pending_order_db(&mut db, &user, "p1", 180, "ord-180", "fp-180").unwrap();
+        assert_eq!(bought["run"]["duration_days"], 180);
+        assert_eq!(bought["run"]["demo_credits_spent"], 100);
+        assert_eq!(bought["wallet"]["demo_credit_balance"], 400);
+        assert_eq!(db.simulations[0].duration_days, 180);
+        assert_eq!(db.simulations[0].demo_credits_spent, 100);
+        // Duration is visible in steps, ledger, notification and audit.
+        assert!(bought["run"]["steps"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("180-day"));
+        assert!(db.ledger.iter().any(|e| {
+            e.entry_type == "simulation_spend" && e.amount == -100 && e.reason.contains("180 days")
+        }));
+        assert!(db
+            .notifications
+            .iter()
+            .any(|n| n.title == "Order pending" && n.body.contains("180 days")));
+        assert!(db
+            .audit_logs
+            .iter()
+            .any(|a| { a.action == "simulation.create" && a.detail.contains("180 days") }));
+        // Admin user-detail orders serialize the same run shape.
+        let detail_run = serde_json::to_value(&db.simulations[0]).unwrap();
+        assert_eq!(detail_run["duration_days"], 180);
+        // Reject refunds the 180-day snapshot in full.
+        let order_id = bought["run"]["id"].as_str().unwrap().to_string();
+        let rejected = review_order_db(&mut db, &admin, &order_id, "reject").unwrap();
+        assert_eq!(rejected["run"]["duration_days"], 180);
+        assert_eq!(rejected["wallet"]["demo_credit_balance"], 500);
+        assert!(db.ledger.iter().any(|e| {
+            e.entry_type == "refund_simulation" && e.amount == 100 && e.reason.contains("180 days")
+        }));
+        assert!(db.audit_logs.iter().any(|a| {
+            a.action == "admin.order_review"
+                && a.detail.contains("180 days")
+                && a.detail.contains("refunded 100")
+        }));
+    }
+
+    #[test]
+    fn buy_invalid_duration_rejected_without_debit() {
+        let (mut db, user, _admin) = order_db();
+        for duration in [0, 30, 91, 365, -90] {
+            let err = create_pending_order_db(
+                &mut db,
+                &user,
+                "p1",
+                duration,
+                &format!("ord-bad-{duration}"),
+                "fp-bad",
+            )
+            .unwrap_err();
+            assert_eq!(err.0, StatusCode::BAD_REQUEST, "{duration}");
+        }
+        assert!(db.simulations.is_empty());
+        assert_eq!(
+            db.wallets
+                .iter()
+                .find(|w| w.user_id == user.id)
+                .unwrap()
+                .demo_credit_balance,
+            500
+        );
+        // Absent duration_days in the request body defaults to 90.
+        let body: RunSimulationBody = serde_json::from_str(r#"{"product_id":"p1"}"#).unwrap();
+        assert_eq!(body.duration_days.unwrap_or(90), 90);
+        let body: RunSimulationBody =
+            serde_json::from_str(r#"{"product_id":"p1","duration_days":180}"#).unwrap();
+        assert_eq!(body.duration_days, Some(180));
+    }
+
+    #[test]
+    fn admin_create_and_update_duration_prices() {
+        // Distinct prices on create; demo_credit_cost syncs to price_90.
+        let body = ProductBody {
+            name: Some("Duration Pack".into()),
+            price_90_credits: Some(50),
+            price_180_credits: Some(90),
+            ..Default::default()
+        };
+        let created = product_from_body(&body, 1);
+        assert_eq!(created.price_90_credits, 50);
+        assert_eq!(created.price_180_credits, 90);
+        assert_eq!(created.demo_credit_cost, 50);
+        assert!(validate_product(&created).is_ok());
+        let v = serde_json::to_value(&created).unwrap();
+        assert_eq!(v["demo_credit_cost"], 50);
+        assert_eq!(v["price_90_credits"], 50);
+        assert_eq!(v["price_180_credits"], 90);
+        // Legacy create: demo_credit_cost alone sets both prices.
+        let legacy = product_from_body(
+            &ProductBody {
+                name: Some("Legacy Pack".into()),
+                demo_credit_cost: Some(70),
+                ..Default::default()
+            },
+            2,
+        );
+        assert_eq!(legacy.price_90_credits, 70);
+        assert_eq!(legacy.price_180_credits, 70);
+        assert_eq!(legacy.demo_credit_cost, 70);
+        // price_180 absent on create defaults to price_90.
+        let only_90 = product_from_body(
+            &ProductBody {
+                name: Some("Only Ninety".into()),
+                price_90_credits: Some(45),
+                ..Default::default()
+            },
+            3,
+        );
+        assert_eq!(only_90.price_180_credits, 45);
+        // Update keeps absent prices; legacy cost moves price_90 only.
+        let mut candidate = created.clone();
+        apply_product_update(
+            &mut candidate,
+            &ProductBody {
+                demo_credit_cost: Some(55),
+                ..Default::default()
+            },
+        );
+        assert_eq!(candidate.price_90_credits, 55);
+        assert_eq!(candidate.price_180_credits, 90);
+        assert_eq!(candidate.demo_credit_cost, 55);
+        // Explicit price_90 wins over a legacy cost in the same body.
+        apply_product_update(
+            &mut candidate,
+            &ProductBody {
+                demo_credit_cost: Some(999),
+                price_90_credits: Some(60),
+                ..Default::default()
+            },
+        );
+        assert_eq!(candidate.price_90_credits, 60);
+        assert_eq!(candidate.demo_credit_cost, 60);
+        assert_eq!(candidate.price_180_credits, 90);
+        // Out-of-range duration price fails validation.
+        let bad = product_from_body(
+            &ProductBody {
+                name: Some("Bad Pack".into()),
+                price_90_credits: Some(50),
+                price_180_credits: Some(1_000_001),
+                ..Default::default()
+            },
+            4,
+        );
+        assert!(validate_product(&bad).is_err());
     }
 }

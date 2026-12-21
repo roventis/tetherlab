@@ -66,12 +66,28 @@ pub struct Product {
     pub network: String,
     pub simulated_usdt_amount: f64,
     pub demo_credit_cost: f64,
+    #[serde(default)]
+    pub price_90_credits: f64,
+    #[serde(default)]
+    pub price_180_credits: f64,
     pub description: String,
     pub icon: String,
     pub active: bool,
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl Product {
+    pub fn price_90(&self) -> f64 {
+        if self.price_90_credits > 0.0 { self.price_90_credits } else { self.demo_credit_cost }
+    }
+    pub fn price_180(&self) -> f64 {
+        if self.price_180_credits > 0.0 { self.price_180_credits } else { self.price_90() }
+    }
+    pub fn price_for(&self, duration_days: i64) -> f64 {
+        if duration_days == 180 { self.price_180() } else { self.price_90() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +159,8 @@ pub struct SimulationStep {
     pub at_offset_ms: i64,
 }
 
+fn default_duration_days() -> i64 { 90 }
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct SimulationRun {
     pub id: String,
@@ -154,6 +172,8 @@ pub struct SimulationRun {
     pub mode: String,
     pub simulated_usdt_amount: f64,
     pub demo_credits_spent: f64,
+    #[serde(default = "default_duration_days")]
+    pub duration_days: i64,
     pub status: String,
     pub steps: Vec<SimulationStep>,
     pub created_at: String,

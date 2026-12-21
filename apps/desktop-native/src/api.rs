@@ -775,10 +775,11 @@ impl ApiClient {
         &self,
         product_id: &str,
         key: &str,
+        duration_days: i64,
     ) -> ApiResult<SimulationEnvelope> {
         self.post(
             "/simulations",
-            &serde_json::json!({"product_id": product_id}),
+            &serde_json::json!({"product_id": product_id, "duration_days": duration_days}),
             Some(key),
         )
         .await

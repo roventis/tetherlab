@@ -52,13 +52,14 @@ async fn native_client_full_flow() {
         .expect("affordable product")
         .clone();
     let key = new_idempotency_key();
-    let first = api.run_simulation(&product.id, &key).await.unwrap();
-    let replay = api.run_simulation(&product.id, &key).await.unwrap();
+    let first = api.run_simulation(&product.id, &key, 180).await.unwrap();
+    let replay = api.run_simulation(&product.id, &key, 180).await.unwrap();
     assert_eq!(first.run.id, replay.run.id, "idempotent replay");
+    assert_eq!(first.run.duration_days, 180);
     assert!(first.run.reference.starts_with("TL-"));
     assert_eq!(
         first.wallet.demo_credit_balance,
-        wallet.demo_credit_balance - product.demo_credit_cost
+        wallet.demo_credit_balance - product.price_180()
     );
 
     let history = api.simulations("?page=1&page_size=15").await.unwrap();

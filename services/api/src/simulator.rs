@@ -17,32 +17,32 @@ pub fn format_amount(amount: f64) -> String {
 /// creates a PENDING order: credits are held (already debited) until an
 /// administrator completes or rejects it. Fictional, in-app only —
 /// nothing is ever sent to any external wallet.
-pub fn pending_order_steps(credits: i64) -> Vec<SimulationStep> {
+pub fn pending_order_steps(credits: i64, duration_days: i64) -> Vec<SimulationStep> {
     vec![SimulationStep {
         label: "Pending admin review".into(),
         detail: format!(
-            "{credits} fictional credits are held for this order while an administrator reviews it. Fictional and in-app only — nothing is sent to any external wallet."
+            "{credits} fictional credits are held for this {duration_days}-day order while an administrator reviews it. Fictional and in-app only — nothing is sent to any external wallet."
         ),
         at_offset_ms: 0,
     }]
 }
 
-pub fn completed_order_steps(amount: f64) -> Vec<SimulationStep> {
+pub fn completed_order_steps(amount: f64, duration_days: i64) -> Vec<SimulationStep> {
     vec![SimulationStep {
         label: "Completed".into(),
         detail: format!(
-            "Administrator completed this order. {} USDT is fictional and in-app only — nothing was sent to any external wallet and there is no transaction hash.",
+            "Administrator completed this {duration_days}-day order. {} USDT is fictional and in-app only — nothing was sent to any external wallet and there is no transaction hash.",
             format_amount(amount)
         ),
         at_offset_ms: 0,
     }]
 }
 
-pub fn rejected_order_steps(credits: i64) -> Vec<SimulationStep> {
+pub fn rejected_order_steps(credits: i64, duration_days: i64) -> Vec<SimulationStep> {
     vec![SimulationStep {
         label: "Rejected — credits refunded".into(),
         detail: format!(
-            "{credits} fictional credits were refunded to the in-app balance. Fictional and in-app only — nothing was sent to any external wallet."
+            "{credits} fictional credits were refunded to the in-app balance for this {duration_days}-day order. Fictional and in-app only — nothing was sent to any external wallet."
         ),
         at_offset_ms: 0,
     }]

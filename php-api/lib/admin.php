@@ -47,6 +47,11 @@ function tl_validate_product(array $p): void {
         throw errBad('simulated amount must be between 0 and 1,000,000,000');
     }
     if ((int)$p['demo_credit_cost'] < 1 || (int)$p['demo_credit_cost'] > 1000000) throw errBad('credit cost must be between 1 and 1,000,000');
+    // Raw fields, not the formatter fallbacks: an explicitly sent 0 is
+    // invalid even though a stored 0 reads back as the fallback price.
+    // Create/update always normalize both fields before validating.
+    if ((int)($p['price_90_credits'] ?? 0) < 1 || (int)($p['price_90_credits'] ?? 0) > 1000000) throw errBad('price_90_credits must be between 1 and 1,000,000');
+    if ((int)($p['price_180_credits'] ?? 0) < 1 || (int)($p['price_180_credits'] ?? 0) > 1000000) throw errBad('price_180_credits must be between 1 and 1,000,000');
     if (strlen($p['description']) > 2000) throw errBad('description is too long');
     if ($p['icon'] === '' || strlen($p['icon']) > 64) throw errBad('icon must be 1-64 characters');
     if ((int)$p['sort_order'] < -100000 || (int)$p['sort_order'] > 100000) throw errBad('sort_order out of range');
@@ -54,6 +59,7 @@ function tl_validate_product(array $p): void {
 function h_admin_products(): void {
     tl_require_admin();
     $pdo = tl_db();
+    tl_ensure_product_duration_schema($pdo, tl_driver());
     $where = [];
     $params = [];
     if (!empty($_GET['network'])) { $where[] = 'network = ?'; $params[] = (string)$_GET['network']; }
@@ -69,16 +75,29 @@ function h_admin_create_product(): void {
     $auth = tl_require_admin();
     tl_admin_rate($auth['user']);
     $body = tl_body();
+    tl_ensure_product_duration_schema(tl_db(), tl_driver());
     $product = tl_tx(function (PDO $pdo) use ($auth, $body) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         $maxSort = q1($pdo, 'SELECT MAX(sort_order) AS m FROM products');
         $now = tl_now();
+        // Duration pricing: legacy demo_credit_cost is the 90-day price
+        // when price_90_credits is not sent; an unsent 180-day price
+        // defaults to the 90-day price (no invented markup).
+        $price90 = isset($body['price_90_credits'])
+            ? tl_int_input($body['price_90_credits'], 'price_90_credits')
+            : (int)($body['demo_credit_cost'] ?? 60);
+        $price180 = isset($body['price_180_credits'])
+            ? tl_int_input($body['price_180_credits'], 'price_180_credits')
+            : $price90;
         $candidate = [
             'id' => tl_uuid(),
             'name' => trim((string)($body['name'] ?? '')),
             'network' => (string)($body['network'] ?? 'trc20'),
             'simulated_usdt_amount' => (float)($body['simulated_usdt_amount'] ?? 1000),
-            'demo_credit_cost' => (int)($body['demo_credit_cost'] ?? 60),
+            // Kept synced to the 90-day price for old software.
+            'demo_credit_cost' => $price90,
+            'price_90_credits' => $price90,
+            'price_180_credits' => $price180,
             'description' => (string)($body['description'] ?? ''),
             'icon' => (string)($body['icon'] ?? 'zap'),
             'active' => !isset($body['active']) || $body['active'] ? 1 : 0,
@@ -86,12 +105,14 @@ function h_admin_create_product(): void {
             'created_at' => $now, 'updated_at' => $now,
         ];
         tl_validate_product($candidate);
-        qExec($pdo, 'INSERT INTO products (id, name, network, simulated_usdt_amount, demo_credit_cost, description, icon, active, sort_order, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        qExec($pdo, 'INSERT INTO products (id, name, network, simulated_usdt_amount, demo_credit_cost, price_90_credits, price_180_credits, description, icon, active, sort_order, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$candidate['id'], $candidate['name'], $candidate['network'], $candidate['simulated_usdt_amount'],
-             $candidate['demo_credit_cost'], $candidate['description'], $candidate['icon'], $candidate['active'],
+             $candidate['demo_credit_cost'], $candidate['price_90_credits'], $candidate['price_180_credits'],
+             $candidate['description'], $candidate['icon'], $candidate['active'],
              $candidate['sort_order'], $now, $now]);
-        tl_audit($pdo, $admin, 'admin.product_create', 'product', $candidate['id'], $candidate['name']);
+        tl_audit($pdo, $admin, 'admin.product_create', 'product', $candidate['id'],
+            "{$candidate['name']} price_90_credits={$candidate['price_90_credits']} price_180_credits={$candidate['price_180_credits']}");
         return $candidate;
     });
     tl_json(['product' => tl_fmt_product($product)]);
@@ -100,6 +121,7 @@ function h_admin_update_product(string $id): void {
     $auth = tl_require_admin();
     tl_admin_rate($auth['user']);
     $body = tl_body();
+    tl_ensure_product_duration_schema(tl_db(), tl_driver());
     $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         $candidate = q1($pdo, 'SELECT * FROM products WHERE id = ?', [$id]);
@@ -107,19 +129,36 @@ function h_admin_update_product(string $id): void {
         if (isset($body['name'])) $candidate['name'] = trim((string)$body['name']);
         if (isset($body['network'])) $candidate['network'] = (string)$body['network'];
         if (isset($body['simulated_usdt_amount'])) $candidate['simulated_usdt_amount'] = (float)$body['simulated_usdt_amount'];
-        if (isset($body['demo_credit_cost'])) $candidate['demo_credit_cost'] = (int)$body['demo_credit_cost'];
+        // Duration pricing: start from the effective stored prices (heals
+        // a stored 0 via the fallbacks), apply only what was sent — an
+        // unsent price keeps its existing value. Legacy demo_credit_cost
+        // sets the 90-day price when price_90_credits is not sent.
+        $candidate['price_90_credits'] = tl_product_price_90($candidate);
+        $candidate['price_180_credits'] = tl_product_price_180($candidate);
+        if (isset($body['price_90_credits'])) {
+            $candidate['price_90_credits'] = tl_int_input($body['price_90_credits'], 'price_90_credits');
+        } elseif (isset($body['demo_credit_cost'])) {
+            $candidate['price_90_credits'] = (int)$body['demo_credit_cost'];
+        }
+        if (isset($body['price_180_credits'])) {
+            $candidate['price_180_credits'] = tl_int_input($body['price_180_credits'], 'price_180_credits');
+        }
+        // Kept synced to the 90-day price for old software.
+        $candidate['demo_credit_cost'] = $candidate['price_90_credits'];
         if (isset($body['description'])) $candidate['description'] = (string)$body['description'];
         if (isset($body['icon'])) $candidate['icon'] = (string)$body['icon'];
         if (isset($body['active'])) $candidate['active'] = $body['active'] ? 1 : 0;
         if (isset($body['sort_order'])) $candidate['sort_order'] = (int)$body['sort_order'];
         tl_validate_product($candidate);
         $candidate['updated_at'] = tl_now();
-        qExec($pdo, 'UPDATE products SET name = ?, network = ?, simulated_usdt_amount = ?, demo_credit_cost = ?, description = ?, icon = ?, active = ?, sort_order = ?, updated_at = ? WHERE id = ?',
+        qExec($pdo, 'UPDATE products SET name = ?, network = ?, simulated_usdt_amount = ?, demo_credit_cost = ?, price_90_credits = ?, price_180_credits = ?, description = ?, icon = ?, active = ?, sort_order = ?, updated_at = ? WHERE id = ?',
             [$candidate['name'], $candidate['network'], $candidate['simulated_usdt_amount'], $candidate['demo_credit_cost'],
+             $candidate['price_90_credits'], $candidate['price_180_credits'],
              $candidate['description'], $candidate['icon'], $candidate['active'], $candidate['sort_order'],
              $candidate['updated_at'], $id]);
         tl_audit($pdo, $admin, 'admin.product_update', 'product', $id,
-            "{$candidate['name']} active=" . ($candidate['active'] ? 'true' : 'false') . " cost={$candidate['demo_credit_cost']}");
+            "{$candidate['name']} active=" . ($candidate['active'] ? 'true' : 'false') . " cost={$candidate['demo_credit_cost']}"
+            . " price_90_credits={$candidate['price_90_credits']} price_180_credits={$candidate['price_180_credits']}");
         return $candidate;
     });
     tl_json(['product' => tl_fmt_product($updated)]);
@@ -127,6 +166,7 @@ function h_admin_update_product(string $id): void {
 function h_admin_delete_product(string $id): void {
     $auth = tl_require_admin();
     tl_admin_rate($auth['user']);
+    tl_ensure_product_duration_schema(tl_db(), tl_driver());
     tl_tx(function (PDO $pdo) use ($auth, $id) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         if (qExec($pdo, 'DELETE FROM products WHERE id = ?', [$id]) === 0) throw errNotFound('product');
@@ -141,6 +181,7 @@ function h_admin_reorder_products(): void {
     $ids = $body['ids'] ?? null;
     if (!is_array($ids)) throw errBad('invalid request body');
     if (count($ids) > 1000) throw errBad('too many ids');
+    tl_ensure_product_duration_schema(tl_db(), tl_driver());
     tl_tx(function (PDO $pdo) use ($auth, $ids) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         foreach ($ids as $id) {
@@ -229,6 +270,8 @@ function h_admin_update_user(string $id): void {
 function h_admin_user_detail(string $id): void {
     tl_require_admin();
     $pdo = tl_db();
+    // Orders (recent.runs) carry duration_days via tl_fmt_run.
+    tl_ensure_product_duration_schema($pdo, tl_driver());
     $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
     if ($user === null) throw errNotFound('user');
     $wallet = q1($pdo, 'SELECT demo_credit_balance FROM wallets WHERE user_id = ?', [$id]);
@@ -379,6 +422,7 @@ function h_admin_reset_user_password(string $id): void {
 function h_admin_user_simulations(string $id): void {
     tl_require_admin();
     $pdo = tl_db();
+    tl_ensure_product_duration_schema($pdo, tl_driver());
     if (q1($pdo, 'SELECT id FROM users WHERE id = ?', [$id]) === null) throw errNotFound('user');
     tl_json(tl_runs_query($pdo, $id));
 }
@@ -491,23 +535,27 @@ function h_admin_review_order(string $id): void {
     if (!in_array($action, ['complete', 'reject'], true)) {
         throw errBad('action must be complete or reject');
     }
+    tl_ensure_product_duration_schema(tl_db(), tl_driver());
     $response = tl_tx(function (PDO $pdo) use ($auth, $id, $action) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         $run = q1($pdo, 'SELECT * FROM runs WHERE id = ?' . tl_for_update(), [$id]);
         if ($run === null) throw errNotFound('order');
         if ($run['user_id'] === $admin['id']) throw errForbidden('you cannot review your own order');
         if ($run['status'] !== 'pending') throw errConflict('already_reviewed', 'this order was already reviewed');
+        // Refund/completion always use the demo_credits_spent snapshot
+        // taken at buy time, never the product's current duration price.
         $credits = (int)$run['demo_credits_spent'];
+        $durationDays = (int)($run['duration_days'] ?? 90) ?: 90;
         $amountStr = rtrim(rtrim(number_format((float)$run['simulated_usdt_amount'], 2, '.', ''), '0'), '.');
         if ($action === 'complete') {
             $status = 'completed';
-            $steps = tl_completed_order_steps((float)$run['simulated_usdt_amount']);
+            $steps = tl_completed_order_steps((float)$run['simulated_usdt_amount'], $durationDays);
         } else {
             $status = 'refunded';
-            $steps = tl_rejected_order_steps($credits);
+            $steps = tl_rejected_order_steps($credits, $durationDays);
             // Refund the held credits in the same transaction.
             tl_apply_credit_delta($pdo, $run['user_id'], $credits, 'refund_simulation',
-                "Refund for rejected order {$run['reference']}: {$run['product_name']} (fictional credits)",
+                "Refund for rejected order {$run['reference']}: {$run['product_name']} ($durationDays days, fictional credits)",
                 $run['id'], $admin['id']);
         }
         qExec($pdo, "UPDATE runs SET status = ?, steps_json = ? WHERE id = ? AND status = 'pending'",
@@ -515,16 +563,16 @@ function h_admin_review_order(string $id): void {
         $run = q1($pdo, 'SELECT * FROM runs WHERE id = ?', [$id]);
         if ($action === 'complete') {
             tl_notify($pdo, $run['user_id'], 'Order completed',
-                "{$run['product_name']} — $amountStr USDT (fictional, in-app only). Reference {$run['reference']}. Nothing was sent to any external wallet.",
+                "{$run['product_name']} — $amountStr USDT, $durationDays days (fictional, in-app only). Reference {$run['reference']}. Nothing was sent to any external wallet.",
                 'success');
             tl_audit($pdo, $admin, 'admin.order_review', 'order', $id,
-                "completed {$run['reference']} ($credits credits held)");
+                "completed {$run['reference']} ($credits credits held, $durationDays days)");
         } else {
             tl_notify($pdo, $run['user_id'], 'Order rejected — credits refunded',
-                "{$run['product_name']} order {$run['reference']} was rejected by an administrator. $credits fictional credits were refunded to your in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
+                "{$run['product_name']} order {$run['reference']} ($durationDays days) was rejected by an administrator. $credits fictional credits were refunded to your in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
                 'warning');
             tl_audit($pdo, $admin, 'admin.order_review', 'order', $id,
-                "rejected {$run['reference']}; refunded $credits credits");
+                "rejected {$run['reference']}; refunded $credits credits ($durationDays days)");
         }
         return ['run' => tl_fmt_run($run), 'wallet' => tl_wallet($pdo, $run['user_id'])];
     });

@@ -44,6 +44,8 @@ pub struct State {
     pub products: Vec<Product>,
     pub wallet_balance: f64,
     pub selected_product: Option<Product>,
+    pub selected_duration: i64,
+    pub product_durations: HashMap<String, i64>,
     pub sim_key: Option<String>,
     pub networks: Vec<NetworkConfig>,
     pub ledger_filter: String,
@@ -111,6 +113,8 @@ impl State {
             products: Vec::new(),
             wallet_balance: 0.0,
             selected_product: None,
+            selected_duration: 90,
+            product_durations: HashMap::new(),
             sim_key: None,
             networks: Vec::new(),
             ledger_filter: String::new(),
@@ -237,7 +241,39 @@ fn row(
         action_label: action_label.into(),
         flag,
         fraction,
+        price_90: "".into(),
+        price_180: "".into(),
+        duration: 90,
     }
+}
+fn product_row(p: &Product, balance: f64, enabled: bool, maintenance: bool, duration: i64) -> RowData {
+    let price = p.price_for(duration);
+    let affordable = balance >= price;
+    let mut r = row(
+        &p.id, &p.name, &p.description, icon_glyph(&p.icon),
+        &p.network.to_uppercase(), &format_number(p.simulated_usdt_amount),
+        &format_number(price),
+        &if maintenance { "Maintenance".to_owned() }
+         else if !enabled { "Disabled".to_owned() }
+         else if !affordable { format!("Need {} more credits", format_number(price - balance)) }
+         else { "Buy".to_owned() },
+        enabled && affordable && !maintenance, 0.0,
+    );
+    r.price_90 = format_number(p.price_90()).into();
+    r.price_180 = format_number(p.price_180()).into();
+    r.duration = duration as i32;
+    r
+}
+fn refresh_product_rows(app: &AppWindow) {
+    let (products, durations, balance, enabled, maintenance) = {
+        let st = state(); let guard = st.lock().unwrap();
+        (guard.products.clone(), guard.product_durations.clone(), guard.wallet_balance,
+         guard.flags().simulator_enabled,
+         guard.config.as_ref().map(|c| c.settings.maintenance_mode).unwrap_or(false))
+    };
+    app.set_product_rows(model(products.iter()
+        .map(|p| product_row(p, balance, enabled, maintenance, *durations.get(&p.id).unwrap_or(&90)))
+        .collect()));
 }
 fn model(rows: Vec<RowData>) -> ModelRc<RowData> {
     ModelRc::new(VecModel::from(rows))
@@ -922,36 +958,10 @@ pub fn load_route(app: &AppWindow) {
                             app.set_sim_page(page_data.page as i32);
                             app.set_sim_pages(pages);
                             app.set_sim_summary(text.into());
+                            let durations = state().lock().unwrap().product_durations.clone();
                             app.set_product_rows(model(
-                                page_data
-                                    .items
-                                    .iter()
-                                    .map(|p| {
-                                        let affordable = balance >= p.demo_credit_cost;
-                                        row(
-                                            &p.id,
-                                            &p.name,
-                                            &p.description,
-                                            icon_glyph(&p.icon),
-                                            &p.network.to_uppercase(),
-                                            &format_number(p.simulated_usdt_amount),
-                                            &format_number(p.demo_credit_cost),
-                                            &if maintenance {
-                                                "Maintenance".to_owned()
-                                            } else if !enabled {
-                                                "Disabled".to_owned()
-                                            } else if !affordable {
-                                                format!(
-                                                    "Need {} more credits",
-                                                    format_number(p.demo_credit_cost - balance)
-                                                )
-                                            } else {
-                                                "Buy".to_owned()
-                                            },
-                                            enabled && affordable && !maintenance,
-                                            0.0,
-                                        )
-                                    })
+                                page_data.items.iter()
+                                    .map(|p| product_row(p, balance, enabled, maintenance, *durations.get(&p.id).unwrap_or(&90)))
                                     .collect(),
                             ));
                         }
@@ -1346,8 +1356,9 @@ pub fn load_route(app: &AppWindow) {
                                             &status_label(&run.status),
                                             &run.network.to_uppercase(),
                                             &format!(
-                                                "{} · {}",
+                                                "{} · {} days · {}",
                                                 simulated(run.simulated_usdt_amount),
+                                                run.duration_days,
                                                 credits(run.demo_credits_spent)
                                             ),
                                             &format_date(&run.created_at),
@@ -2176,9 +2187,10 @@ fn open_simulation(app: &AppWindow, id: &str) {
             .into(),
         );
         app.set_drawer_details(format!(
-            "Package: {}\nAmount: {}\nCredits spent: {}\nReference (not a tx hash): {}\nCreated: {}",
+            "Package: {}\nAmount: {}\nDuration: {} days\nCredits spent: {}\nReference (not a tx hash): {}\nCreated: {}",
             run.product_name,
             simulated(run.simulated_usdt_amount),
+            run.duration_days,
             credits(run.demo_credits_spent),
             run.reference,
             format_date(&run.created_at)
@@ -2393,6 +2405,15 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 });
             });
         }
+        "product-duration" => {
+            if let Some((id, days)) = value.rsplit_once(':') {
+                let days: i64 = days.parse().unwrap_or(90);
+                if days == 90 || days == 180 {
+                    state().lock().unwrap().product_durations.insert(id.to_owned(), days);
+                    refresh_product_rows(app);
+                }
+            }
+        }
         "product" => {
             let product = state()
                 .lock()
@@ -2403,22 +2424,26 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 .cloned();
             if let Some(product) = product {
                 let balance = state().lock().unwrap().wallet_balance;
+                let duration = *state().lock().unwrap().product_durations.get(&product.id).unwrap_or(&90);
+                let price = product.price_for(duration);
                 {
                     let st = state();
                     let mut guard = st.lock().unwrap();
                     guard.selected_product = Some(product.clone());
+                    guard.selected_duration = duration;
                     guard.sim_key = None;
                 }
                 app.set_confirm_title(format!("Buy {}", product.name).into());
                 app.set_confirm_body(
                     format!(
-                        "{} · {}\nPrice: {}\nCost: {}\nYour balance: {}\nBalance after: {}\n\nPaid from your in-app credit balance only. Your order stays Pending until the admin completes it. No external wallet is needed.",
+                        "{} · {}\nAmount: {}\nDuration: {} days\nPrice: {}\nYour balance: {}\nBalance after: {}\n\nPaid from your in-app credit balance only. Your order stays Pending until the admin completes it. No external wallet is needed.",
                         "LOCAL · fictional",
                         product.network.to_uppercase(),
                         simulated(product.simulated_usdt_amount),
-                        credits(product.demo_credit_cost),
+                        duration,
+                        credits(price),
                         credits(balance),
-                        credits(balance - product.demo_credit_cost)
+                        credits(balance - price)
                     )
                     .into(),
                 );
@@ -2426,21 +2451,21 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
             }
         }
         "confirm-run" => {
-            let (product, key) = {
+            let (product, key, duration) = {
                 let st = state();
                 let mut guard = st.lock().unwrap();
                 let key = guard
                     .sim_key
                     .get_or_insert_with(new_idempotency_key)
                     .clone();
-                (guard.selected_product.clone(), key)
+                (guard.selected_product.clone(), key, guard.selected_duration)
             };
             let Some(product) = product else { return };
             app.set_confirm_busy(true);
             let api = state().lock().unwrap().api.clone();
             let weak = app.as_weak();
             spawn(async move {
-                let result = api.run_simulation(&product.id, &key).await;
+                let result = api.run_simulation(&product.id, &key, duration).await;
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_confirm_busy(false);
                     match result {
@@ -2460,9 +2485,10 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                                 "success",
                                 "Order pending",
                                 &format!(
-                                    "{} · {} is Pending in your history. New balance: {}.",
+                                    "{} · {} · {} days is Pending in your history. New balance: {}.",
                                     envelope.run.reference,
                                     simulated(envelope.run.simulated_usdt_amount),
+                                    envelope.run.duration_days,
                                     credits(envelope.wallet.demo_credit_balance)
                                 ),
                             );

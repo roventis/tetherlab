@@ -393,6 +393,8 @@ function tl_product_order_sql(): string {
     $desc = ($_GET['dir'] ?? '') === 'desc' ? ' DESC' : ' ASC';
     return match ($_GET['sort'] ?? '') {
         'amount' => 'simulated_usdt_amount' . $desc,
+        // demo_credit_cost is synced to the 90-day price, so cost sort
+        // is 90-day-price sort.
         'cost' => 'demo_credit_cost' . $desc,
         'name' => 'name' . $desc,
         default => 'sort_order' . $desc,
@@ -401,6 +403,7 @@ function tl_product_order_sql(): string {
 function h_products(): void {
     tl_authenticate();
     $pdo = tl_db();
+    tl_ensure_product_duration_schema($pdo, tl_driver());
     $where = ['p.active = 1', 'n.enabled = 1'];
     $params = [];
     if (!empty($_GET['network'])) { $where[] = 'p.network = ?'; $params[] = (string)$_GET['network']; }
@@ -488,8 +491,18 @@ function h_run_simulation(): void {
     tl_maintenance_block(tl_db(), $user);
     $key = tl_header('idempotency-key');
     if ($key === null || strlen($key) > 128) throw errBad('Idempotency-Key header is required for runs');
-    $fingerprint = hash('sha256', "simulation:$productId");
-    $response = tl_tx(function (PDO $pdo) use ($auth, $user, $productId, $key, $fingerprint) {
+    // Duration pricing: optional, defaults to 90 (old software sends
+    // nothing). The price is always picked server-side from the product
+    // row below — a client-sent price is never read.
+    $durationDays = isset($body['duration_days'])
+        ? tl_int_input($body['duration_days'], 'duration_days') : 90;
+    if (!in_array($durationDays, [90, 180], true)) {
+        throw errBad('duration_days must be 90 or 180');
+    }
+    // Before the transaction: MySQL ALTER implicitly commits.
+    tl_ensure_product_duration_schema(tl_db(), tl_driver());
+    $fingerprint = hash('sha256', "simulation:$productId:$durationDays");
+    $response = tl_tx(function (PDO $pdo) use ($auth, $user, $productId, $durationDays, $key, $fingerprint) {
         $user = tl_revalidate($pdo, $user, (string)$auth['claims']['sid'], null);
         $replay = tl_idempotent_replay($pdo, 'simulation', $key, $user['id'], $fingerprint);
         if ($replay !== null) return $replay;
@@ -504,30 +517,34 @@ function h_run_simulation(): void {
             throw errForbidden("network {$product['network']} is currently disabled");
         }
         $runId = tl_uuid();
+        // Server-side price snapshot for the chosen duration; this exact
+        // amount is debited, stored on the run, and refunded on reject.
+        $price = tl_product_price_for_duration($product, $durationDays);
         // Atomic: deduct + ledger inside this transaction; 402 rolls back.
-        tl_apply_credit_delta($pdo, $user['id'], -(int)$product['demo_credit_cost'], 'simulation_spend',
-            "Local: {$product['name']} (fictional credits)", $runId, $user['id']);
+        tl_apply_credit_delta($pdo, $user['id'], -$price, 'simulation_spend',
+            "Local: {$product['name']} ($durationDays days, fictional credits)", $runId, $user['id']);
         $run = [
             'id' => $runId, 'reference' => tl_reference('TL'), 'user_id' => $user['id'],
             'product_id' => $product['id'], 'product_name' => $product['name'],
             'network' => $product['network'],
             'simulated_usdt_amount' => (float)$product['simulated_usdt_amount'],
-            'demo_credits_spent' => (int)$product['demo_credit_cost'],
+            'demo_credits_spent' => $price,
+            'duration_days' => $durationDays,
             // Buying creates a PENDING order: credits above are held
             // (debited) until an admin completes or rejects it (reject
             // refunds via the ledger). Fictional, in-app only.
             'status' => 'pending',
-            'steps_json' => json_encode(tl_pending_order_steps((int)$product['demo_credit_cost'])),
+            'steps_json' => json_encode(tl_pending_order_steps($price, $durationDays)),
             'created_at' => tl_now(),
         ];
-        qExec($pdo, 'INSERT INTO runs (id, reference, user_id, product_id, product_name, network, simulated_usdt_amount, demo_credits_spent, status, steps_json, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        qExec($pdo, 'INSERT INTO runs (id, reference, user_id, product_id, product_name, network, simulated_usdt_amount, demo_credits_spent, duration_days, status, steps_json, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$run['id'], $run['reference'], $run['user_id'], $run['product_id'], $run['product_name'],
-             $run['network'], $run['simulated_usdt_amount'], $run['demo_credits_spent'], $run['status'],
-             $run['steps_json'], $run['created_at']]);
+             $run['network'], $run['simulated_usdt_amount'], $run['demo_credits_spent'], $run['duration_days'],
+             $run['status'], $run['steps_json'], $run['created_at']]);
         $amountStr = rtrim(rtrim(number_format((float)$product['simulated_usdt_amount'], 2, '.', ''), '0'), '.');
         tl_notify($pdo, $user['id'], 'Order pending',
-            "{$product['name']} — $amountStr USDT (fictional, in-app only). Reference {$run['reference']}. Credits are held until an administrator completes or rejects this order; nothing is sent to any external wallet.", 'info');
+            "{$product['name']} — $amountStr USDT, $durationDays days (fictional, in-app only). Reference {$run['reference']}. $price credits are held until an administrator completes or rejects this order; nothing is sent to any external wallet.", 'info');
         $response = ['run' => tl_fmt_run($run), 'wallet' => tl_wallet($pdo, $user['id'])];
         tl_record_idempotency($pdo, 'simulation', $key, $user['id'], $fingerprint, $response);
         return $response;

@@ -13,6 +13,23 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.25 (2026-12-21, software+website/admin+backend; folds in the
+> v0.1.24 login error-message fix — deploy v0.1.25 only):** every product
+> has 90-day and 180-day options, each with its own credit price set per
+> product in admin Add/Edit Product (existing products: current price
+> becomes 90-day, 180-day starts equal until admin edits); software cards
+> have a 90/180 selector, Buy confirm shows duration+price+balance after,
+> order/history/admin Orders show duration, server picks the price.
+> Admin (and desktop web) login fixed for browser-saved password autofill:
+> real form, stable name/id, autocomplete username/current-password,
+> submit reads FormData so autofilled values are never lost. Software
+> header: single-letter F removed, Messages icon aligned with
+> theme/minimize/close; expanding side panel overlays content instead of
+> pushing/clipping it; Transactions top-right blue "LOCAL · fictional"
+> chip removed. Tests PHP 382/382, Rust API 92/92, native + first-click,
+> admin/desktop typecheck+build. Deploy static+api v0.1.25 zips via owner
+> browser, never config/lock.
+>
 > **v0.1.24 (2026-12-21, website/admin only, software stays v0.1.23):** admin sign-in errors fixed — rate-limit (429) and server errors no longer show as "check your credentials"; only a real 401 does. Deploy tetherlab-static-v0.1.24.zip to /htdocs via owner browser (api zip unchanged code). Admin login itself verified locally (PHP 346/346 incl. super-admin login).
 >
 > **v0.1.23 (2026-12-21):** Deposit/USDT history same-to-same shared layout; Overview Activity removed, Volume→USDT; products small cards grid with USDT + Tron/Ethereum/BNB icons, Start→Buy confirm (price/credits/balance, in-app only, no external wallet), Pending order in history + admin user Orders (Complete/Reject-refund); box grids for Settings (fits 1024×640), Subscription, Notifications, Wallet, Networks, Payments, Support; header Messages icon redesigned; admin typing focus-jump fixed (dialog mount-only focus, verified multi-digit typing stays put). Tests PHP 346/346, Rust API 86/86.
@@ -49,6 +66,13 @@ yet — admin must set it in admin Settings before credit purchases work).
 > or redeem USDT.
 
 ## Screenshots
+
+| Software — USDT 90/180-day prices (white) | Software — USDT 90/180-day prices (dark) |
+| --- | --- |
+| ![USDT duration prices, white](docs/screenshots/software-usdt-duration-white-v0.1.25.png) | ![USDT duration prices, dark](docs/screenshots/software-usdt-duration-dark-v0.1.25.png) |
+| ![Buy confirm 180 days](docs/screenshots/software-buy-confirm-duration-v0.1.25.png) | ![Admin Add product 90/180 prices](docs/screenshots/admin-add-product-duration-v0.1.25.png) |
+| ![Rail expanded overlay, white](docs/screenshots/software-rail-expanded-white-v0.1.25.png) | ![Rail expanded overlay, dark](docs/screenshots/software-rail-expanded-dark-v0.1.25.png) |
+| ![Transactions, white](docs/screenshots/software-transactions-white-v0.1.25.png) | ![Transactions, dark](docs/screenshots/software-transactions-dark-v0.1.25.png) |
 
 | Software — Login (white theme) | Software — Login (dark theme) |
 | --- | --- |

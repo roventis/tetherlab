@@ -44,6 +44,7 @@ function tl_schema_statements(string $driver): array {
         "CREATE TABLE IF NOT EXISTS products (
             id $id PRIMARY KEY, name VARCHAR(120) NOT NULL, network VARCHAR(10) NOT NULL,
             simulated_usdt_amount $real NOT NULL, demo_credit_cost $int NOT NULL,
+            price_90_credits $int NOT NULL DEFAULT 0, price_180_credits $int NOT NULL DEFAULT 0,
             description $text NOT NULL, icon VARCHAR(64) NOT NULL, active $int NOT NULL DEFAULT 1,
             sort_order $int NOT NULL DEFAULT 0, created_at $int NOT NULL, updated_at $int NOT NULL
         )$engine",
@@ -90,6 +91,7 @@ function tl_schema_statements(string $driver): array {
             product_id VARCHAR(36) NOT NULL, product_name VARCHAR(120) NOT NULL,
             network VARCHAR(10) NOT NULL, simulated_usdt_amount $real NOT NULL,
             demo_credits_spent $int NOT NULL, status VARCHAR(20) NOT NULL,
+            duration_days $int NOT NULL DEFAULT 90,
             steps_json $text NOT NULL, created_at $int NOT NULL
         )$engine",
         "CREATE TABLE IF NOT EXISTS testnet_records (
@@ -184,6 +186,7 @@ function tl_create_schema(PDO $pdo, string $driver): void {
     tl_ensure_user_device_schema($pdo, $driver);
     tl_ensure_subscription_schema($pdo, $driver);
     tl_ensure_announcement_schema($pdo, $driver);
+    tl_ensure_product_duration_schema($pdo, $driver);
 }
 
 /** Credit-purchase columns added after first release. Existing installs
@@ -417,5 +420,48 @@ function tl_ensure_announcement_schema(PDO $pdo, string $driver): void {
             }
         }
     }
+    $done = true;
+}
+
+/** 90/180-day product duration pricing: products.price_90_credits /
+    price_180_credits + runs.duration_days. Idempotent add-column
+    migration for existing installs (installer locked), called by the
+    installer and lazily by the catalogue / admin-product / buy (and
+    order-review) endpoints. Call BEFORE opening a transaction: MySQL
+    ALTER implicitly commits. Backfill happens only when a column is
+    first added: the existing demo_credit_cost becomes the 90-day price
+    and the 180-day price defaults to the same value (no invented
+    markup) until an admin edits it; demo_credit_cost stays synced to
+    the 90-day price for old software. Old orders read as 90 days via
+    the column default. A 0 left behind by a raced/crashed backfill is
+    healed by the formatter fallbacks, never re-backfilled here, so an
+    admin-set value is never overridden. */
+function tl_ensure_product_duration_schema(PDO $pdo, string $driver): void {
+    static $done = false;
+    if ($done) return;
+    $int = $driver === 'mysql' ? 'BIGINT' : 'INTEGER';
+    $addColumn = function (string $table, string $name, string $def) use ($pdo, $driver): bool {
+        if (in_array($name, tl_table_column_names($pdo, $driver, $table), true)) return false;
+        try {
+            $pdo->exec("ALTER TABLE $table ADD COLUMN $name $def");
+            return true;
+        } catch (Throwable $e) {
+            // Concurrent first requests can race the ALTER; accept if the
+            // column is there now (the winner backfills), else fail clear.
+            if (in_array($name, tl_table_column_names($pdo, $driver, $table), true)) return false;
+            error_log('tetherlab php-api: product duration migration failed: ' . $e->getMessage());
+            throw new ApiError(503, 'migration_failed',
+                'product duration storage is not ready; contact the administrator');
+        }
+    };
+    $added90 = $addColumn('products', 'price_90_credits', "$int NOT NULL DEFAULT 0");
+    $added180 = $addColumn('products', 'price_180_credits', "$int NOT NULL DEFAULT 0");
+    if ($added90) {
+        $pdo->exec('UPDATE products SET price_90_credits = demo_credit_cost');
+    }
+    if ($added180) {
+        $pdo->exec('UPDATE products SET price_180_credits = demo_credit_cost');
+    }
+    $addColumn('runs', 'duration_days', "$int NOT NULL DEFAULT 90");
     $done = true;
 }

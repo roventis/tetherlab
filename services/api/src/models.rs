@@ -280,21 +280,90 @@ impl From<&UserRecord> for PublicUser {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Catalogue product with 90/180-day duration pricing (fictional
+/// credits). `price_90_credits` / `price_180_credits` default to 0 on
+/// old JSON/DB rows; 0 means "fall back" (price_90 = demo_credit_cost,
+/// price_180 = price_90). Serialization always emits the effective
+/// values, and `demo_credit_cost` is emitted as the effective 90-day
+/// price so old clients keep working.
+#[derive(Clone, Debug, Deserialize)]
 pub struct Product {
     pub id: String,
     pub name: String,
     pub network: String, // trc20 | erc20 | bep20
     /// Fictional amount. Never redeemable, never real USDT.
     pub simulated_usdt_amount: f64,
-    /// Fictional credits. No cash value.
+    /// Fictional credits. No cash value. Legacy alias of the 90-day
+    /// price; kept in sync with `price_90_credits` on every write.
     pub demo_credit_cost: i64,
+    /// 90-day price in fictional credits; 0 = fall back to
+    /// `demo_credit_cost` (rows predating duration pricing).
+    #[serde(default)]
+    pub price_90_credits: i64,
+    /// 180-day price in fictional credits; 0 = fall back to the
+    /// effective 90-day price.
+    #[serde(default)]
+    pub price_180_credits: i64,
     pub description: String,
     pub icon: String,
     pub active: bool,
     pub sort_order: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+impl Product {
+    pub fn effective_price_90(&self) -> i64 {
+        if self.price_90_credits == 0 {
+            self.demo_credit_cost
+        } else {
+            self.price_90_credits
+        }
+    }
+    pub fn effective_price_180(&self) -> i64 {
+        if self.price_180_credits == 0 {
+            self.effective_price_90()
+        } else {
+            self.price_180_credits
+        }
+    }
+    /// Server-side price for a buy duration; only 90/180 are sold.
+    pub fn price_for_duration(&self, duration_days: i64) -> Option<i64> {
+        match duration_days {
+            90 => Some(self.effective_price_90()),
+            180 => Some(self.effective_price_180()),
+            _ => None,
+        }
+    }
+    /// Materialize effective prices into the stored fields and re-sync
+    /// the legacy alias. Idempotent; safe on old (0-price) rows.
+    pub fn normalize_prices(&mut self) {
+        let price_90 = self.effective_price_90();
+        let price_180 = self.effective_price_180();
+        self.price_90_credits = price_90;
+        self.price_180_credits = price_180;
+        self.demo_credit_cost = price_90;
+    }
+}
+impl Serialize for Product {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("Product", 13)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("name", &self.name)?;
+        out.serialize_field("network", &self.network)?;
+        out.serialize_field("simulated_usdt_amount", &self.simulated_usdt_amount)?;
+        // Legacy alias stays equal to the effective 90-day price.
+        out.serialize_field("demo_credit_cost", &self.effective_price_90())?;
+        out.serialize_field("price_90_credits", &self.effective_price_90())?;
+        out.serialize_field("price_180_credits", &self.effective_price_180())?;
+        out.serialize_field("description", &self.description)?;
+        out.serialize_field("icon", &self.icon)?;
+        out.serialize_field("active", &self.active)?;
+        out.serialize_field("sort_order", &self.sort_order)?;
+        out.serialize_field("created_at", &self.created_at)?;
+        out.serialize_field("updated_at", &self.updated_at)?;
+        out.end()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -403,6 +472,10 @@ pub struct SimulationStep {
     pub at_offset_ms: i64,
 }
 
+pub fn default_duration_days() -> i64 {
+    90
+}
+
 /// LOCAL record. Fictional values; no blockchain interaction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SimulationRun {
@@ -415,7 +488,12 @@ pub struct SimulationRun {
     pub network: String,
     pub mode: String, // always "local_simulation"
     pub simulated_usdt_amount: f64,
+    /// Snapshot of the price actually charged for `duration_days`.
     pub demo_credits_spent: i64,
+    /// Bought duration: 90 or 180. Rows predating duration pricing
+    /// load as 90.
+    #[serde(default = "default_duration_days")]
+    pub duration_days: i64,
     pub status: String, // pending | completed | failed | refunded
     pub steps: Vec<SimulationStep>,
     pub created_at: DateTime<Utc>,
@@ -784,6 +862,50 @@ mod tests {
         let back: SubscriptionPlan = serde_json::from_str(old).unwrap();
         assert_eq!(back.price_credits, 0);
         assert!(back.features().is_empty());
+    }
+
+    #[test]
+    fn old_product_and_run_json_default_duration_pricing() {
+        // Pre-duration-pricing JSON: no price_90/price_180, no
+        // duration_days. Both must load with fallback semantics and
+        // serialize effective values.
+        let old_product = r#"{"id":"p0","name":"Old","network":"trc20",
+            "simulated_usdt_amount":1000.0,"demo_credit_cost":60,
+            "description":"","icon":"zap","active":true,"sort_order":1,
+            "created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}"#;
+        let product: Product = serde_json::from_str(old_product).unwrap();
+        assert_eq!(product.price_90_credits, 0);
+        assert_eq!(product.price_180_credits, 0);
+        assert_eq!(product.effective_price_90(), 60);
+        assert_eq!(product.effective_price_180(), 60);
+        assert_eq!(product.price_for_duration(90), Some(60));
+        assert_eq!(product.price_for_duration(180), Some(60));
+        assert_eq!(product.price_for_duration(30), None);
+        let v: serde_json::Value = serde_json::to_value(&product).unwrap();
+        assert_eq!(v["demo_credit_cost"], 60);
+        assert_eq!(v["price_90_credits"], 60);
+        assert_eq!(v["price_180_credits"], 60);
+        // Distinct prices: demo_credit_cost serializes as price_90 even
+        // when the stored legacy alias is stale.
+        let mut distinct = product.clone();
+        distinct.price_90_credits = 50;
+        distinct.price_180_credits = 90;
+        let v: serde_json::Value = serde_json::to_value(&distinct).unwrap();
+        assert_eq!(v["demo_credit_cost"], 50);
+        assert_eq!(v["price_90_credits"], 50);
+        assert_eq!(v["price_180_credits"], 90);
+        distinct.normalize_prices();
+        assert_eq!(distinct.demo_credit_cost, 50);
+
+        let old_run = r#"{"id":"r0","reference":"TL-OLD","user_id":"u1",
+            "product_id":"p0","product_name":"Old","network":"trc20",
+            "mode":"local_simulation","simulated_usdt_amount":1000.0,
+            "demo_credits_spent":60,"status":"completed","steps":[],
+            "created_at":"2026-01-01T00:00:00Z"}"#;
+        let run: SimulationRun = serde_json::from_str(old_run).unwrap();
+        assert_eq!(run.duration_days, 90);
+        let v: serde_json::Value = serde_json::to_value(&run).unwrap();
+        assert_eq!(v["duration_days"], 90);
     }
 
     #[test]

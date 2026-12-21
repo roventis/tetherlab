@@ -32,9 +32,16 @@ CREATE TABLE IF NOT EXISTS password_resets (
             expires_at BIGINT NOT NULL, used_at BIGINT NULL, created_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 90/180-day duration pricing: price_90_credits / price_180_credits.
+-- demo_credit_cost is kept synced to the 90-day price for old software.
+-- Existing installs get these columns from the idempotent migration in
+-- lib/schema.php (tl_ensure_product_duration_schema), backfilled from
+-- demo_credit_cost (180 defaults to the same price, no invented markup),
+-- no manual ALTER needed.
 CREATE TABLE IF NOT EXISTS products (
             id VARCHAR(36) NOT NULL PRIMARY KEY, name VARCHAR(120) NOT NULL, network VARCHAR(10) NOT NULL,
             simulated_usdt_amount DOUBLE NOT NULL, demo_credit_cost BIGINT NOT NULL,
+            price_90_credits BIGINT NOT NULL DEFAULT 0, price_180_credits BIGINT NOT NULL DEFAULT 0,
             description TEXT NOT NULL, icon VARCHAR(64) NOT NULL, active BIGINT NOT NULL DEFAULT 1,
             sort_order BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -95,6 +102,7 @@ CREATE TABLE IF NOT EXISTS runs (
             product_id VARCHAR(36) NOT NULL, product_name VARCHAR(120) NOT NULL,
             network VARCHAR(10) NOT NULL, simulated_usdt_amount DOUBLE NOT NULL,
             demo_credits_spent BIGINT NOT NULL, status VARCHAR(20) NOT NULL,
+            duration_days BIGINT NOT NULL DEFAULT 90,
             steps_json TEXT NOT NULL, created_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

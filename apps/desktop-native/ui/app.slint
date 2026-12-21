@@ -18,6 +18,9 @@ export struct RowData {
     action-label: string,
     flag: bool,
     fraction: float,
+    price-90: string,
+    price-180: string,
+    duration: int,
 }
 
 export global Theme {
@@ -929,7 +932,6 @@ component HistoryPage inherits VerticalLayout {
             Heading { text: "Transactions"; }
             Muted { text: "Your history, saved in this app. Tap a run to see details."; }
         }
-        Badge { label: "LOCAL · fictional"; tone: "info"; }
     }
     HorizontalLayout {
         spacing: 10px;
@@ -1527,14 +1529,13 @@ export component AppWindow inherits Window {
                                 Coin { size: 36px; y: 3px; }
                                 VerticalLayout {
                                     alignment: center;
-                                    TText { text: root.app-name; font-family: "Space Grotesk"; font-weight: 700; }
-                                    Muted { text: "F"; font-size: 11px; }
+                                    TText { text: root.app-name; font-family: "Space Grotesk"; font-weight: 700; vertical-alignment: center; }
                                 }
                             }
                         }
                         Rectangle { horizontal-stretch: 1; WindowMoveArea { } }
                         Rectangle {
-                            width: 42px; height: 42px; y: 5px;
+                            width: 38px; height: 38px;
                             border-radius: 12px;
                             border-width: 1px;
                             border-color: root.msg-open || msg-touch.has-hover ? Theme.border : transparent;
@@ -1542,15 +1543,15 @@ export component AppWindow inherits Window {
                             animate background { duration: 140ms; easing: ease-out; }
                             accessible-role: AccessibleRole.button;
                             accessible-label: root.msg-unread > 0 ? "Messages, " + root.msg-unread + " unread" : "Messages";
-                            Image { source: @image-url("icons/messages.svg"); width: 22px; height: 22px; x: 10px; y: 10px; colorize: root.msg-open ? Theme.accent : Theme.text; }
+                            Image { source: @image-url("icons/messages.svg"); width: 22px; height: 22px; x: 8px; y: 9px; colorize: root.msg-open ? Theme.accent : Theme.text; }
                             if root.msg-unread > 0: Rectangle {
-                                x: 25px; y: 3px; width: 16px; height: 16px; border-radius: 8px; background: Theme.error;
+                                x: 24px; y: 1px; width: 16px; height: 16px; border-radius: 8px; background: Theme.error;
                                 border-width: 2px; border-color: Theme.surface;
                                 Text { text: root.msg-unread; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                             }
                             msg-touch := TouchArea { mouse-cursor: pointer; clicked => { root.action("msg-toggle", ""); } }
                         }
-                        ThemeToggle { focus-id: "header-theme-toggle"; y: 19px; clicked => { root.action("theme-toggle", ""); } }
+                        ThemeToggle { focus-id: "header-theme-toggle"; clicked => { root.action("theme-toggle", ""); } }
                         IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
                             IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
                     }
@@ -1573,24 +1574,33 @@ export component AppWindow inherits Window {
                     // Permanent left rail (v0.1.22): icon-only symbols;
                     // bottom arrow expands/slides to show names, collapse back.
                     // mobile-open = rail expanded (name kept for evidence hooks).
+                    // Fixed 64px rail slot: expanding overlays content
+                    // (slides over it) instead of pushing/clipping it.
                     Rectangle {
-                        width: root.mobile-open ? 216px : 64px;
-                        animate width { duration: 260ms; easing: ease-out; }
-                        background: Theme.surface;
+                        width: 64px; clip: false; z: 10;
                         accessible-role: AccessibleRole.navigation;
                         accessible-label: "Primary navigation";
+                      Rectangle {
+                        x: 0px; y: 0px; z: 10;
+                        width: root.mobile-open ? 216px : 64px;
+                        height: parent.height;
+                        animate width { duration: 260ms; easing: ease-out; }
+                        background: Theme.surface;
+                        drop-shadow-blur: root.mobile-open ? 24px : 0px;
+                        drop-shadow-color: #00000044;
+                        drop-shadow-offset-x: root.mobile-open ? 8px : 0px;
                         Rectangle { x: parent.width - 1px; width: 1px; height: parent.height; background: Theme.border; }
                         VerticalLayout {
                             padding: 10px;
                             spacing: 4px;
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Overview"; focus-id: "rail-nav-overview"; icon: @image-url("icons/overview.svg"); selected: root.route == "overview"; clicked => { root.action("navigate", "overview"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "USDT"; focus-id: "rail-nav-usdt"; icon: @image-url("icons/usdt.svg"); selected: root.route == "simulator"; clicked => { root.action("navigate", "simulator"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Wallet"; focus-id: "rail-nav-wallet"; icon: @image-url("icons/wallet.svg"); selected: root.route == "wallet"; clicked => { root.action("navigate", "wallet"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Subscription"; focus-id: "rail-nav-subscription"; icon: @image-url("icons/subscription.svg"); selected: root.route == "subscription"; clicked => { root.action("navigate", "subscription"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Transactions"; focus-id: "rail-nav-transactions"; icon: @image-url("icons/transactions.svg"); selected: root.route == "transactions" || root.route == "deposits"; clicked => { root.action("navigate", "transactions"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications"; focus-id: "rail-nav-notifications"; icon: @image-url("icons/notifications.svg"); selected: root.route == "notifications"; clicked => { root.action("navigate", "notifications"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Settings"; focus-id: "rail-nav-settings"; icon: @image-url("icons/settings.svg"); selected: root.route == "settings"; clicked => { root.action("navigate", "settings"); } }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Help and Support"; focus-id: "rail-nav-support"; icon: @image-url("icons/support.svg"); selected: root.route == "support"; clicked => { root.action("navigate", "support"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Overview"; focus-id: "rail-nav-overview"; icon: @image-url("icons/overview.svg"); selected: root.route == "overview"; clicked => { root.mobile-open = false; root.action("navigate", "overview"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "USDT"; focus-id: "rail-nav-usdt"; icon: @image-url("icons/usdt.svg"); selected: root.route == "simulator"; clicked => { root.mobile-open = false; root.action("navigate", "simulator"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Wallet"; focus-id: "rail-nav-wallet"; icon: @image-url("icons/wallet.svg"); selected: root.route == "wallet"; clicked => { root.mobile-open = false; root.action("navigate", "wallet"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Subscription"; focus-id: "rail-nav-subscription"; icon: @image-url("icons/subscription.svg"); selected: root.route == "subscription"; clicked => { root.mobile-open = false; root.action("navigate", "subscription"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Transactions"; focus-id: "rail-nav-transactions"; icon: @image-url("icons/transactions.svg"); selected: root.route == "transactions" || root.route == "deposits"; clicked => { root.mobile-open = false; root.action("navigate", "transactions"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications"; focus-id: "rail-nav-notifications"; icon: @image-url("icons/notifications.svg"); selected: root.route == "notifications"; clicked => { root.mobile-open = false; root.action("navigate", "notifications"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Settings"; focus-id: "rail-nav-settings"; icon: @image-url("icons/settings.svg"); selected: root.route == "settings"; clicked => { root.mobile-open = false; root.action("navigate", "settings"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Help and Support"; focus-id: "rail-nav-support"; icon: @image-url("icons/support.svg"); selected: root.route == "support"; clicked => { root.mobile-open = false; root.action("navigate", "support"); } }
                             Rectangle { vertical-stretch: 1; }
                             if root.mobile-open: VerticalLayout {
                                 spacing: 3px;
@@ -1598,9 +1608,10 @@ export component AppWindow inherits Window {
                                 Muted { text: root.user-email; font-size: 11px; }
                                 Muted { text: root.connected ? "Connected to server" : "Offline"; font-size: 11px; }
                             }
-                            NavItem { compact: true; show-label: root.mobile-open; label: "Sign out"; focus-id: "rail-signout"; icon: @image-url("icons/logout.svg"); selected: false; clicked => { root.action("logout", ""); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Sign out"; focus-id: "rail-signout"; icon: @image-url("icons/logout.svg"); selected: false; clicked => { root.mobile-open = false; root.action("logout", ""); } }
                             IconButton { label: root.mobile-open ? "Collapse navigation" : "Expand navigation"; focus-id: "rail-expand-toggle"; glyph: root.mobile-open ? "‹" : "›"; clicked => { root.mobile-open = !root.mobile-open; } }
                         }
+                      }
                     }
 
                     ScrollView {
@@ -1707,7 +1718,11 @@ export component AppWindow inherits Window {
                                                 TText { text: row.value; font-family: "Space Grotesk"; font-size: 20px; font-weight: 700; }
                                                 Muted { text: "USDT · F"; font-size: 10px; vertical-alignment: center; }
                                             }
-                                            Muted { text: row.detail + " credits"; font-size: 12px; }
+                                            Muted { text: row.detail + " credits · " + row.duration + " days"; font-size: 12px; }
+                                            HorizontalLayout { spacing: 6px;
+                                                Chip { label: "90 days · " + row.price-90 + " cr"; a11y-label: "90 days for " + row.title; selected: row.duration == 90; clicked => { root.action("product-duration", row.id + ":90"); } }
+                                                Chip { label: "180 days · " + row.price-180 + " cr"; a11y-label: "180 days for " + row.title; selected: row.duration == 180; clicked => { root.action("product-duration", row.id + ":180"); } }
+                                            }
                                             TButton {
                                                 label: row.action-label;
                                                 a11y-label: row.action-label + ": " + row.title;
@@ -2257,6 +2272,14 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+        }
+
+        // Expanded rail outside-click area (right of the 216px panel,
+        // below the header): click closes the overlay panel.
+        if root.mobile-open && root.signed-in: Rectangle {
+            x: 216px; y: 73px; width: root.width - 216px; height: root.height - 73px;
+            background: #0f172a22;
+            TouchArea { clicked => { root.mobile-open = false; } }
         }
 
         // ---- Overlays / modals ----

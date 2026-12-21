@@ -44,11 +44,30 @@ function tl_admin_user(array $u): array {
     $out['geo_ip'] = $u['geo_ip'] ?? null;
     return $out;
 }
+/** 90-day price; pre-migration rows (missing/0) fall back to the legacy
+    demo_credit_cost, which is the price they were sold at. */
+function tl_product_price_90(array $p): int {
+    $price = (int)($p['price_90_credits'] ?? 0);
+    return $price > 0 ? $price : (int)($p['demo_credit_cost'] ?? 0);
+}
+/** 180-day price; missing/0 falls back to the 90-day price (the
+    migration default — no invented markup until an admin edits it). */
+function tl_product_price_180(array $p): int {
+    $price = (int)($p['price_180_credits'] ?? 0);
+    return $price > 0 ? $price : tl_product_price_90($p);
+}
+function tl_product_price_for_duration(array $p, int $durationDays): int {
+    return $durationDays === 180 ? tl_product_price_180($p) : tl_product_price_90($p);
+}
 function tl_fmt_product(array $p): array {
+    $price90 = tl_product_price_90($p);
     return [
         'id' => $p['id'], 'name' => $p['name'], 'network' => $p['network'],
         'simulated_usdt_amount' => (float)$p['simulated_usdt_amount'],
-        'demo_credit_cost' => (int)$p['demo_credit_cost'],
+        // Legacy field kept = 90-day price for old software.
+        'demo_credit_cost' => $price90,
+        'price_90_credits' => $price90,
+        'price_180_credits' => tl_product_price_180($p),
         'description' => $p['description'], 'icon' => $p['icon'],
         'active' => (bool)(int)$p['active'], 'sort_order' => (int)$p['sort_order'],
         'created_at' => tl_iso((int)$p['created_at']), 'updated_at' => tl_iso((int)$p['updated_at']),
@@ -109,6 +128,8 @@ function tl_fmt_run(array $r): array {
         'network' => $r['network'], 'mode' => 'local_simulation',
         'simulated_usdt_amount' => (float)$r['simulated_usdt_amount'],
         'demo_credits_spent' => (int)$r['demo_credits_spent'],
+        // Orders predating duration pricing are 90-day orders.
+        'duration_days' => (int)($r['duration_days'] ?? 90) ?: 90,
         'status' => $r['status'],
         'steps' => json_decode($r['steps_json'], true) ?: [],
         'created_at' => tl_iso((int)$r['created_at']),
@@ -447,25 +468,25 @@ function tl_normalize_tx_hash(string $network, string $txHash): string {
    Buying creates a PENDING order: credits are held (already debited)
    until an administrator completes or rejects it. Fictional, in-app
    only — nothing is ever sent to any external wallet. */
-function tl_pending_order_steps(int $credits): array {
+function tl_pending_order_steps(int $credits, int $durationDays = 90): array {
     return [
         ['label' => 'Pending admin review',
-         'detail' => "$credits fictional credits are held for this order while an administrator reviews it. Fictional and in-app only — nothing is sent to any external wallet.",
+         'detail' => "$credits fictional credits are held for this $durationDays-day order while an administrator reviews it. Fictional and in-app only — nothing is sent to any external wallet.",
          'at_offset_ms' => 0],
     ];
 }
-function tl_completed_order_steps(float $amount): array {
+function tl_completed_order_steps(float $amount, int $durationDays = 90): array {
     $amountStr = rtrim(rtrim(number_format($amount, 2, '.', ''), '0'), '.');
     return [
         ['label' => 'Completed',
-         'detail' => "Administrator completed this order. $amountStr USDT is fictional and in-app only — nothing was sent to any external wallet and there is no transaction hash.",
+         'detail' => "Administrator completed this $durationDays-day order. $amountStr USDT is fictional and in-app only — nothing was sent to any external wallet and there is no transaction hash.",
          'at_offset_ms' => 0],
     ];
 }
-function tl_rejected_order_steps(int $credits): array {
+function tl_rejected_order_steps(int $credits, int $durationDays = 90): array {
     return [
         ['label' => 'Rejected — credits refunded',
-         'detail' => "$credits fictional credits were refunded to the in-app balance. Fictional and in-app only — nothing was sent to any external wallet.",
+         'detail' => "$credits fictional credits were refunded to the in-app balance for this $durationDays-day order. Fictional and in-app only — nothing was sent to any external wallet.",
          'at_offset_ms' => 0],
     ];
 }

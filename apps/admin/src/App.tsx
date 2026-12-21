@@ -56,21 +56,29 @@ function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  async function submit(e: FormEvent) {
+  async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    // Browser password-manager autofill can set the DOM values without
+    // firing React onChange, leaving controlled state empty/stale.
+    // Always submit what is actually in the form fields.
+    const form = new FormData(e.currentTarget);
+    const emailValue = String(form.get("email") ?? email);
+    const passwordValue = String(form.get("password") ?? password);
+    setEmail(emailValue);
+    setPassword(passwordValue);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue.trim())) {
       setFieldErrors({ email: "Enter a valid email address." });
       return;
     }
-    if (!password) {
+    if (!passwordValue) {
       setFieldErrors({ password: "Enter your password." });
       return;
     }
     setFieldErrors({});
     setBusy(true);
     try {
-      await login(email.trim(), password);
+      await login(emailValue.trim(), passwordValue);
       toast("success", "Signed in to TETHERLAB Admin");
     } catch (err) {
       setError(errorMessage(err));
@@ -140,7 +148,7 @@ function LoginPage() {
               {config?.auth_mode === "firebase" ? "Firebase Auth" : "Local dev auth"}
             </Badge>
           </div>
-          <FormCard className="mt-3" onSubmit={submit}>
+          <FormCard className="mt-3" method="post" onSubmit={submit}>
             {configError ? (
               <div className="rounded-md border border-border bg-surface px-4 py-3">
                 <Feedback>{configError}</Feedback>
@@ -158,9 +166,11 @@ function LoginPage() {
             ) : null}
             <Field label="Admin email" error={fieldErrors.email}>
               <Input
+                id="admin-email"
+                name="email"
                 type="email"
                 inputMode="email"
-                autoComplete="email"
+                autoComplete="username"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -171,6 +181,8 @@ function LoginPage() {
             </Field>
             <Field label="Password" error={fieldErrors.password}>
               <PasswordInput
+                id="admin-password"
+                name="password"
                 autoComplete="current-password"
                 required
                 aria-invalid={!!fieldErrors.password}

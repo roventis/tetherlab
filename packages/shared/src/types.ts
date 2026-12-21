@@ -105,8 +105,12 @@ export interface Product {
   network: NetworkId;
   /** Fictional amount. Never redeemable, never real USDT. */
   simulated_usdt_amount: number;
-  /** Fictional credits required. No cash value. */
+  /** Fictional credits required for 90 days (= price_90_credits, legacy). */
   demo_credit_cost: number;
+  /** Fictional credit price for the 90-day option. */
+  price_90_credits: number;
+  /** Fictional credit price for the 180-day option. */
+  price_180_credits: number;
   description: string;
   icon: string;
   active: boolean;
@@ -204,6 +208,8 @@ export interface SimulationRun {
   mode: "local_simulation";
   simulated_usdt_amount: number;
   demo_credits_spent: number;
+  /** Purchased duration option: 90 or 180 days (90 on old orders). */
+  duration_days: number;
   status: SimulationStatus;
   /** F step log produced by the local engine. */
   steps: SimulationStep[];

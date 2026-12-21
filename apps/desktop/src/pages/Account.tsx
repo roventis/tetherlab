@@ -431,6 +431,7 @@ export function TransactionsPage() {
                 { key: "product", header: "Package", render: (r) => r.product_name },
                 { key: "network", header: "Network", render: (r) => <NetworkBadge network={r.network} /> },
                 { key: "amount", header: "Amount", sortable: true, render: (r) => <span className="font-mono">{formatSimulatedUsdt(r.simulated_usdt_amount)}</span> },
+                { key: "duration", header: "Duration", render: (r) => <span className="font-mono">{r.duration_days ?? 90} days</span> },
                 { key: "cost", header: "Credits", sortable: true, render: (r) => <span className="font-mono">{formatNumber(r.demo_credits_spent)}</span> },
                 { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
                 { key: "created", header: "Date", sortable: true, render: (r) => <span className="text-text-secondary">{formatDate(r.created_at)}</span> },

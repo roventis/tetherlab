@@ -395,6 +395,88 @@ check "deactivate announcement" False "$(jget "d['announcement']['active']")"
 req DELETE "/admin/announcements/$ANN_ID" "" -H "authorization: Bearer $ADMIN_TOKEN"
 check "delete announcement" True "$(jget "d['ok']")"
 
+echo "== duration pricing: migration backfill + 90/180 buy =="
+# Plain-admin token on purpose: separate 60/min admin-mutation
+# bucket from the super admin, whose bucket the suite nearly fills.
+DUR_BAL=$((BAL_AFTER_RUN + 100))
+# Simulate a pre-duration install: drop the new columns so only the
+# legacy demo_credit_cost remains, then let the catalogue endpoint's
+# lazy migration re-add + backfill them (both prices = legacy cost,
+# old orders = 90 days). FLASH pack legacy cost is 30.
+python3 -c "
+import sqlite3
+db = sqlite3.connect('$TMP/test.sqlite')
+db.execute('ALTER TABLE products DROP COLUMN price_90_credits')
+db.execute('ALTER TABLE products DROP COLUMN price_180_credits')
+db.execute('ALTER TABLE runs DROP COLUMN duration_days')
+db.commit()
+"
+req GET "/catalogue/products?search=FLASH" "" -H "authorization: Bearer $USER_TOKEN"
+check "migration backfill price_90" 30 "$(jget "d['items'][0]['price_90_credits']")"
+check "migration backfill price_180 same" 30 "$(jget "d['items'][0]['price_180_credits']")"
+check "migration demo_credit_cost synced" 30 "$(jget "d['items'][0]['demo_credit_cost']")"
+req GET /simulations "" -H "authorization: Bearer $USER_TOKEN"
+check "old orders duration 90" True "$(jget "all(i['duration_days']==90 for i in d['items'])")"
+# Admin creates a product with distinct 90/180 prices.
+req POST /admin/products '{"name":"Duration Pack","network":"trc20","simulated_usdt_amount":2000,"price_90_credits":40,"price_180_credits":70,"description":"duration pricing","icon":"zap"}' -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "create duration product 200" 200 "$STATUS"
+check "create price_90" 40 "$(jget "d['product']['price_90_credits']")"
+check "create price_180" 70 "$(jget "d['product']['price_180_credits']")"
+check "create demo_credit_cost is price_90" 40 "$(jget "d['product']['demo_credit_cost']")"
+DUR_PRODUCT_ID="$(jget "d['product']['id']")"
+req GET "/admin/audit-logs?search=product_create" "" -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "product create audit has both prices" True "$(jget "any('price_90_credits=40' in i['detail'] and 'price_180_credits=70' in i['detail'] for i in d['items'])")"
+# Invalid duration rejected, nothing charged.
+req POST /simulations "{\"product_id\":\"$DUR_PRODUCT_ID\",\"duration_days\":30}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: dur-bad"
+check "buy invalid duration 400" 400 "$STATUS"
+req GET /wallet "" -H "authorization: Bearer $USER_TOKEN"
+check "invalid duration no charge" "$DUR_BAL" "$(jget "d['wallet']['demo_credit_balance']")"
+# Buy 180: server-side 180 price charged (client-sent price ignored).
+req POST /simulations "{\"product_id\":\"$DUR_PRODUCT_ID\",\"duration_days\":180,\"price_180_credits\":1,\"demo_credit_cost\":1}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: dur-180"
+check "buy 180 200" 200 "$STATUS"
+check "buy 180 duration stored" 180 "$(jget "d['run']['duration_days']")"
+check "buy 180 charges 180 price" 70 "$(jget "d['run']['demo_credits_spent']")"
+check "buy 180 balance" $((DUR_BAL - 70)) "$(jget "d['wallet']['demo_credit_balance']")"
+check_contains "buy 180 step has duration" "180-day" "$(jget "d['run']['steps'][0]['detail']")"
+DUR_ORDER_ID="$(jget "d['run']['id']")"
+# Idempotency fingerprint includes duration: same key, other duration.
+req POST /simulations "{\"product_id\":\"$DUR_PRODUCT_ID\",\"duration_days\":90}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: dur-180"
+check "same key other duration 409" 409 "$STATUS"
+check "same key other duration code" idempotency_conflict "$(jget "d['error']['code']")"
+req GET "/wallet/ledger?status=simulation_spend" "" -H "authorization: Bearer $USER_TOKEN"
+check "ledger 180 spend reason" True "$(jget "any(i['amount']==-70 and '180 days' in i['reason'] for i in d['items'])")"
+req GET "/notifications?search=Order%20pending" "" -H "authorization: Bearer $USER_TOKEN"
+check "notification has 180 days" True "$(jget "any('180 days' in i['body'] for i in d['items'])")"
+# Admin user detail Orders carry the duration + snapshot.
+req GET "/admin/users/$USER_ID" "" -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "detail order duration 180" 180 "$(jget "[i for i in d['recent']['runs'] if i['id']=='$DUR_ORDER_ID'][0]['duration_days']")"
+check "detail order spent snapshot" 70 "$(jget "[i for i in d['recent']['runs'] if i['id']=='$DUR_ORDER_ID'][0]['demo_credits_spent']")"
+# Reject refunds the 180 snapshot (70), not the 90 price.
+req POST "/admin/orders/$DUR_ORDER_ID/review" '{"action":"reject"}' -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "reject 180 order refunded" refunded "$(jget "d['run']['status']")"
+check "reject 180 duration kept" 180 "$(jget "d['run']['duration_days']")"
+check "reject refunds 180 snapshot" "$DUR_BAL" "$(jget "d['wallet']['demo_credit_balance']")"
+# Buy with no duration_days defaults to 90 at the 90 price.
+req POST /simulations "{\"product_id\":\"$DUR_PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: dur-default"
+check "buy default 200" 200 "$STATUS"
+check "buy default duration 90" 90 "$(jget "d['run']['duration_days']")"
+check "buy default charges 90 price" 40 "$(jget "d['run']['demo_credits_spent']")"
+check "buy default balance" $((DUR_BAL - 40)) "$(jget "d['wallet']['demo_credit_balance']")"
+DUR_ORDER2_ID="$(jget "d['run']['id']")"
+req POST "/admin/orders/$DUR_ORDER2_ID/review" '{"action":"reject"}' -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "reject default refunds 90 snapshot" "$DUR_BAL" "$(jget "d['wallet']['demo_credit_balance']")"
+# Update semantics: patching one price keeps the other; legacy
+# demo_credit_cost sets price_90 and keeps price_180; 0 is invalid.
+req PATCH "/admin/products/$DUR_PRODUCT_ID" '{"price_180_credits":80}' -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "patch price_180 only" 80 "$(jget "d['product']['price_180_credits']")"
+check "patch keeps price_90" 40 "$(jget "d['product']['price_90_credits']")"
+req PATCH "/admin/products/$DUR_PRODUCT_ID" '{"demo_credit_cost":45}' -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "legacy patch sets price_90" 45 "$(jget "d['product']['price_90_credits']")"
+check "legacy patch syncs demo_credit_cost" 45 "$(jget "d['product']['demo_credit_cost']")"
+check "legacy patch keeps price_180" 80 "$(jget "d['product']['price_180_credits']")"
+req PATCH "/admin/products/$DUR_PRODUCT_ID" '{"price_90_credits":0}' -H "authorization: Bearer $PLAIN_ADMIN_TOKEN"
+check "patch price_90 zero 400" 400 "$STATUS"
+
 echo "== announcement schedule + public list =="
 PAST_ISO="$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%S.000Z)"
 FUTURE_ISO="$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%S.000Z)"
@@ -495,7 +577,7 @@ check "super plan patch" 12 "$(jget "d['plan']['price_amount']")"
 req GET /admin/users "" -H "authorization: Bearer $ADMIN_TOKEN"
 check "admin users total 3" 3 "$(jget "d['total']")"
 req GET "/admin/users/$USER_ID/simulations" "" -H "authorization: Bearer $ADMIN_TOKEN"
-check "admin user simulations" 2 "$(jget "d['total']")"
+check "admin user simulations" 4 "$(jget "d['total']")"
 req GET /admin/audit-logs "" -H "authorization: Bearer $ADMIN_TOKEN"
 check "audit logs present" True "$(jget "d['total']>5")"
 req GET /admin/stats "" -H "authorization: Bearer $ADMIN_TOKEN"
@@ -550,8 +632,8 @@ req GET "/admin/users/$USER_ID" "" -H "authorization: Bearer $ADMIN_TOKEN"
 check "user detail 200" 200 "$STATUS"
 check "detail email" user@example.com "$(jget "d['user']['email']")"
 check "detail balance present" True "$(jget "isinstance(d['demo_credit_balance'], int)")"
-check "detail counts runs" 2 "$(jget "d['counts']['runs']")"
-check "detail recent runs" 2 "$(jget "len(d['recent']['runs'])")"
+check "detail counts runs" 4 "$(jget "d['counts']['runs']")"
+check "detail recent runs" 4 "$(jget "len(d['recent']['runs'])")"
 check "detail recent ledger" True "$(jget "len(d['recent']['ledger'])>=2")"
 check "detail recent invoices" 2 "$(jget "len(d['recent']['invoices'])")"
 check "detail recent credit requests" 2 "$(jget "len(d['recent']['credit_requests'])")"

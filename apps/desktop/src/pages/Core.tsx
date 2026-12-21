@@ -40,6 +40,7 @@ export function SimulationDrawer({
           {[
             ["Package", run.product_name],
             ["Amount", formatSimulatedUsdt(run.simulated_usdt_amount)],
+            ["Duration", `${run.duration_days ?? 90} days`],
             ["Credits spent", formatDemoCredits(run.demo_credits_spent)],
             ["Reference (not a tx hash)", run.reference],
             ["Created", formatDate(run.created_at)],
@@ -276,6 +277,11 @@ export function SimulatorPage() {
   const [sort, setSort] = useState("catalogue");
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState<Product | null>(null);
+  const [durations, setDurations] = useState<Record<string, 90 | 180>>({});
+  const durationOf = (p: Product): 90 | 180 => durations[p.id] ?? 90;
+  const priceOf = (p: Product) => durationOf(p) === 180
+    ? (p.price_180_credits ?? p.price_90_credits ?? p.demo_credit_cost)
+    : (p.price_90_credits ?? p.demo_credit_cost);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<SimulationRun | null>(null);
   const idempotencyRef = useMemo(() => ({ current: "" }), []);
@@ -299,12 +305,12 @@ export function SimulatorPage() {
     setRunning(true);
     try {
       if (!idempotencyRef.current) idempotencyRef.current = newIdempotencyKey();
-      const res = await api.runSimulation(product.id, idempotencyRef.current);
+      const res = await api.runSimulation(product.id, idempotencyRef.current, durationOf(product));
       idempotencyRef.current = "";
       setConfirming(null);
       setResult(res.run);
-      toast("success", "Local run finished",
-        `${formatSimulatedUsdt(res.run.simulated_usdt_amount)} processed in Local Mode. New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)}.`);
+      toast("success", "Order pending",
+        `${res.run.reference} · ${res.run.duration_days ?? 90} days is Pending in your history. New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)}.`);
       refresh();
     } catch (e) {
       toast("error", "Failed", errorMessage(e));
@@ -380,7 +386,7 @@ export function SimulatorPage() {
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {data?.items.map((p) => {
-              const affordable = balance >= p.demo_credit_cost;
+              const price = priceOf(p); const affordable = balance >= price;
               return (
                 <Card key={p.id} className="flex flex-col p-5 transition-colors hover:border-accent">
                   <div className="flex items-start justify-between">
@@ -400,14 +406,23 @@ export function SimulatorPage() {
                     </div>
                     <div className="text-right">
                       <p className="font-mono font-display text-lg font-semibold text-text-primary text-accent">
-                        {formatNumber(p.demo_credit_cost)}
+                        {formatNumber(price)}
                       </p>
-                      <p className="mt-0.5 text-xs text-text-secondary">credits</p>
+                      <p className="mt-0.5 text-xs text-text-secondary">credits · {durationOf(p)} days</p>
                     </div>
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-2" role="group" aria-label={`Duration for ${p.name}`}>
+                    {([90, 180] as const).map((d) => (
+                      <button key={d} type="button" aria-pressed={durationOf(p) === d}
+                        onClick={() => setDurations({ ...durations, [p.id]: d })}
+                        className={`rounded-lg border px-2 py-2 text-xs font-semibold ${durationOf(p) === d ? "border-accent bg-accent/15 text-accent" : "border-border text-text-secondary"}`}>
+                        {d} days · {formatNumber(d === 180 ? (p.price_180_credits ?? p.price_90_credits ?? p.demo_credit_cost) : (p.price_90_credits ?? p.demo_credit_cost))} cr
+                      </button>
+                    ))}
                   </div>
                   <Button
                     variant="primary"
-                    className="mt-4 w-full"
+                    className="mt-3 w-full"
                     disabled={!affordable || runsBlocked}
                     onClick={() => { idempotencyRef.current = ""; setConfirming(p); }}
                   >
@@ -417,8 +432,8 @@ export function SimulatorPage() {
                       : !simulatorEnabled
                         ? "Disabled"
                         : affordable
-                          ? "Start"
-                          : `Need ${formatNumber(p.demo_credit_cost - balance)} more credits`}
+                          ? "Buy"
+                          : `Need ${formatNumber(price - balance)} more credits`}
                   </Button>
                 </Card>
               );
@@ -433,7 +448,7 @@ export function SimulatorPage() {
       )}
 
       {confirming && (
-        <Modal title="Confirm local run" subtitle={confirming.name} onClose={() => setConfirming(null)}>
+        <Modal title="Confirm purchase" subtitle={confirming.name} onClose={() => setConfirming(null)}>
           <div className="space-y-4 text-sm">
             <div className="flex gap-2">
               <ModeBadge mode="local_simulation" />
@@ -442,8 +457,10 @@ export function SimulatorPage() {
             <dl className="space-y-2">
               {[
                 ["Amount", formatSimulatedUsdt(confirming.simulated_usdt_amount)],
-                ["Credit cost", formatDemoCredits(confirming.demo_credit_cost)],
-                ["Balance after", formatDemoCredits(balance - confirming.demo_credit_cost)],
+                ["Duration", `${durationOf(confirming)} days`],
+                ["Price", formatDemoCredits(priceOf(confirming))],
+                ["Your balance", formatDemoCredits(balance)],
+                ["Balance after", formatDemoCredits(balance - priceOf(confirming))],
               ].map(([k, v]) => (
                 <div key={k} className="flex justify-between border-b border-border pb-2">
                   <dt className="text-text-secondary">{k}</dt>
@@ -459,7 +476,7 @@ export function SimulatorPage() {
             <div className="flex justify-end gap-2">
               <Button onClick={() => setConfirming(null)}>Cancel</Button>
               <Button variant="primary" loading={running} disabled={runsBlocked} onClick={() => void run(confirming)}>
-                {maintenance ? "Maintenance" : "Run"}
+                {maintenance ? "Maintenance" : "Buy"}
               </Button>
             </div>
           </div>
