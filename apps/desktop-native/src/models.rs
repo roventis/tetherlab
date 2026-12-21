@@ -125,6 +125,10 @@ pub struct CreditRequest {
     pub review_note: Option<String>,
     pub created_at: String,
     pub reviewed_at: Option<String>,
+    #[serde(default)]
+    pub tx_hash: Option<String>,
+    #[serde(default)]
+    pub usdt_amount: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -263,6 +267,10 @@ pub struct SystemSettings {
     pub maintenance_message: String,
     pub announcement_banner: String,
     pub feature_flags: FeatureFlags,
+    #[serde(default)]
+    pub payment_wallet_address: String,
+    #[serde(default)]
+    pub payment_wallet_network: String,
     pub version: String,
     pub updated_at: String,
 }

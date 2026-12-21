@@ -2,7 +2,7 @@
 RewriteEngine On
 # Never serve config, lock, database, tests or docs over HTTP.
 RewriteRule ^(config\.php|install\.lock|.*\.sqlite(-wal|-shm)?|schema\.sql|README\.md)$ - [F,L]
-RewriteRule ^(lib|tests)/ - [F,L]
+RewriteRule ^(lib|tests|private_uploads)/ - [F,L]
 # Front controller: everything that is not a real file goes to index.php.
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^ index.php [QSA,L]

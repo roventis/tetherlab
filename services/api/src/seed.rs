@@ -165,6 +165,8 @@ pub fn seed_catalogue(db: &mut Db) {
             credit_requests_enabled: true,
             registrations_open: true,
         },
+        payment_wallet_address: String::new(),
+        payment_wallet_network: String::new(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         updated_at: now(),
     });

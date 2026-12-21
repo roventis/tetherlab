@@ -716,8 +716,23 @@ export class TetherLabApi {
   ledger = (params?: QueryParams) => this.request<Paginated<LedgerEntry>>("GET", `/wallet/ledger${qs(params)}`);
   creditRequests = (params?: QueryParams) =>
     this.request<Paginated<CreditRequest>>("GET", `/wallet/credit-requests${qs(params)}`);
-  requestCredits = (amount: number, reason: string, idempotencyKey: string) =>
-    this.request<{ request: CreditRequest }>("POST", "/wallet/credit-requests", { amount, reason }, idempotencyKey);
+  /**
+   * Credit purchase (1 USDT = 1 credit). The server requires tx_hash +
+   * screenshot evidence and snapshots the configured payment wallet;
+   * credits are granted only by admin approval after verifying payment.
+   */
+  requestCredits = (
+    amount: number,
+    reason: string,
+    idempotencyKey: string,
+    purchase?: { tx_hash: string; screenshot_base64: string; screenshot_mime?: string },
+  ) =>
+    this.request<{ request: CreditRequest }>(
+      "POST",
+      "/wallet/credit-requests",
+      { amount, reason, ...(purchase ?? {}) },
+      idempotencyKey,
+    );
 
   notifications = (params?: QueryParams) =>
     this.request<Paginated<NotificationItem>>("GET", `/notifications${qs(params)}`);
@@ -753,6 +768,55 @@ export class TetherLabApi {
     this.request<Paginated<CreditRequest>>("GET", `/admin/credit-requests${qs(params)}`);
   adminReviewCreditRequest = (id: string, approve: boolean, note: string) =>
     this.request<{ request: CreditRequest }>("POST", `/admin/credit-requests/${id}/review`, { approve, note });
+  /**
+   * Payment screenshot for a credit request (admin only). Fetched as a
+   * blob with the Authorization header — there is no public URL. Caller
+   * owns the object URL lifecycle (URL.createObjectURL/revokeObjectURL).
+   */
+  adminCreditRequestScreenshot = async (id: string): Promise<Blob> => {
+    const attempt = async (): Promise<Response> => {
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () => controller.abort(),
+        Math.max(this.timeoutMs, 30_000),
+      );
+      try {
+        return await this.fetchImpl(
+          `${this.baseUrl}/admin/credit-requests/${encodeURIComponent(id)}/screenshot`,
+          {
+            method: "GET",
+            headers: this.accessToken
+              ? { authorization: `Bearer ${this.accessToken}` }
+              : {},
+            credentials: this.isBrowserClient ? "include" : "omit",
+            signal: controller.signal,
+          },
+        );
+      } catch {
+        if (controller.signal.aborted) {
+          throw new ApiError(0, "request_timeout", "The TETHERLAB API did not respond in time. Try again.");
+        }
+        throw new ApiError(0, "network_unreachable", "Cannot reach the TETHERLAB API. Is the backend running?");
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    let res = await attempt();
+    if (res.status === 401 && (await this.refreshSession())) {
+      res = await attempt();
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as
+        | { error?: { code?: string; message?: string } }
+        | null;
+      throw new ApiError(
+        res.status,
+        data?.error?.code ?? "http_error",
+        data?.error?.message ?? `Request failed (${res.status})`,
+      );
+    }
+    return res.blob();
+  };
   adminInvoices = (params?: QueryParams & { status?: InvoiceStatus }) =>
     this.request<Paginated<PaymentInvoice>>("GET", `/admin/payments${qs(params)}`);
   adminReviewInvoice = (id: string, action: "reject" | "mark_refunded", note: string) =>

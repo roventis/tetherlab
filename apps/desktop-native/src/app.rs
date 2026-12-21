@@ -17,16 +17,14 @@ use tetherlab_desktop_native::validation::*;
 
 use crate::{AppWindow, RowData, Theme};
 
-pub const ROUTES: [(&str, &str, &str); 11] = [
+pub const ROUTES: [(&str, &str, &str); 9] = [
     ("overview", "Overview", "Ctrl+1"),
     ("simulator", "USDT", "Ctrl+2"),
     ("networks", "Networks", ""),
     ("wallet", "Wallet", ""),
-    ("payments", "Crypto Payments", ""),
     ("transactions", "Transactions", "Ctrl+3"),
     ("deposits", "Deposit History", ""),
     ("notifications", "Notifications", ""),
-    ("docs", "Documentation", ""),
     ("settings", "Settings", "Ctrl+,"),
     ("support", "Help and Support", ""),
 ];
@@ -76,6 +74,7 @@ pub struct State {
     pub tasks: Vec<tokio::task::AbortHandle>,
     pub loaded_routes: std::collections::HashSet<String>,
     pub last_event_refresh: Option<std::time::Instant>,
+    pub credit_screenshot: Option<std::path::PathBuf>,
 }
 
 impl State {
@@ -138,6 +137,7 @@ impl State {
             tasks: Vec::new(),
             loaded_routes: std::collections::HashSet::new(),
             last_event_refresh: None,
+            credit_screenshot: None,
         }
     }
     fn flags(&self) -> FeatureFlags {
@@ -173,6 +173,30 @@ fn runtime() -> &'static tokio::runtime::Runtime {
             .build()
             .expect("tokio runtime")
     })
+}
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(T[(b[0] >> 2) as usize] as char);
+        out.push(T[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            T[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[(b[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 fn spawn<F>(future: F)
 where
@@ -287,6 +311,8 @@ fn apply_config(app: &AppWindow) {
         app.set_simulator_enabled(config.settings.feature_flags.simulator_enabled);
         app.set_payments_enabled(config.settings.feature_flags.crypto_payments_enabled);
         app.set_credit_requests_enabled(config.settings.feature_flags.credit_requests_enabled);
+        app.set_credit_wallet_address(config.settings.payment_wallet_address.clone().into());
+        app.set_credit_wallet_network(config.settings.payment_wallet_network.clone().into());
         app.set_test_double(config.payment_provider_is_test_double);
     }
 }
@@ -930,8 +956,15 @@ pub fn load_route(app: &AppWindow) {
                                     .map(|r| {
                                         row(
                                             &r.id,
-                                            &r.reason,
-                                            r.review_note.as_deref().unwrap_or("—"),
+                                            &format!(
+                                                "{} credits · {} USDT",
+                                                format_number(r.amount),
+                                                format_number(r.usdt_amount.unwrap_or(r.amount))
+                                            ),
+                                            r.review_note
+                                                .as_deref()
+                                                .filter(|n| !n.is_empty())
+                                                .unwrap_or("Awaiting admin verification"),
                                             "",
                                             &status_label(&r.status),
                                             &credits(r.amount),
@@ -2064,9 +2097,102 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 });
             });
         }
+        "credit-copy-wallet" => {
+            let address = app.get_credit_wallet_address().to_string();
+            match arboard::Clipboard::new().and_then(|mut c| c.set_text(address)) {
+                Ok(()) => toast(
+                    app,
+                    "success",
+                    "Copied",
+                    "Wallet address copied. Paste it in your wallet app.",
+                ),
+                Err(_) => toast(
+                    app,
+                    "error",
+                    "Copy failed",
+                    "Select the address and copy it manually.",
+                ),
+            }
+        }
+        "credit-pick-screenshot" => {
+            let weak = app.as_weak();
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("Payment screenshot", &["png", "jpg", "jpeg", "webp"])
+                    .set_title("Choose payment screenshot")
+                    .pick_file();
+                if let Some(path) = picked {
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        if let Ok(image) = slint::Image::load_from_path(&path) {
+                            app.set_credit_screenshot_image(image);
+                        }
+                        app.set_credit_screenshot_name(name.into());
+                        state().lock().unwrap().credit_screenshot = Some(path);
+                    });
+                }
+            });
+        }
         "credit-submit" => {
             let amount_text = app.get_credit_amount().to_string();
             let reason = app.get_credit_reason().to_string();
+            let tx_hash = app.get_credit_tx_hash().to_string().trim().to_owned();
+            if app.get_credit_wallet_address().trim().is_empty() {
+                toast(
+                    app,
+                    "error",
+                    "Payment wallet not set",
+                    "Payment wallet not set yet. Please contact support.",
+                );
+                return;
+            }
+            if tx_hash.len() < 32 || !tx_hash.chars().all(|c| c.is_ascii_alphanumeric()) {
+                toast(
+                    app,
+                    "error",
+                    "Transaction ID required",
+                    "Paste the full transaction ID (hash) from your wallet.",
+                );
+                return;
+            }
+            let shot_path = state().lock().unwrap().credit_screenshot.clone();
+            let Some(shot_path) = shot_path else {
+                toast(
+                    app,
+                    "error",
+                    "Screenshot required",
+                    "Upload your payment screenshot to submit.",
+                );
+                return;
+            };
+            let shot_bytes = match std::fs::read(&shot_path) {
+                Ok(b) if !b.is_empty() && b.len() <= 5 * 1024 * 1024 => b,
+                _ => {
+                    toast(
+                        app,
+                        "error",
+                        "Screenshot too large",
+                        "Use a PNG, JPG or WebP image under 5 MB.",
+                    );
+                    return;
+                }
+            };
+            let shot_mime = match shot_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "png" => "image/png",
+                "webp" => "image/webp",
+                _ => "image/jpeg",
+            }
+            .to_owned();
+            let shot_b64 = base64_encode(&shot_bytes);
             match parse_credit_amount(&amount_text) {
                 Err(message) => toast(app, "error", "Invalid amount", &message),
                 Ok(amount) => {
@@ -2075,19 +2201,26 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                     let weak = app.as_weak();
                     spawn(async move {
                         let result = api
-                            .request_credits(amount, reason.trim(), &new_idempotency_key())
+                            .request_credits(
+                                amount,
+                                reason.trim(),
+                                &tx_hash,
+                                &shot_b64,
+                                &shot_mime,
+                                &new_idempotency_key(),
+                            )
                             .await;
                         let _ = weak.upgrade_in_event_loop(move |app| {
                             app.set_credit_busy(false);
                             match result {
                                 Ok(_) => {
                                     app.set_credit_open(false);
-                                    app.set_credit_reason("".into());
+                                    app.set_credit_reason("".into()); app.set_credit_tx_hash("".into()); app.set_credit_screenshot_name("".into()); state().lock().unwrap().credit_screenshot = None;
                                     toast(
                                         &app,
                                         "success",
                                         "Request submitted",
-                                        "An administrator will review your credit request.",
+                                        "Pending approval. Credits are added after admin verifies your payment.",
                                     );
                                     refresh(&app);
                                 }

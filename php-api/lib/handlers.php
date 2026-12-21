@@ -574,39 +574,151 @@ function h_credit_requests(): void {
     $rows = qAll($pdo, "SELECT * FROM credit_requests$whereSql ORDER BY created_at DESC LIMIT ? OFFSET ?", [...$params, $limit, $offset]);
     tl_json(tl_paginate(array_map(fn($r) => tl_fmt_credit_request($r), $rows), $total));
 }
+/** Screenshot bytes from a multipart upload, or null when no file was sent. */
+function tl_multipart_screenshot(): ?string {
+    $file = $_FILES['screenshot'] ?? null;
+    if (!is_array($file) || !isset($file['error']) || is_array($file['error'])) return null;
+    $error = (int)$file['error'];
+    if ($error === UPLOAD_ERR_NO_FILE) return null;
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+        throw new ApiError(413, 'payload_too_large', 'screenshot must be at most 5 MB');
+    }
+    if ($error !== UPLOAD_ERR_OK || empty($file['tmp_name'])
+        || !is_uploaded_file((string)$file['tmp_name'])) {
+        throw errBad('screenshot upload failed; try again');
+    }
+    if ((int)($file['size'] ?? 0) > TL_SCREENSHOT_MAX_BYTES) {
+        throw new ApiError(413, 'payload_too_large', 'screenshot must be at most 5 MB');
+    }
+    $bytes = file_get_contents((string)$file['tmp_name']);
+    if ($bytes === false) throw errBad('screenshot upload failed; try again');
+    return $bytes;
+}
+/** Screenshot bytes from a base64 JSON field, or null when absent/empty. */
+function tl_base64_screenshot(array $body): ?string {
+    $raw = $body['screenshot_base64'] ?? null;
+    if ($raw === null || $raw === '') return null;
+    if (!is_string($raw)) throw errBad('screenshot_base64 must be a base64 string');
+    $raw = trim($raw);
+    if (preg_match('#^data:image/[a-z]+;base64,#i', $raw, $m)) {
+        $raw = substr($raw, strlen($m[0])); // data-URL prefix tolerated, mime never trusted
+    }
+    $raw = preg_replace('/\s+/', '', $raw);
+    // Reject oversize before decoding (5 MB image ~= 6.7 MB base64).
+    if (strlen($raw) > (int)(ceil(TL_SCREENSHOT_MAX_BYTES / 3) * 4) + 4) {
+        throw new ApiError(413, 'payload_too_large', 'screenshot must be at most 5 MB');
+    }
+    $bytes = base64_decode($raw, true);
+    if ($bytes === false) throw errBad('screenshot_base64 is not valid base64');
+    return $bytes;
+}
+/** Credit purchase request: 1 USDT = 1 credit, so usdt_amount = amount.
+    Accepts JSON {amount, reason, tx_hash, screenshot_base64,
+    screenshot_mime} (native client contract; tx_hash + screenshot required,
+    screenshot_mime ignored) or multipart form fields amount/reason/tx_hash
+    plus a `screenshot` file. Screenshot/tx_hash are user-supplied evidence only —
+    credits are granted solely by admin approval after verifying payment. */
 function h_create_credit_request(): void {
     $auth = tl_authenticate();
     $user = $auth['user'];
-    $body = tl_body();
+    $contentType = strtolower((string)tl_header('content-type'));
+    $contentLength = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($contentLength > (int)(TL_SCREENSHOT_MAX_BYTES * 1.4) + 65536) {
+        throw new ApiError(413, 'payload_too_large', 'screenshot must be at most 5 MB');
+    }
+    if (str_starts_with($contentType, 'multipart/form-data')) {
+        if (empty($_POST) && empty($_FILES) && $contentLength > 0) {
+            // PHP empties both when post_max_size is exceeded.
+            throw new ApiError(413, 'payload_too_large', 'screenshot must be at most 5 MB');
+        }
+        $body = $_POST;
+        $screenshotBytes = tl_multipart_screenshot();
+    } else {
+        $body = tl_body();
+        $screenshotBytes = tl_base64_screenshot($body);
+    }
     tl_maintenance_block(tl_db(), $user);
     $key = tl_idempotency_key_required();
     $amount = $body['amount'] ?? null;
-    $reason = trim((string)($body['reason'] ?? ''));
     if (!is_int($amount) && !(is_string($amount) && ctype_digit(ltrim($amount, '-')))) $amount = 0;
     $amount = (int)$amount;
     if ($amount <= 0 || $amount > 100000) throw errBad('amount must be between 1 and 100,000 credits');
-    if (strlen($reason) < 4) throw errBad('give a short reason for the request');
-    $fingerprint = hash('sha256', "credit_request:$amount:$reason");
-    $response = tl_tx(function (PDO $pdo) use ($auth, $user, $key, $amount, $reason, $fingerprint) {
-        $user = tl_revalidate($pdo, $user, (string)$auth['claims']['sid'], null);
-        $replay = tl_idempotent_replay($pdo, 'credit_request', $key, $user['id'], $fingerprint);
-        if ($replay !== null) return $replay;
-        $settings = tl_settings($pdo);
-        if (empty($settings['feature_flags']['credit_requests_enabled']) && !in_array($user['role'], ['admin', 'super_admin'], true)) {
-            throw errForbidden('credit requests are currently disabled');
+    $reason = trim((string)($body['reason'] ?? ''));
+    if (strlen($reason) > 500) throw errBad('reason is too long');
+    if ($reason === '') $reason = "Credit purchase: $amount USDT for $amount credits";
+    if ($screenshotBytes === null) {
+        throw errBad('payment screenshot is required');
+    }
+    // screenshot_mime in the body is accepted for contract compatibility
+    // but never trusted; the stored mime is detected from the bytes.
+    $screenshotMime = tl_validate_screenshot($screenshotBytes);
+    $settings = tl_settings(tl_db());
+    $walletShown = trim((string)($settings['payment_wallet_address'] ?? ''));
+    $paymentNetwork = strtoupper(trim((string)($settings['payment_wallet_network'] ?? '')));
+    if ($walletShown === '' || $paymentNetwork === '') {
+        throw new ApiError(409, 'payment_wallet_not_configured',
+            'credit purchases are not available yet; the payment wallet is not configured');
+    }
+    $txHash = tl_normalize_tx_hash($paymentNetwork, (string)($body['tx_hash'] ?? ''));
+    tl_rate_or_fail(['credit-request:' . $user['id'] => 10]);
+    tl_ensure_credit_purchase_schema(tl_db(), tl_driver());
+    $fingerprint = hash('sha256', 'credit_request:' . $amount . ':' . $reason . ':'
+        . $txHash . ':' . hash('sha256', $screenshotBytes));
+    $storedFile = null;
+    try {
+        $response = tl_tx(function (PDO $pdo) use ($auth, $user, $key, $amount, $reason, $txHash, $walletShown, $paymentNetwork, $screenshotBytes, $screenshotMime, $fingerprint, &$storedFile) {
+            $user = tl_revalidate($pdo, $user, (string)$auth['claims']['sid'], null);
+            $replay = tl_idempotent_replay($pdo, 'credit_request', $key, $user['id'], $fingerprint);
+            if ($replay !== null) return $replay;
+            $settings = tl_settings($pdo);
+            if (empty($settings['feature_flags']['credit_requests_enabled']) && !in_array($user['role'], ['admin', 'super_admin'], true)) {
+                throw errForbidden('credit requests are currently disabled');
+            }
+            // Snapshot must be the wallet the user was shown; if the admin
+            // changed it mid-submit, make the client refresh and re-check.
+            if (trim((string)($settings['payment_wallet_address'] ?? '')) !== $walletShown
+                || strtoupper(trim((string)($settings['payment_wallet_network'] ?? ''))) !== $paymentNetwork) {
+                throw errConflict('payment_wallet_changed',
+                    'the payment wallet changed; refresh and verify the address before submitting');
+            }
+            $duplicate = q1($pdo, 'SELECT id FROM credit_requests
+                                    WHERE tx_hash IS NOT NULL AND LOWER(tx_hash) = LOWER(?)
+                                    LIMIT 1', [$txHash]);
+            if ($duplicate !== null) {
+                throw errConflict('duplicate_tx_hash',
+                    'this transaction hash was already submitted for a credit request');
+            }
+            $storedFile = tl_store_screenshot($screenshotBytes, $screenshotMime);
+            $request = [
+                'id' => tl_uuid(), 'user_id' => $user['id'], 'amount' => $amount,
+                'usdt_amount' => (float)$amount, 'tx_hash' => $txHash,
+                'wallet_address_shown' => $walletShown, 'payment_network' => $paymentNetwork,
+                'screenshot_file' => $storedFile, 'screenshot_mime' => $screenshotMime,
+                'reason' => $reason, 'status' => 'pending', 'reviewed_by' => null,
+                'review_note' => null, 'created_at' => tl_now(), 'reviewed_at' => null,
+            ];
+            qExec($pdo, 'INSERT INTO credit_requests (id, user_id, amount, usdt_amount, tx_hash, wallet_address_shown, payment_network, screenshot_file, screenshot_mime, reason, status, reviewed_by, review_note, created_at, reviewed_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL)',
+                [$request['id'], $user['id'], $amount, (float)$amount, $txHash,
+                 $walletShown, $paymentNetwork, $storedFile,
+                 $screenshotMime, $reason, 'pending', $request['created_at']]);
+            $response = ['request' => tl_fmt_credit_request($request)];
+            tl_record_idempotency($pdo, 'credit_request', $key, $user['id'], $fingerprint, $response);
+            return $response;
+        });
+    } catch (PDOException $e) {
+        if ($storedFile !== null) tl_delete_screenshot($storedFile);
+        // Unique-index race on tx_hash: same clear error as the pre-check.
+        if (str_contains($e->getMessage(), 'uq_credit_requests_tx_hash')
+            || str_contains($e->getMessage(), 'Duplicate entry')) {
+            throw errConflict('duplicate_tx_hash',
+                'this transaction hash was already submitted for a credit request');
         }
-        $request = [
-            'id' => tl_uuid(), 'user_id' => $user['id'], 'amount' => $amount, 'reason' => $reason,
-            'status' => 'pending', 'reviewed_by' => null, 'review_note' => null,
-            'created_at' => tl_now(), 'reviewed_at' => null,
-        ];
-        qExec($pdo, 'INSERT INTO credit_requests (id, user_id, amount, reason, status, reviewed_by, review_note, created_at, reviewed_at)
-                     VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, NULL)',
-            [$request['id'], $user['id'], $amount, $reason, 'pending', $request['created_at']]);
-        $response = ['request' => tl_fmt_credit_request($request)];
-        tl_record_idempotency($pdo, 'credit_request', $key, $user['id'], $fingerprint, $response);
-        return $response;
-    });
+        throw $e;
+    } catch (Throwable $e) {
+        if ($storedFile !== null) tl_delete_screenshot($storedFile);
+        throw $e;
+    }
     tl_json($response);
 }
 

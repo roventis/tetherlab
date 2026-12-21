@@ -72,11 +72,27 @@ async fn native_client_full_flow() {
         .unwrap();
     assert_eq!(searched.total, 1);
 
-    let request = api
-        .request_credits(100, "contract test", &new_idempotency_key())
+    // Purchase flow: needs admin-set payment wallet in the test store;
+    // without it the server must refuse (409), never invent an address.
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    match api
+        .request_credits(
+            100,
+            "contract test",
+            &"a".repeat(64),
+            png_b64,
+            "image/png",
+            &new_idempotency_key(),
+        )
         .await
-        .unwrap();
-    assert_eq!(request.request.status, "pending");
+    {
+        Ok(request) => assert_eq!(request.request.status, "pending"),
+        Err(error) => assert!(
+            error.message.to_lowercase().contains("wallet"),
+            "{}",
+            error.message
+        ),
+    }
 
     let plans = api.plans().await.unwrap();
     assert!(!plans.items.is_empty());

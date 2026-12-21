@@ -7,7 +7,7 @@
 F USDT testnet software: a native Windows desktop app for users,
 a public landing website showing the software, an admin panel, and one shared backend linked to both — with fictional
 local values, read-only testnet configuration, and security treated as a
-feature. Live: https://tetherlab.gt.tc (software v0.1.17; F website+API
+feature. Live: https://tetherlab.gt.tc (software v0.1.18; F website+API
 LIVE verified 2026-12-21 00:22 PST — title "F USDT", no former
 E-word, direct download, copy protection, admin Connected, health ok;
 update zips in `/DELETE_FILES` for owner manual deletion).
@@ -40,8 +40,11 @@ update zips in `/DELETE_FILES` for owner manual deletion).
 
 | Software — Overview, clean header (white theme) | Software — Overview, clean header (dark theme) |
 | --- | --- |
-| ![Software overview, white theme](docs/screenshots/software-overview-white-v0.1.17.png) | ![Software overview, dark theme](docs/screenshots/software-overview-dark-v0.1.17.png) |
-| ![Navigation drawer, white theme, all 11 options visible](docs/screenshots/software-drawer-white-v0.1.17.png) | ![Navigation drawer, dark theme, all 11 options visible](docs/screenshots/software-drawer-dark-v0.1.17.png) |
+| ![Software overview, white theme](docs/screenshots/software-overview-white-v0.1.17.png) | ![Software overview, dark theme](docs/screenshots/software-overview-dark-v0.1.18.png) |
+| ![Navigation drawer, white theme, 9 options with icons](docs/screenshots/software-drawer-white-v0.1.18.png) | ![Navigation drawer, dark theme, 9 options with icons](docs/screenshots/software-drawer-dark-v0.1.18.png) |
+| ![Wallet, simple page](docs/screenshots/software-wallet-dark-v0.1.18.png) | ![Request credits popup, dark](docs/screenshots/software-wallet-credit-popup-dark-v0.1.18.png) |
+| ![Transactions, simple page](docs/screenshots/software-transactions-dark-v0.1.18.png) | ![Notifications, simple page](docs/screenshots/software-notifications-dark-v0.1.18.png) |
+| ![Deposit History, simple page](docs/screenshots/software-deposits-dark-v0.1.18.png) | ![Request credits popup, white](docs/screenshots/software-wallet-credit-popup-white-v0.1.18.png) |
 
 | Website — public landing (features / download, no admin, no user login) |
 | --- |
@@ -51,9 +54,9 @@ update zips in `/DELETE_FILES` for owner manual deletion).
 
 | Area | What you get |
 | --- | --- |
-| **Native desktop** | Slint 1.19.1 + Rust, Winit, FemtoVG/OpenGL with CPU software fallback. No WebView2, Chromium, Electron, or WebKit. 11 routes, fixed 1024×640 mini window, rounded borderless frame, dark/white theme toggle (default white, saved locally), login-form-only opening page with register link, bundled fonts. Premium 3D/motion same-to-same as website (v0.1.17): mouse-follow tilt/parallax login card, parallax glow orbs + pointer spotlight, animated coin flip-in, stat-card hover lift/tilt/spotlight, button hover/press scale, staggered card entrance, page fade/scale transition, drawer slide-in — interaction/entrance only, no perpetual animation, idle redraw zero. |
+| **Native desktop** | Slint 1.19.1 + Rust, Winit, FemtoVG/OpenGL with CPU software fallback. No WebView2, Chromium, Electron, or WebKit. 9 panel options (Overview, USDT, Networks, Wallet, Transactions, Deposit History, Notifications, Settings, Help and Support) with vector icons, no Documentation/Crypto Payments in panel, no repeated footer block, keyboard-only focus ring (no click mark), fixed 1024×640 mini window, rounded borderless frame, dark/white theme toggle (default white, saved locally), login-form-only opening page with register link, bundled fonts. Premium 3D/motion same-to-same as website: mouse-follow tilt/parallax login card, parallax glow orbs + pointer spotlight, animated coin flip-in, stat-card hover lift/tilt/spotlight, button hover/press scale, staggered card entrance, page fade/scale transition, drawer slide-in — interaction/entrance only, no perpetual animation, idle redraw zero. |
 | **Website (public landing)** | https://tetherlab.gt.tc root shows the software — features, screenshots, download. Premium 3D/motion redesign (mouse-tilt hero, spinning 3D coin, canvas network, magnetic buttons, bento cards). F v0.1.17 website+API LIVE verified 2026-12-21 00:22 PST: title "F USDT", no former E-word anywhere, Download buttons direct-download the latest exe (no GitHub page), copy protection on, `/admin/` Connected to API, `/api/health` ok, update zips in `/DELETE_FILES`. No admin panel and no user register/login on the public page; admin is at `/admin/` only, users register and sign in only in the native software. |
-| **Admin platform** | 8 routes: dashboard, products, users, credits, payments, content, system, audit log. Remote catalogue, pricing, announcements, feature flags — no desktop release needed. User detail shows full stored activity A-to-Z (profile, credits, transfers, ledger/deposits, payments, credit requests, notifications, testnet, sessions — never passwords, which are hashed). Plain `user` accounts can be deleted (type-email confirmation, audit-logged); admin/super-admin accounts can never be deleted. |
+| **Admin platform** | 8 routes: dashboard, products, users, credits, payments, content, system, audit log. Remote catalogue, pricing, announcements, feature flags — no desktop release needed. User detail shows full stored activity A-to-Z (profile, credits, transfers, ledger/deposits, payments, credit requests, notifications, testnet, sessions — never passwords, which are hashed). Plain `user` accounts can be deleted (type-email confirmation, audit-logged); admin/super-admin accounts can never be deleted. Credit purchases (v0.1.18): 1 USDT = 1 credit; admin sets payment wallet address + network in Settings (empty = purchases unavailable, never hardcoded); software popup shows wallet + copy, user pays externally and submits required tx hash + payment screenshot (private storage, admin-only view, duplicate tx hash blocked); admin sees user/credits/USDT/wallet/network/tx hash + explorer link/screenshot/date/status and manually Approves (atomic credits + ledger + notification), Rejects with reason, or keeps Pending. Warning in admin: verify payment received in wallet before approving — screenshots can be faked. |
 | **Rust API** | Axum 0.8 authoritative backend. Every balance change is server-side, atomic, and idempotent. |
 | **Database** | Relational SQLite (WAL) with versioned migrations, constraints, append-only ledger/audit, backup/restore, and a checksum-gated legacy importer. |
 | **Auth & sessions** | Argon2id passwords, 15-minute access tokens, opaque rotating refresh tokens with reuse detection, logout/logout-all, password reset tokens, server-side RBAC. |
@@ -204,7 +207,7 @@ new free subdomain can take some hours to propagate.
 
 ## Status
 
-**PARTIAL — live at https://tetherlab.gt.tc, not production-ready. v0.1.17.**
+**PARTIAL — live at https://tetherlab.gt.tc, not production-ready. v0.1.18.**
 
 Working: native software connected to the live server (register/login
 verified on real Windows), admin at /admin/, PHP/MySQL backend linked to

@@ -288,7 +288,10 @@ function h_admin_user_detail(string $id): void {
 function h_admin_delete_user(string $id): void {
     $auth = tl_require_admin();
     tl_admin_rate($auth['user']);
-    $deleted = tl_tx(function (PDO $pdo) use ($auth, $id) {
+    $hasScreenshotCol = in_array('screenshot_file',
+        tl_credit_request_column_names(tl_db(), tl_driver()), true);
+    $screenshotFiles = [];
+    $deleted = tl_tx(function (PDO $pdo) use ($auth, $id, $hasScreenshotCol, &$screenshotFiles) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         $target = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$id]);
         if ($target === null) throw errNotFound('user');
@@ -305,6 +308,11 @@ function h_admin_delete_user(string $id): void {
         $del('payment_events', 'DELETE FROM payment_events WHERE invoice_id IN (SELECT id FROM invoices WHERE user_id = ?)', [$id]);
         $del('invoices', 'DELETE FROM invoices WHERE user_id = ?', [$id]);
         $del('notifications', 'DELETE FROM notifications WHERE user_id = ?', [$id]);
+        if ($hasScreenshotCol) {
+            $screenshotFiles = array_map(fn($r) => $r['screenshot_file'],
+                qAll($pdo, 'SELECT screenshot_file FROM credit_requests
+                            WHERE user_id = ? AND screenshot_file IS NOT NULL', [$id]));
+        }
         $del('credit_requests', 'DELETE FROM credit_requests WHERE user_id = ?', [$id]);
         $del('testnet_records', 'DELETE FROM testnet_records WHERE user_id = ?', [$id]);
         $del('runs', 'DELETE FROM runs WHERE user_id = ?', [$id]);
@@ -323,6 +331,7 @@ function h_admin_delete_user(string $id): void {
             "deleted plain user {$target['email']} ({$target['full_name']}); rows removed: $summary");
         return ['id' => $id, 'email' => $target['email'], 'full_name' => $target['full_name']];
     });
+    foreach ($screenshotFiles as $file) tl_delete_screenshot($file);
     tl_json(['ok' => true, 'deleted_user' => $deleted]);
 }
 function h_admin_reset_user_password(string $id): void {
@@ -393,7 +402,14 @@ function h_admin_credit_requests(): void {
     $from = "FROM credit_requests r LEFT JOIN users u ON u.id = r.user_id$whereSql";
     $total = qCount($pdo, "SELECT COUNT(*) $from", $params);
     [$limit, $offset] = tl_page_params();
-    $rows = qAll($pdo, "SELECT r.*, u.full_name AS req_name, u.email AS req_email $from ORDER BY r.created_at DESC LIMIT ? OFFSET ?",
+    // tx_dup_count flags legacy duplicate hashes (new duplicates are
+    // blocked at submit). Guarded for pre-migration databases.
+    $dupSelect = in_array('tx_hash', tl_credit_request_column_names($pdo, tl_driver()), true)
+        ? ", (SELECT COUNT(*) FROM credit_requests d
+              WHERE d.tx_hash IS NOT NULL AND r.tx_hash IS NOT NULL
+                AND LOWER(d.tx_hash) = LOWER(r.tx_hash)) AS tx_dup_count"
+        : ', 0 AS tx_dup_count';
+    $rows = qAll($pdo, "SELECT r.*, u.full_name AS req_name, u.email AS req_email$dupSelect $from ORDER BY r.created_at DESC LIMIT ? OFFSET ?",
         [...$params, $limit, $offset]);
     $items = array_map(fn($r) => tl_fmt_credit_request($r, ['full_name' => $r['req_name'], 'email' => $r['req_email']]), $rows);
     tl_json(tl_paginate($items, $total));
@@ -403,8 +419,12 @@ function h_admin_review_credit_request(string $id): void {
     tl_admin_rate($auth['user']);
     $body = tl_body();
     $approve = !empty($body['approve']);
-    $note = isset($body['note']) ? (string)$body['note'] : null;
+    $note = isset($body['note']) ? trim((string)$body['note']) : null;
+    if ($note === '') $note = null;
     if ($note !== null && strlen($note) > 500) throw errBad('review note is too long');
+    if (!$approve && $note === null) {
+        throw errBad('give a reason when rejecting a credit request');
+    }
     $updated = tl_tx(function (PDO $pdo) use ($auth, $id, $approve, $note) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
         $request = q1($pdo, 'SELECT * FROM credit_requests WHERE id = ?' . tl_for_update(), [$id]);
@@ -431,6 +451,27 @@ function h_admin_review_credit_request(string $id): void {
         return $request;
     });
     tl_json(['request' => tl_fmt_credit_request($updated)]);
+}
+/** Serve a credit-request payment screenshot to admins only. There is no
+    public URL for screenshots; the stored random filename is never sent. */
+function h_admin_credit_request_screenshot(string $id): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    tl_ensure_credit_purchase_schema($pdo, tl_driver());
+    $request = q1($pdo, 'SELECT screenshot_file, screenshot_mime FROM credit_requests WHERE id = ?', [$id]);
+    if ($request === null) throw errNotFound('credit request');
+    $mime = (string)($request['screenshot_mime'] ?? '');
+    $path = tl_screenshot_path($request['screenshot_file'] ?? null);
+    if ($path === null || !isset(tl_screenshot_mime_ext()[$mime])) {
+        throw errNotFound('screenshot');
+    }
+    $ext = tl_screenshot_mime_ext()[$mime];
+    http_response_code(200);
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . filesize($path));
+    header('Content-Disposition: inline; filename="payment-screenshot.' . $ext . '"');
+    header('Cache-Control: private, no-store');
+    readfile($path);
 }
 
 /* ---------------- payments ---------------- */
@@ -509,13 +550,28 @@ function h_admin_update_settings(): void {
                 if (isset($body['feature_flags'][$flag])) $candidate['feature_flags'][$flag] = (bool)$body['feature_flags'][$flag];
             }
         }
+        if (array_key_exists('payment_wallet_address', $body) || array_key_exists('payment_wallet_network', $body)) {
+            $address = array_key_exists('payment_wallet_address', $body)
+                ? $body['payment_wallet_address'] : ($candidate['payment_wallet_address'] ?? '');
+            $network = array_key_exists('payment_wallet_network', $body)
+                ? $body['payment_wallet_network'] : ($candidate['payment_wallet_network'] ?? '');
+            if (!is_string($address) || !is_string($network)) {
+                throw errBad('payment wallet address and network must be strings');
+            }
+            [$candidate['payment_wallet_address'], $candidate['payment_wallet_network']]
+                = tl_validate_payment_wallet($address, $network);
+        }
         if (trim($candidate['app_name']) === '' || strlen($candidate['app_name']) > 80) throw errBad('app name must be 1-80 characters');
         if (strlen($candidate['maintenance_message']) > 500) throw errBad('maintenance message is too long');
         if (strlen($candidate['announcement_banner']) > 500) throw errBad('announcement banner is too long');
         $candidate['updated_at'] = tl_now();
         qExec($pdo, 'UPDATE settings SET data = ? WHERE id = 1', [json_encode($candidate)]);
         tl_audit($pdo, $admin, 'admin.settings_update', 'settings', null,
-            'maintenance=' . ($candidate['maintenance_mode'] ? 'true' : 'false'));
+            'maintenance=' . ($candidate['maintenance_mode'] ? 'true' : 'false')
+            . ' payment_wallet=' . (($candidate['payment_wallet_network'] ?? '') !== ''
+                ? $candidate['payment_wallet_network'] . ' '
+                    . ((($candidate['payment_wallet_address'] ?? '') !== '') ? 'set' : 'cleared')
+                : 'unset'));
         return $candidate;
     });
     tl_json(['settings' => tl_fmt_settings($updated)]);

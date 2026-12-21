@@ -150,11 +150,23 @@ check("desktop catalogue reflects admin edit without rebuild",
 call("PATCH", f"/admin/products/{product['id']}",
      {"demo_credit_cost": product["demo_credit_cost"]}, token=atoken)
 
-# Credit request -> approve -> ledger
+# Credit purchase -> approve -> ledger (1 USDT = 1 credit; admin sets the
+# payment wallet first, user submits tx hash + screenshot evidence)
+status, settings = call("PATCH", "/admin/settings",
+                        {"payment_wallet_address": "TIntegrationTestWalletAddress123456",
+                         "payment_wallet_network": "TRC20"},
+                        token=atoken)
+check("payment wallet configured", status == 200
+      and settings["settings"]["payment_wallet_network"] == "TRC20")
+PNG_1X1 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1s"
+           "AAAAASUVORK5CYII=")
 status, req = call("POST", "/wallet/credit-requests",
-                   {"amount": 300, "reason": "integration test top-up"},
+                   {"amount": 300, "reason": "integration test top-up",
+                    "tx_hash": "a" * 64, "screenshot_base64": PNG_1X1,
+                    "screenshot_mime": "image/png"},
                    token=token, headers={"idempotency-key": str(uuid.uuid4())})
-check("credit request created", status == 200 and req["request"]["status"] == "pending")
+check("credit request created", status == 200 and req["request"]["status"] == "pending"
+      and req["request"]["usdt_amount"] == 300 and req["request"]["has_screenshot"])
 status, reviewed = call("POST", f"/admin/credit-requests/{req['request']['id']}/review",
                         {"approve": True, "note": "ok"}, token=atoken)
 check("credit request approved", reviewed["request"]["status"] == "approved")

@@ -56,6 +56,20 @@ function tl_fmt_ledger(array $e): array {
 function tl_fmt_credit_request(array $r, ?array $requester = null): array {
     $out = [
         'id' => $r['id'], 'user_id' => $r['user_id'], 'amount' => (int)$r['amount'],
+        // 1 USDT = 1 credit; rows predating the purchase columns fall back
+        // to the credit amount. Screenshot filename/path are NEVER exposed:
+        // only has_screenshot, served via the admin-only endpoint.
+        'usdt_amount' => isset($r['usdt_amount']) && $r['usdt_amount'] !== null
+            ? (float)$r['usdt_amount'] : (float)(int)$r['amount'],
+        'tx_hash' => $r['tx_hash'] ?? null,
+        // Snapshot of the payment destination shown when the request was
+        // submitted (settings may change later; review uses the snapshot).
+        'wallet_address_shown' => $r['wallet_address_shown'] ?? null,
+        'payment_network' => $r['payment_network'] ?? null,
+        // True when another request carries the same tx_hash (legacy rows
+        // predating the duplicate block); computed by the admin listing.
+        'tx_hash_duplicate' => isset($r['tx_dup_count']) ? (int)$r['tx_dup_count'] > 1 : false,
+        'has_screenshot' => !empty($r['screenshot_file']),
         'reason' => $r['reason'], 'status' => $r['status'],
         'reviewed_by' => $r['reviewed_by'], 'review_note' => $r['review_note'],
         'created_at' => tl_iso((int)$r['created_at']),
@@ -147,9 +161,47 @@ function tl_fmt_settings(array $s): array {
             'credit_requests_enabled' => (bool)($s['feature_flags']['credit_requests_enabled'] ?? true),
             'registrations_open' => (bool)($s['feature_flags']['registrations_open'] ?? true),
         ],
+        // Credit-purchase destination shown to users by the software.
+        // Admin-configured only, empty until set — never hardcoded.
+        // Exposed in public config on purpose: users must see where to pay.
+        'payment_wallet_address' => (string)($s['payment_wallet_address'] ?? ''),
+        'payment_wallet_network' => (string)($s['payment_wallet_network'] ?? ''),
         'version' => (string)($s['version'] ?? TL_VERSION),
         'updated_at' => tl_iso((int)($s['updated_at'] ?? tl_now())),
     ];
+}
+/** Validate + normalize the credit-purchase wallet settings.
+    @return array{0:string,1:string} [address, network] (both '' = unset) */
+function tl_validate_payment_wallet(string $address, string $network): array {
+    $address = trim($address);
+    $network = strtoupper(trim($network));
+    if (strlen($address) > 128) throw errBad('payment wallet address is too long');
+    if ($address !== '' && !preg_match('/^[A-Za-z0-9]+$/', $address)) {
+        throw errBad('payment wallet address must contain only letters and numbers (no spaces)');
+    }
+    if ($network !== '' && !in_array($network, ['TRC20', 'ERC20', 'BEP20'], true)) {
+        throw errBad('payment wallet network must be TRC20, ERC20 or BEP20');
+    }
+    return [$address, $network];
+}
+/** Validate a user-supplied payment tx hash for the configured network and
+    normalize it (lowercase; 0x-prefixed on ERC20/BEP20) so duplicate checks
+    and explorer links are canonical. Format only — existence/value on-chain
+    is verified by the admin in their wallet before approving. */
+function tl_normalize_tx_hash(string $network, string $txHash): string {
+    $txHash = trim($txHash);
+    if ($txHash === '') throw errBad('tx_hash is required');
+    if ($network === 'TRC20') {
+        if (!preg_match('/^[0-9a-fA-F]{64}$/', $txHash)) {
+            throw errBad('tx_hash must be a 64-character hex TRON transaction hash');
+        }
+        return strtolower($txHash);
+    }
+    // ERC20 / BEP20
+    if (!preg_match('/^(?:0x)?[0-9a-fA-F]{64}$/', $txHash)) {
+        throw errBad("tx_hash must be a 0x-prefixed 64-character hex $network transaction hash");
+    }
+    return '0x' . strtolower(substr($txHash, -64));
 }
 /** F step log, same content as services/api/src/simulator.rs. */
 function tl_F_steps(array $product): array {
@@ -221,6 +273,8 @@ function tl_seed_settings(): array {
             'crypto_payments_enabled' => true, 'credit_requests_enabled' => true,
             'registrations_open' => true,
         ],
+        'payment_wallet_address' => '',
+        'payment_wallet_network' => '',
         'version' => TL_VERSION,
         'updated_at' => tl_now(),
     ];

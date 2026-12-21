@@ -23,7 +23,7 @@ sed -i 's#RewriteBase /#RewriteBase /admin/#' "$OUT/admin/.htaccess"
 
 # PHP backend (no tests, no local config/lock, no sqlite test db)
 rsync -a --exclude tests --exclude config.php --exclude install.lock \
-  --exclude '*.sqlite' --exclude '*.sqlite-*' php-api/ "$OUT/api/"
+  --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude private_uploads php-api/ "$OUT/api/"
 
 # Root .htaccess: landing at /, never rewrite /api or /admin.
 cat > "$OUT/.htaccess" <<'HT'

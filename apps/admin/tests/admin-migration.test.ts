@@ -116,7 +116,8 @@ test("every existing admin API integration remains wired", () => {
     "api.adminUpdateUser(user.id, body)",
     "api.adminAdjustCredits(selected.id, amount, adjustReason.trim(), newIdempotencyKey())",
     "api.adminCreditRequests({ status: status || undefined, page, page_size: 15 })",
-    "api.adminReviewCreditRequest(id, approve, notes[id] ?? \"\")",
+    "api.adminReviewCreditRequest(request.id, approve, note)",
+    "api.adminCreditRequestScreenshot(id)",
     "api.adminInvoices({ status: (status || undefined) as never, page, page_size: 15 })",
     "api.adminReviewInvoice(id, action, \"Reviewed in admin console\")",
     "api.adminAnnouncements()", "api.adminUpdateAnnouncement(editing.id",
@@ -135,6 +136,18 @@ test("payment review cannot manually approve or fabricate verification", () => {
   assert.doesNotMatch(pages, /adminReviewInvoice\([^)]*approve/);
   assert.match(pages, /Access is granted solely by independently verified payment webhooks/);
   assert.match(pages, /there is no approve button, by design/);
+});
+
+test("credit purchase review shows evidence and warns before approving", () => {
+  assert.match(pages, /Verify payment received in your wallet before approving/);
+  assert.match(pages, /screenshots can be faked/);
+  assert.match(pages, /Duplicate tx hash/);
+  assert.match(pages, /Keep pending/);
+  assert.match(pages, /tronscan\.org\/#\/transaction/);
+  assert.match(pages, /etherscan\.io\/tx/);
+  assert.match(pages, /bscscan\.com\/tx/);
+  assert.match(pages, /payment_wallet_address/);
+  assert.match(pages, /payment_wallet_network/);
 });
 
 test("credit and safety copy remains explicit", () => {

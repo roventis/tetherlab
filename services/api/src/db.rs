@@ -118,11 +118,15 @@ const MIGRATION_2: &str = include_str!("../migrations/0002_coordination_and_paym
 
 pub const MIGRATION_3: &str = include_str!("../migrations/0003_append_only_payment_events.sql");
 
+const MIGRATION_5: &str = include_str!("../migrations/0005_credit_purchase.sql");
+
 fn migrations() -> Vec<(i64, &'static str, &'static str)> {
     vec![
         (1, "initial_relational_schema", MIGRATION_1),
         (2, "coordination_and_payment_events", MIGRATION_2),
         (3, "append_only_payment_events", MIGRATION_3),
+        // 0004_external_identities.sql is present but not yet wired in.
+        (5, "credit_purchase", MIGRATION_5),
     ]
 }
 
@@ -743,19 +747,25 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
         }
     }
     {
-        let mut stmt = conn.prepare("SELECT id,user_id,amount,reason,status,reviewed_by,review_note,created_at,reviewed_at FROM credit_requests ORDER BY rowid").map_err(e)?;
+        let mut stmt = conn.prepare("SELECT id,user_id,amount,usdt_amount,tx_hash,wallet_address_shown,payment_network,screenshot_file,screenshot_mime,reason,status,reviewed_by,review_note,created_at,reviewed_at FROM credit_requests ORDER BY rowid").map_err(e)?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<f64>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
-                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(7)?,
                     row.get::<_, Option<String>>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                    row.get::<_, String>(13)?,
+                    row.get::<_, Option<String>>(14)?,
                 ))
             })
             .map_err(e)?;
@@ -765,12 +775,18 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                 id: r.0,
                 user_id: r.1,
                 amount: r.2,
-                reason: r.3,
-                status: r.4,
-                reviewed_by: r.5,
-                review_note: r.6,
-                created_at: parse_ts(&r.7)?,
-                reviewed_at: parse_ts_opt(r.8)?,
+                usdt_amount: r.3,
+                tx_hash: r.4,
+                wallet_address_shown: r.5,
+                payment_network: r.6,
+                screenshot_file: r.7,
+                screenshot_mime: r.8,
+                reason: r.9,
+                status: r.10,
+                reviewed_by: r.11,
+                review_note: r.12,
+                created_at: parse_ts(&r.13)?,
+                reviewed_at: parse_ts_opt(r.14)?,
             });
         }
     }
@@ -1030,9 +1046,9 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
     }
     {
         #[allow(clippy::type_complexity)]
-        let settings: Option<(String,i64,String,String,i64,i64,i64,i64,i64,String,String)> = conn
-            .query_row("SELECT app_name,maintenance_mode,maintenance_message,announcement_banner,simulator_enabled,testnet_mode_visible,crypto_payments_enabled,credit_requests_enabled,registrations_open,version,updated_at FROM system_settings WHERE id=1", [], |row| {
-                Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?))
+        let settings: Option<(String,i64,String,String,i64,i64,i64,i64,i64,String,String,String,String)> = conn
+            .query_row("SELECT app_name,maintenance_mode,maintenance_message,announcement_banner,simulator_enabled,testnet_mode_visible,crypto_payments_enabled,credit_requests_enabled,registrations_open,version,updated_at,payment_wallet_address,payment_wallet_network FROM system_settings WHERE id=1", [], |row| {
+                Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?,row.get(12)?))
             })
             .optional()
             .map_err(e)?;
@@ -1049,6 +1065,8 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                     credit_requests_enabled: bool_col(s.7),
                     registrations_open: bool_col(s.8),
                 },
+                payment_wallet_address: s.11,
+                payment_wallet_network: s.12,
                 version: s.9,
                 updated_at: parse_ts(&s.10)?,
             });
@@ -1362,8 +1380,8 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         |r| r.id.clone(),
         false,
         |conn, r| {
-            conn.execute("INSERT INTO credit_requests(id,user_id,amount,reason,status,reviewed_by,review_note,created_at,reviewed_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET user_id=?2,amount=?3,reason=?4,status=?5,reviewed_by=?6,review_note=?7,created_at=?8,reviewed_at=?9",
-            params![r.id,r.user_id,r.amount,r.reason,r.status,r.reviewed_by,r.review_note,ts(r.created_at),ts_opt(r.reviewed_at)]).map_err(e)?;
+            conn.execute("INSERT INTO credit_requests(id,user_id,amount,usdt_amount,tx_hash,wallet_address_shown,payment_network,screenshot_file,screenshot_mime,reason,status,reviewed_by,review_note,created_at,reviewed_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) ON CONFLICT(id) DO UPDATE SET user_id=?2,amount=?3,usdt_amount=?4,tx_hash=?5,wallet_address_shown=?6,payment_network=?7,screenshot_file=?8,screenshot_mime=?9,reason=?10,status=?11,reviewed_by=?12,review_note=?13,created_at=?14,reviewed_at=?15",
+            params![r.id,r.user_id,r.amount,r.usdt_amount,r.tx_hash,r.wallet_address_shown,r.payment_network,r.screenshot_file,r.screenshot_mime,r.reason,r.status,r.reviewed_by,r.review_note,ts(r.created_at),ts_opt(r.reviewed_at)]).map_err(e)?;
             Ok(())
         },
         |conn, r| {
@@ -1496,8 +1514,8 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
     match (&before.settings, &after.settings) {
         (Some(old), Some(new)) if value_of(old) == value_of(new) => {}
         (_, Some(s)) => {
-            conn.execute("INSERT INTO system_settings(id,app_name,maintenance_mode,maintenance_message,announcement_banner,simulator_enabled,testnet_mode_visible,crypto_payments_enabled,credit_requests_enabled,registrations_open,version,updated_at) VALUES (1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET app_name=?1,maintenance_mode=?2,maintenance_message=?3,announcement_banner=?4,simulator_enabled=?5,testnet_mode_visible=?6,crypto_payments_enabled=?7,credit_requests_enabled=?8,registrations_open=?9,version=?10,updated_at=?11",
-                params![s.app_name,s.maintenance_mode as i64,s.maintenance_message,s.announcement_banner,s.feature_flags.simulator_enabled as i64,s.feature_flags.testnet_mode_visible as i64,s.feature_flags.crypto_payments_enabled as i64,s.feature_flags.credit_requests_enabled as i64,s.feature_flags.registrations_open as i64,s.version,ts(s.updated_at)]).map_err(e)?;
+            conn.execute("INSERT INTO system_settings(id,app_name,maintenance_mode,maintenance_message,announcement_banner,simulator_enabled,testnet_mode_visible,crypto_payments_enabled,credit_requests_enabled,registrations_open,version,updated_at,payment_wallet_address,payment_wallet_network) VALUES (1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) ON CONFLICT(id) DO UPDATE SET app_name=?1,maintenance_mode=?2,maintenance_message=?3,announcement_banner=?4,simulator_enabled=?5,testnet_mode_visible=?6,crypto_payments_enabled=?7,credit_requests_enabled=?8,registrations_open=?9,version=?10,updated_at=?11,payment_wallet_address=?12,payment_wallet_network=?13",
+                params![s.app_name,s.maintenance_mode as i64,s.maintenance_message,s.announcement_banner,s.feature_flags.simulator_enabled as i64,s.feature_flags.testnet_mode_visible as i64,s.feature_flags.crypto_payments_enabled as i64,s.feature_flags.credit_requests_enabled as i64,s.feature_flags.registrations_open as i64,s.version,ts(s.updated_at),s.payment_wallet_address,s.payment_wallet_network]).map_err(e)?;
         }
         (Some(_), None) => {
             conn.execute("DELETE FROM system_settings WHERE id=1", [])
@@ -1729,7 +1747,8 @@ mod tests {
         let path = temp_db("migrate");
         let db = Database::open(&path).unwrap();
         let status = db.migration_status().unwrap();
-        assert_eq!(status.len(), 3);
+        assert_eq!(status.len(), 4);
+        assert_eq!(status[3].0, 5);
         assert_eq!(status[0].0, 1);
         assert_eq!(status[1].0, 2);
         // Repeated migrate is a no-op.
@@ -1757,6 +1776,76 @@ mod tests {
         }
         drop(db2);
         assert!(Database::open(&path2).is_err());
+    }
+
+    #[test]
+    fn credit_purchase_columns_and_wallet_settings_roundtrip() {
+        let path = temp_db("credit-purchase");
+        let store = crate::store::Store::load(path.clone());
+        store
+            .transact_persist(|db: &mut Db| -> Result<(), String> {
+                crate::seed::seed_catalogue(db);
+                let settings = db.settings.as_mut().unwrap();
+                assert_eq!(settings.payment_wallet_address, "");
+                assert_eq!(settings.payment_wallet_network, "");
+                settings.payment_wallet_address = "TTestWallet123".into();
+                settings.payment_wallet_network = "TRC20".into();
+                db.users.push(UserRecord {
+                    id: "u1".into(),
+                    email: "a@example.com".into(),
+                    full_name: "A".into(),
+                    role: Role::User,
+                    status: "active".into(),
+                    email_verified: false,
+                    auth_provider: "local".into(),
+                    password_hash: None,
+                    firebase_subject: None,
+                    auth_version: 0,
+                    subscription_tier: "free".into(),
+                    subscription_expires_at: None,
+                    is_demonstration_account: false,
+                    created_at: now(),
+                    last_login_at: None,
+                });
+                db.credit_requests.push(CreditRequest {
+                    id: "cr1".into(),
+                    user_id: "u1".into(),
+                    amount: 10,
+                    usdt_amount: Some(10.0),
+                    tx_hash: Some("a".repeat(64)),
+                    wallet_address_shown: Some("TTestWallet123".into()),
+                    payment_network: Some("TRC20".into()),
+                    screenshot_file: Some("0123456789abcdef0123456789abcdef.png".into()),
+                    screenshot_mime: Some("image/png".into()),
+                    reason: "purchase".into(),
+                    status: "pending".into(),
+                    reviewed_by: None,
+                    review_note: None,
+                    created_at: now(),
+                    reviewed_at: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        let reopened = crate::store::Store::load(path);
+        let db = reopened.read_db();
+        let settings = db.settings.as_ref().unwrap();
+        assert_eq!(settings.payment_wallet_address, "TTestWallet123");
+        assert_eq!(settings.payment_wallet_network, "TRC20");
+        let request = &db.credit_requests[0];
+        assert_eq!(request.usdt_amount, Some(10.0));
+        assert_eq!(request.tx_hash.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(
+            request.wallet_address_shown.as_deref(),
+            Some("TTestWallet123")
+        );
+        assert_eq!(request.payment_network.as_deref(), Some("TRC20"));
+        assert_eq!(
+            request.screenshot_file.as_deref(),
+            Some("0123456789abcdef0123456789abcdef.png")
+        );
+        assert_eq!(request.screenshot_mime.as_deref(), Some("image/png"));
     }
 
     #[test]

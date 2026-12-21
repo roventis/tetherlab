@@ -202,17 +202,65 @@ pub struct LedgerEntry {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Credit purchase request (1 USDT = 1 credit). `screenshot_file` /
+/// `screenshot_mime` are server-side storage details: the manual Serialize
+/// impl below never emits them, only `has_screenshot`. Screenshots are
+/// served solely by the admin-authenticated endpoint.
+#[derive(Clone, Debug, Deserialize)]
 pub struct CreditRequest {
     pub id: String,
     pub user_id: String,
     pub amount: i64,
+    /// USDT the user was asked to pay; equals `amount`. None on rows
+    /// predating credit purchases (serialized as `amount`).
+    #[serde(default)]
+    pub usdt_amount: Option<f64>,
+    /// User-supplied payment transaction hash (normalized). Evidence only;
+    /// credits require admin approval after verifying payment.
+    #[serde(default)]
+    pub tx_hash: Option<String>,
+    /// Snapshot of the payment destination shown at submission time.
+    #[serde(default)]
+    pub wallet_address_shown: Option<String>,
+    #[serde(default)]
+    pub payment_network: Option<String>,
+    #[serde(default)]
+    pub screenshot_file: Option<String>,
+    #[serde(default)]
+    pub screenshot_mime: Option<String>,
     pub reason: String,
     pub status: String, // pending | approved | rejected
     pub reviewed_by: Option<String>,
     pub review_note: Option<String>,
     pub created_at: DateTime<Utc>,
     pub reviewed_at: Option<DateTime<Utc>>,
+}
+
+impl Serialize for CreditRequest {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("CreditRequest", 15)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("user_id", &self.user_id)?;
+        out.serialize_field("amount", &self.amount)?;
+        out.serialize_field(
+            "usdt_amount",
+            &self.usdt_amount.unwrap_or(self.amount as f64),
+        )?;
+        out.serialize_field("tx_hash", &self.tx_hash)?;
+        out.serialize_field("wallet_address_shown", &self.wallet_address_shown)?;
+        out.serialize_field("payment_network", &self.payment_network)?;
+        out.serialize_field("has_screenshot", &self.screenshot_file.is_some())?;
+        // Admin listing overwrites this when legacy duplicate hashes exist.
+        out.serialize_field("tx_hash_duplicate", &false)?;
+        out.serialize_field("reason", &self.reason)?;
+        out.serialize_field("status", &self.status)?;
+        out.serialize_field("reviewed_by", &self.reviewed_by)?;
+        out.serialize_field("review_note", &self.review_note)?;
+        out.serialize_field("created_at", &self.created_at)?;
+        out.serialize_field("reviewed_at", &self.reviewed_at)?;
+        out.end()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -329,6 +377,12 @@ pub struct SystemSettings {
     pub maintenance_message: String,
     pub announcement_banner: String,
     pub feature_flags: FeatureFlags,
+    /// Credit-purchase destination shown to users (public config).
+    /// Admin-configured only, empty until set — never hardcoded.
+    #[serde(default)]
+    pub payment_wallet_address: String,
+    #[serde(default)]
+    pub payment_wallet_network: String,
     pub version: String,
     pub updated_at: DateTime<Utc>,
 }
@@ -454,5 +508,40 @@ mod tests {
         assert!(back.firebase_subject.is_none());
         assert_eq!(back.auth_version, 0);
         assert_eq!(back.email, "a@example.com");
+    }
+
+    #[test]
+    fn credit_request_serialization_hides_screenshot_storage() {
+        let request = CreditRequest {
+            id: "cr1".into(),
+            user_id: "u1".into(),
+            amount: 10,
+            usdt_amount: None,
+            tx_hash: Some("a".repeat(64)),
+            wallet_address_shown: Some("TTestWallet123".into()),
+            payment_network: Some("TRC20".into()),
+            screenshot_file: Some("0123456789abcdef0123456789abcdef.png".into()),
+            screenshot_mime: Some("image/png".into()),
+            reason: "purchase".into(),
+            status: "pending".into(),
+            reviewed_by: None,
+            review_note: None,
+            created_at: now(),
+            reviewed_at: None,
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(!json.contains("screenshot_file"));
+        assert!(!json.contains("screenshot_mime"));
+        assert!(!json.contains("0123456789abcdef"));
+        assert!(json.contains("\"has_screenshot\":true"));
+        // usdt_amount falls back to amount on pre-purchase rows.
+        assert!(json.contains("\"usdt_amount\":10.0"));
+        // Old stored JSON without purchase fields still loads.
+        let old = r#"{"id":"cr0","user_id":"u1","amount":5,"reason":"old",
+            "status":"pending","reviewed_by":null,"review_note":null,
+            "created_at":"2026-01-01T00:00:00Z","reviewed_at":null}"#;
+        let back: CreditRequest = serde_json::from_str(old).unwrap();
+        assert!(back.tx_hash.is_none());
+        assert!(back.screenshot_file.is_none());
     }
 }

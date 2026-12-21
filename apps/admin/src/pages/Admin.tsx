@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  ArrowDown, ArrowUp, Coins, CreditCard, Megaphone, Package, Plus, Search,
-  Settings2, ShieldCheck, Trash2, Users,
+  ArrowDown, ArrowUp, Coins, Copy, CreditCard, ExternalLink, Eye, Megaphone,
+  Package, Plus, Search, Settings2, ShieldCheck, Trash2, Users,
 } from "lucide-react";
 import {
   Badge, Button, Card, CardHeader, ConfirmDialog, DataTable, Drawer,
@@ -11,7 +11,7 @@ import {
 import {
   auditTargetLabel, formatDate, formatDemoCredits, formatNumber,
   formatSimulatedUsdt, verificationLabel,
-  newIdempotencyKey, type Announcement, type Product, type User,
+  newIdempotencyKey, type Announcement, type CreditRequest, type Product, type User,
 } from "@tetherlab/shared";
 import { errorMessage, useAdmin, useAsync } from "../lib/core";
 
@@ -691,31 +691,111 @@ export function AdminUsers() {
 
 /* ---------------- Credits ---------------- */
 
+const PAYMENT_WARNING =
+  "Verify payment received in your wallet before approving — screenshots can be faked";
+
+/** Block-explorer transaction URL for the request's payment network. */
+function explorerTxUrl(network: string | null, txHash: string | null): string | null {
+  if (!network || !txHash) return null;
+  switch (network.toUpperCase()) {
+    case "TRC20": return `https://tronscan.org/#/transaction/${txHash}`;
+    case "ERC20": return `https://etherscan.io/tx/${txHash}`;
+    case "BEP20": return `https://bscscan.com/tx/${txHash}`;
+    default: return null;
+  }
+}
+
+function formatUsdtAmount(n: number): string {
+  return `${Number.isInteger(n) ? n : n.toFixed(2)} USDT`;
+}
+
+/**
+ * Payment screenshot fetched as an authenticated blob (no public URL).
+ * The server sends the full image; CSS sizes it as thumbnail or full view.
+ */
+function ScreenshotImage({ id, className, alt }: { id: string; className: string; alt: string }) {
+  const { api } = useAdmin();
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    let objectUrl: string | null = null;
+    api.adminCreditRequestScreenshot(id)
+      .then((blob) => {
+        if (!live) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => { if (live) setFailed(true); });
+    return () => {
+      live = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [api, id]);
+  if (failed) {
+    return (
+      <span className={`flex items-center justify-center rounded-md border border-border bg-surface text-[11px] text-text-secondary ${className}`}>
+        Unavailable
+      </span>
+    );
+  }
+  if (!url) return <Skeleton className={className} />;
+  return <img src={url} alt={alt} className={`${className} rounded-md border border-border object-contain`} />;
+}
+
 export function AdminCredits() {
   const { api, refreshTick, refresh } = useAdmin();
   const toast = useToast();
   const [status, setStatus] = useState("pending");
   const [page, setPage] = useState(1);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<CreditRequest | null>(null);
+  const [confirmApprove, setConfirmApprove] = useState<CreditRequest | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const { data, error, loading, reload } = useAsync(
     () => api.adminCreditRequests({ status: status || undefined, page, page_size: 15 }),
     [status, page, refreshTick],
   );
 
-  async function review(id: string, approve: boolean) {
+  async function review(request: CreditRequest, approve: boolean) {
+    const note = (notes[request.id] ?? "").trim();
+    if (!approve && !note) {
+      toast("error", "Reject reason required", "Enter a reason before rejecting; the user sees it.");
+      return;
+    }
+    setBusyId(request.id);
     try {
-      await api.adminReviewCreditRequest(id, approve, notes[id] ?? "");
+      await api.adminReviewCreditRequest(request.id, approve, note);
       toast("success", approve ? "Request approved" : "Request rejected",
         "The user was notified; the ledger and audit log were updated.");
+      setSelected(null);
+      setConfirmApprove(null);
       refresh();
     } catch (e) {
       toast("error", "Review failed", errorMessage(e));
+    } finally {
+      setBusyId(null);
     }
   }
 
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("success", `${label} copied`);
+    } catch {
+      toast("error", "Copy failed", "Select and copy it manually.");
+    }
+  }
+
+  const detail = selected;
+  const detailExplorer = detail ? explorerTxUrl(detail.payment_network, detail.tx_hash) : null;
+
   return (
     <div className="space-y-5">
-      <PageTitle title="Credit requests" sub="Approve or reject fictional credit requests. Approval writes an immutable ledger entry." />
+      <PageTitle title="Credit requests" sub="Credit purchases at 1 USDT = 1 credit. Approval writes an immutable ledger entry and grants the credits." />
+      <p className="rounded-md border border-warning/50 bg-surface px-4 py-3 text-sm font-medium text-warning">
+        {PAYMENT_WARNING}
+      </p>
       <Select className="mt-0 w-48" aria-label="Filter credit requests by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
         <option value="">All statuses</option>
         <option value="pending">Pending</option>
@@ -743,39 +823,208 @@ export function AdminCredits() {
                     <span className="font-mono text-[11px] break-all" title={r.user_id}>{r.user_id.slice(0, 13)}…</span>
                   );
                 } },
-                { key: "amount", header: "Amount", render: (r) => <span className="font-mono">{formatDemoCredits(r.amount)}</span> },
-                { key: "reason", header: "Reason", render: (r) => <span className="text-text-secondary">{r.reason}</span> },
+                { key: "amount", header: "Credits / USDT", render: (r) => (
+                  <span className="font-mono">
+                    {formatDemoCredits(r.amount)}
+                    <span className="block text-xs text-text-secondary">{formatUsdtAmount(r.usdt_amount)}</span>
+                  </span>
+                ) },
+                { key: "payment", header: "Payment", render: (r) => (
+                  <span className="space-y-1">
+                    {r.payment_network && <Badge tone="neutral">{r.payment_network}</Badge>}
+                    {r.tx_hash ? (
+                      <span className="flex items-center gap-1 font-mono text-[11px]" title={r.tx_hash}>
+                        {r.tx_hash.slice(0, 10)}…{r.tx_hash.slice(-6)}
+                        <button type="button" aria-label="Copy transaction hash" className="text-text-secondary hover:text-text-primary"
+                          onClick={() => void copyText(r.tx_hash ?? "", "Transaction hash")}>
+                          <Copy size={12} />
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="block text-xs text-text-secondary">No tx hash</span>
+                    )}
+                    {r.tx_hash_duplicate && <Badge tone="danger">Duplicate tx hash</Badge>}
+                  </span>
+                ) },
+                { key: "screenshot", header: "Screenshot", render: (r) =>
+                  r.has_screenshot ? (
+                    <button type="button" aria-label="View payment screenshot" onClick={() => setSelected(r)}>
+                      <ScreenshotImage id={r.id} alt="Payment screenshot" className="h-14 w-20" />
+                    </button>
+                  ) : (
+                    <span className="text-xs text-text-secondary">None</span>
+                  ) },
                 { key: "status", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
                 { key: "date", header: "Date", render: (r) => <span className="text-text-secondary">{formatDate(r.created_at)}</span> },
-                { key: "review", header: "Review", render: (r) =>
-                  r.status === "pending" ? (
-                    <span className="flex items-center gap-1.5">
-                      <Input
-                        className="mt-0 w-36 py-1.5"
-                        type="text"
-                        aria-label={`Review note for request ${r.id.slice(0, 8)}`}
-                        placeholder="Review note"
-                        value={notes[r.id] ?? ""}
-                        onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
-                      />
-                      <Button variant="primary" className="px-2.5 py-1.5 text-xs" aria-label={`Approve credit request ${r.id.slice(0, 8)}`}
-                        onClick={() => void review(r.id, true)}>Approve</Button>
-                      <Button variant="danger" className="px-2.5 py-1.5 text-xs" aria-label={`Reject credit request ${r.id.slice(0, 8)}`}
-                        onClick={() => void review(r.id, false)}>Reject</Button>
-                    </span>
-                  ) : (
-                    <span className="text-text-secondary">{r.review_note ?? "—"}</span>
-                  ) },
+                { key: "review", header: "Review", render: (r) => (
+                  <span className="flex items-center gap-1.5">
+                    <Button className="px-2.5 py-1.5 text-xs" aria-label={`View credit request ${r.id.slice(0, 8)}`}
+                      onClick={() => setSelected(r)}>
+                      <Eye size={13} /> View
+                    </Button>
+                    {r.status === "pending" ? (
+                      <>
+                        <Button variant="primary" className="px-2.5 py-1.5 text-xs" disabled={busyId === r.id}
+                          aria-label={`Approve credit request ${r.id.slice(0, 8)}`}
+                          onClick={() => setConfirmApprove(r)}>Approve</Button>
+                        <Button variant="danger" className="px-2.5 py-1.5 text-xs" disabled={busyId === r.id}
+                          aria-label={`Reject credit request ${r.id.slice(0, 8)}`}
+                          onClick={() => setSelected(r)}>Reject</Button>
+                      </>
+                    ) : (
+                      <span className="text-text-secondary">{r.review_note ?? "—"}</span>
+                    )}
+                  </span>
+                ) },
               ]}
               rows={data?.items ?? []}
               rowKey={(r) => r.id}
               emptyTitle="No requests"
-              emptyBody="Credit requests from users will appear here."
+              emptyBody="Credit purchase requests from users will appear here."
             />
             {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
           </>
         )}
       </Card>
+
+      {detail && (
+        <Drawer
+          title="Credit request"
+          subtitle={`${formatDemoCredits(detail.amount)} · ${formatUsdtAmount(detail.usdt_amount)}`}
+          onClose={() => setSelected(null)}
+        >
+          <div className="space-y-4">
+            <p className="rounded-md border border-warning/50 bg-surface px-3 py-2 text-[13px] font-medium text-warning">
+              {PAYMENT_WARNING}
+            </p>
+            {detail.tx_hash_duplicate && (
+              <p className="rounded-md border border-error/50 bg-surface px-3 py-2 text-[13px] font-medium text-error">
+                Duplicate transaction hash: another request carries the same hash. Do not approve both.
+              </p>
+            )}
+            <dl className="space-y-2 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">User</dt>
+                <dd className="text-right font-medium">
+                  {detail.requester_name ?? detail.user_name ?? "—"}
+                  {(detail.requester_email ?? detail.user_email) && (
+                    <span className="block text-xs font-normal text-text-secondary">
+                      {detail.requester_email ?? detail.user_email}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Credits</dt>
+                <dd className="font-mono">{formatDemoCredits(detail.amount)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">USDT amount</dt>
+                <dd className="font-mono">{formatUsdtAmount(detail.usdt_amount)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Network</dt>
+                <dd>{detail.payment_network ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-text-secondary">Wallet shown to user</dt>
+                <dd className="mt-1 flex items-start gap-1.5 font-mono text-[12px] break-all">
+                  <span className="min-w-0">{detail.wallet_address_shown ?? "—"}</span>
+                  {detail.wallet_address_shown && (
+                    <button type="button" aria-label="Copy wallet address" className="shrink-0 text-text-secondary hover:text-text-primary"
+                      onClick={() => void copyText(detail.wallet_address_shown ?? "", "Wallet address")}>
+                      <Copy size={13} />
+                    </button>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-text-secondary">Transaction hash</dt>
+                <dd className="mt-1 flex items-start gap-1.5 font-mono text-[12px] break-all">
+                  <span className="min-w-0">{detail.tx_hash ?? "—"}</span>
+                  {detail.tx_hash && (
+                    <button type="button" aria-label="Copy transaction hash" className="shrink-0 text-text-secondary hover:text-text-primary"
+                      onClick={() => void copyText(detail.tx_hash ?? "", "Transaction hash")}>
+                      <Copy size={13} />
+                    </button>
+                  )}
+                </dd>
+                {detailExplorer && (
+                  <a href={detailExplorer} target="_blank" rel="noreferrer"
+                    className="mt-1.5 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
+                    View on explorer <ExternalLink size={13} />
+                  </a>
+                )}
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Submitted</dt>
+                <dd>{formatDate(detail.created_at)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-text-secondary">Status</dt>
+                <dd><StatusBadge status={detail.status} /></dd>
+              </div>
+              {detail.reason && (
+                <div>
+                  <dt className="text-text-secondary">Reason</dt>
+                  <dd className="mt-1">{detail.reason}</dd>
+                </div>
+              )}
+              {detail.status !== "pending" && detail.review_note && (
+                <div>
+                  <dt className="text-text-secondary">Review note</dt>
+                  <dd className="mt-1">{detail.review_note}</dd>
+                </div>
+              )}
+            </dl>
+
+            <div>
+              <p className="mb-2 text-sm font-medium">Payment screenshot</p>
+              {detail.has_screenshot ? (
+                <ScreenshotImage id={detail.id} alt="Payment screenshot full view" className="max-h-[420px] w-full" />
+              ) : (
+                <p className="text-sm text-text-secondary">No screenshot attached.</p>
+              )}
+            </div>
+
+            {detail.status === "pending" && (
+              <div className="space-y-3 border-t border-border pt-4">
+                <Field label="Review note" hint="Required when rejecting; the user sees the reason.">
+                  <Input
+                    type="text"
+                    aria-label="Review note"
+                    placeholder="e.g. Payment not received"
+                    value={notes[detail.id] ?? ""}
+                    onChange={(e) => setNotes({ ...notes, [detail.id]: e.target.value })}
+                  />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" loading={busyId === detail.id}
+                    onClick={() => setConfirmApprove(detail)}>
+                    Approve
+                  </Button>
+                  <Button variant="danger" loading={busyId === detail.id}
+                    onClick={() => void review(detail, false)}>
+                    Reject
+                  </Button>
+                  <Button onClick={() => setSelected(null)}>Keep pending</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </Drawer>
+      )}
+
+      {confirmApprove && (
+        <ConfirmDialog
+          title="Approve credit request?"
+          body={`${PAYMENT_WARNING}. Approving grants ${formatDemoCredits(confirmApprove.amount)} for ${formatUsdtAmount(confirmApprove.usdt_amount)}${confirmApprove.payment_network ? ` on ${confirmApprove.payment_network}` : ""}.`}
+          confirmLabel="Approve and grant credits"
+          loading={busyId === confirmApprove.id}
+          onConfirm={() => void review(confirmApprove, true)}
+          onClose={() => setConfirmApprove(null)}
+        />
+      )}
     </div>
   );
 }
@@ -979,13 +1228,21 @@ export function AdminSystem() {
   const [draft, setDraft] = useState<{
     app_name: string; maintenance_message: string; announcement_banner: string;
   } | null>(null);
+  const [walletDraft, setWalletDraft] = useState<{
+    payment_wallet_address: string; payment_wallet_network: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [walletBusy, setWalletBusy] = useState(false);
 
   const current = settings.data?.settings;
   const form = draft ?? {
     app_name: current?.app_name ?? "",
     maintenance_message: current?.maintenance_message ?? "",
     announcement_banner: current?.announcement_banner ?? "",
+  };
+  const walletForm = walletDraft ?? {
+    payment_wallet_address: current?.payment_wallet_address ?? "",
+    payment_wallet_network: current?.payment_wallet_network ?? "",
   };
 
   async function saveSettings() {
@@ -999,6 +1256,26 @@ export function AdminSystem() {
       toast("error", "Save failed", errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveWallet() {
+    setWalletBusy(true);
+    try {
+      await api.adminUpdateSettings({
+        payment_wallet_address: walletForm.payment_wallet_address.trim(),
+        payment_wallet_network: walletForm.payment_wallet_network,
+      });
+      toast("success", "Payment wallet saved",
+        walletForm.payment_wallet_address.trim()
+          ? "Users now see this address when buying credits."
+          : "Credit purchases are unavailable until a wallet is set.");
+      setWalletDraft(null);
+      refresh();
+    } catch (e) {
+      toast("error", "Save failed", errorMessage(e));
+    } finally {
+      setWalletBusy(false);
     }
   }
 
@@ -1032,6 +1309,7 @@ export function AdminSystem() {
       <PageTitle title="System configuration" sub="Remote control of the desktop application — no new release required." />
       {!isSuperAdmin && <SuperAdminNote />}
       <div className="grid gap-5 xl:grid-cols-2">
+        <div className="space-y-5">
         <Card>
           <CardHeader title="Application" subtitle={`Version ${current.version} · updated ${formatDate(current.updated_at)}`} />
           <div className="space-y-4 px-5 py-4">
@@ -1063,6 +1341,46 @@ export function AdminSystem() {
             </Button>
           </div>
         </Card>
+
+          <Card>
+            <CardHeader
+              title="Credit purchase wallet"
+              subtitle="1 USDT = 1 credit. Users pay this address, then submit the tx hash and a screenshot for your approval."
+            />
+            <div className="space-y-4 px-5 py-4">
+              <Field
+                label="Payment wallet address"
+                hint="Shown to users in the software. Empty disables credit purchases. Double-check the address and network — payments to a wrong address cannot be recovered."
+              >
+                <Input
+                  type="text"
+                  aria-label="Payment wallet address"
+                  placeholder="e.g. T… (TRC20) or 0x… (ERC20/BEP20)"
+                  className="font-mono text-[13px]"
+                  value={walletForm.payment_wallet_address}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) => setWalletDraft({ ...walletForm, payment_wallet_address: e.target.value })}
+                />
+              </Field>
+              <Field label="Network">
+                <Select
+                  aria-label="Payment wallet network"
+                  value={walletForm.payment_wallet_network}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) => setWalletDraft({ ...walletForm, payment_wallet_network: e.target.value })}
+                >
+                  <option value="">Not set</option>
+                  <option value="TRC20">TRC20 (TRON)</option>
+                  <option value="ERC20">ERC20 (Ethereum)</option>
+                  <option value="BEP20">BEP20 (BNB Chain)</option>
+                </Select>
+              </Field>
+              <Button variant="primary" loading={walletBusy} disabled={!isSuperAdmin} onClick={() => void saveWallet()}>
+                Save payment wallet
+              </Button>
+            </div>
+          </Card>
+        </div>
 
         <div className="space-y-5">
           <Card>

@@ -80,6 +80,9 @@ function tl_schema_statements(string $driver): array {
         )$engine",
         "CREATE TABLE IF NOT EXISTS credit_requests (
             id $id PRIMARY KEY, user_id VARCHAR(36) NOT NULL, amount $int NOT NULL,
+            usdt_amount $real NOT NULL DEFAULT 0, tx_hash VARCHAR(128) NULL,
+            wallet_address_shown VARCHAR(128) NULL, payment_network VARCHAR(10) NULL,
+            screenshot_file VARCHAR(128) NULL, screenshot_mime VARCHAR(64) NULL,
             reason $text NOT NULL, status VARCHAR(20) NOT NULL, reviewed_by VARCHAR(36) NULL,
             review_note $text NULL, created_at $int NOT NULL, reviewed_at $int NULL
         )$engine",
@@ -152,5 +155,92 @@ function tl_create_schema(PDO $pdo, string $driver): void {
             if ($exists !== null && (int)$exists['c'] > 0) continue;
         }
         $pdo->exec($sql);
+    }
+    tl_ensure_credit_purchase_schema($pdo, $driver);
+}
+
+/** Credit-purchase columns added after first release. Existing installs
+    (installer locked) get them via this idempotent add-column migration,
+    called by the installer and lazily by the endpoints that need them. */
+function tl_credit_purchase_columns(string $driver): array {
+    $real = $driver === 'mysql' ? 'DOUBLE' : 'REAL';
+    return [
+        'usdt_amount' => "$real NULL",
+        'tx_hash' => 'VARCHAR(128) NULL',
+        'wallet_address_shown' => 'VARCHAR(128) NULL',
+        'payment_network' => 'VARCHAR(10) NULL',
+        'screenshot_file' => 'VARCHAR(128) NULL',
+        'screenshot_mime' => 'VARCHAR(64) NULL',
+    ];
+}
+function tl_credit_request_column_names(PDO $pdo, string $driver): array {
+    if ($driver === 'sqlite') {
+        return array_map(fn($r) => (string)$r['name'],
+            qAll($pdo, 'PRAGMA table_info(credit_requests)'));
+    }
+    return array_map(fn($r) => (string)$r['COLUMN_NAME'],
+        qAll($pdo, 'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', ['credit_requests']));
+}
+function tl_ensure_credit_purchase_schema(PDO $pdo, string $driver): void {
+    static $done = false;
+    if ($done) return;
+    $columns = tl_credit_purchase_columns($driver);
+    $existing = tl_credit_request_column_names($pdo, $driver);
+    $addedUsdt = false;
+    foreach ($columns as $name => $definition) {
+        if (in_array($name, $existing, true)) continue;
+        try {
+            $pdo->exec("ALTER TABLE credit_requests ADD COLUMN $name $definition");
+            if ($name === 'usdt_amount') $addedUsdt = true;
+        } catch (Throwable $e) {
+            // Concurrent first requests can race the ALTER; accept if the
+            // column is there now, otherwise surface a clear failure.
+            if (!in_array($name, tl_credit_request_column_names($pdo, $driver), true)) {
+                error_log('tetherlab php-api: credit purchase migration failed: ' . $e->getMessage());
+                throw new ApiError(503, 'migration_failed',
+                    'credit purchase storage is not ready; contact the administrator');
+            }
+        }
+    }
+    if ($addedUsdt) {
+        // Pre-purchase requests: 1 USDT = 1 credit, so backfill from amount.
+        $pdo->exec('UPDATE credit_requests SET usdt_amount = amount WHERE usdt_amount IS NULL');
+    }
+    tl_ensure_tx_hash_unique_index($pdo, $driver);
+    $done = true;
+}
+/** Best-effort unique index on tx_hash (case-insensitive) so concurrent
+    submissions of the same payment hash cannot both insert on MySQL.
+    Skipped when legacy duplicate hashes already exist — those are flagged
+    in the admin listing instead, and the submit-time check still blocks
+    every new duplicate. NULL hashes (pre-purchase rows) never collide. */
+function tl_ensure_tx_hash_unique_index(PDO $pdo, string $driver): void {
+    try {
+        if ($driver === 'sqlite') {
+            $exists = q1($pdo, "SELECT name FROM sqlite_master
+                                WHERE type = 'index' AND name = 'uq_credit_requests_tx_hash'");
+            if ($exists !== null) return;
+            $dup = q1($pdo, 'SELECT LOWER(tx_hash) AS h FROM credit_requests
+                             WHERE tx_hash IS NOT NULL
+                             GROUP BY LOWER(tx_hash) HAVING COUNT(*) > 1 LIMIT 1');
+            if ($dup !== null) return;
+            $pdo->exec('CREATE UNIQUE INDEX uq_credit_requests_tx_hash
+                        ON credit_requests (tx_hash COLLATE NOCASE) WHERE tx_hash IS NOT NULL');
+        } else {
+            $exists = q1($pdo, 'SELECT COUNT(*) AS c FROM information_schema.STATISTICS
+                                WHERE TABLE_SCHEMA = DATABASE()
+                                  AND TABLE_NAME = ? AND INDEX_NAME = ?',
+                ['credit_requests', 'uq_credit_requests_tx_hash']);
+            if ($exists !== null && (int)$exists['c'] > 0) return;
+            $dup = q1($pdo, 'SELECT LOWER(tx_hash) AS h FROM credit_requests
+                             WHERE tx_hash IS NOT NULL
+                             GROUP BY LOWER(tx_hash) HAVING COUNT(*) > 1 LIMIT 1');
+            if ($dup !== null) return;
+            // utf8mb4_unicode_ci column collation makes this case-insensitive.
+            $pdo->exec('CREATE UNIQUE INDEX uq_credit_requests_tx_hash ON credit_requests (tx_hash)');
+        }
+    } catch (Throwable $e) {
+        error_log('tetherlab php-api: tx_hash unique index not created: ' . $e->getMessage());
     }
 }

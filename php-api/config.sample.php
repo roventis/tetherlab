@@ -17,5 +17,8 @@ return [
     'cors_origins' => [],                // extra allowed origins; same host always allowed
     'trusted_proxy' => false,
     'payment_provider' => 'local_test_double',
+    // 'upload_dir' => '/home/ACCOUNT/tetherlab_private_uploads', // optional:
+    // payment screenshots; default is outside htdocs when detectable,
+    // else api/private_uploads (deny-all .htaccess, admin-only serving)
     'base_path' => '',                   // set only if API is not mounted at /api
 ];

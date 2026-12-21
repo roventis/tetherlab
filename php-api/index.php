@@ -7,6 +7,8 @@ declare(strict_types=1);
 
 require __DIR__ . '/lib/core.php';
 require __DIR__ . '/lib/domain.php';
+require __DIR__ . '/lib/schema.php';
+require __DIR__ . '/lib/uploads.php';
 require __DIR__ . '/lib/handlers.php';
 require __DIR__ . '/lib/admin.php';
 
@@ -85,6 +87,7 @@ $routes = [
     ['POST',   '/admin/credits/adjust', 'h_admin_adjust_credits'],
     ['GET',    '/admin/credit-requests', 'h_admin_credit_requests'],
     ['POST',   '/admin/credit-requests/{id}/review', 'h_admin_review_credit_request'],
+    ['GET',    '/admin/credit-requests/{id}/screenshot', 'h_admin_credit_request_screenshot'],
     ['GET',    '/admin/payments', 'h_admin_payments'],
     ['POST',   '/admin/payments/{id}/review', 'h_admin_review_payment'],
     ['GET',    '/admin/settings', 'h_admin_settings'],

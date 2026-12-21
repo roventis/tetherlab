@@ -38,6 +38,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -49,6 +50,8 @@ pub struct AppState {
     /// There is deliberately no fallback/default secret.
     pub webhook_secret: Option<String>,
     pub allow_test_payments: bool,
+    /// Private payment-screenshot directory (never web-served directly).
+    pub upload_dir: PathBuf,
     pub events: broadcast::Sender<String>,
     /// Argon2 hash of a random password, verified for unknown accounts so
     /// login timing does not reveal whether an email exists.
@@ -57,6 +60,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(store: Store, auth: AuthConfig, provider: Box<dyn PaymentProvider>) -> Self {
+        let upload_dir = crate::uploads::upload_dir(&store.database.path);
         let (events, _) = broadcast::channel(256);
         let dummy_password_hash = hash_password(&random_opaque_token()).expect("argon2 dummy hash");
         Self {
@@ -70,6 +74,7 @@ impl AppState {
                 std::env::var("TETHERLAB_ENV").ok().as_deref(),
                 std::env::var("ALLOW_TEST_PAYMENTS").ok().as_deref(),
             ),
+            upload_dir,
             events,
             dummy_password_hash,
         }
@@ -730,7 +735,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/wallet/ledger", get(list_ledger))
         .route(
             "/wallet/credit-requests",
-            get(list_credit_requests).post(create_credit_request),
+            get(list_credit_requests)
+                .post(create_credit_request)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
         .route("/notifications", get(list_notifications))
         .route("/notifications/{id}/read", post(mark_notification_read))
@@ -778,6 +785,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/credit-requests/{id}/review",
             post(admin_review_credit_request),
+        )
+        .route(
+            "/admin/credit-requests/{id}/screenshot",
+            get(admin_credit_request_screenshot),
         )
         .route("/admin/payments", get(admin_list_invoices))
         .route("/admin/payments/{id}/review", post(admin_review_invoice))
@@ -2399,12 +2410,74 @@ async fn list_credit_requests(
     Ok(Json(paginate(items, q.page(), q.page_size())))
 }
 
+/// Validate a user-supplied payment tx hash for the configured network and
+/// normalize it (lowercase; 0x-prefixed on ERC20/BEP20). Format only —
+/// on-chain existence/value is verified by the admin before approving.
+fn normalize_tx_hash(network: &str, tx_hash: &str) -> Result<String, ApiErr> {
+    let tx_hash = tx_hash.trim();
+    if tx_hash.is_empty() {
+        return Err(bad("tx_hash is required"));
+    }
+    let is_hex64 = |v: &str| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit());
+    if network == "TRC20" {
+        if !is_hex64(tx_hash) {
+            return Err(bad(
+                "tx_hash must be a 64-character hex TRON transaction hash",
+            ));
+        }
+        return Ok(tx_hash.to_ascii_lowercase());
+    }
+    let hex = tx_hash
+        .strip_prefix("0x")
+        .or_else(|| tx_hash.strip_prefix("0X"))
+        .unwrap_or(tx_hash);
+    if !is_hex64(hex) {
+        return Err(bad(format!(
+            "tx_hash must be a 0x-prefixed 64-character hex {network} transaction hash"
+        )));
+    }
+    Ok(format!("0x{}", hex.to_ascii_lowercase()))
+}
+
+/// Decode the required base64 screenshot. `screenshot_mime` from the body
+/// is accepted for contract compatibility but never trusted.
+fn decode_screenshot_base64(raw: Option<&str>) -> Result<Vec<u8>, ApiErr> {
+    use base64::Engine;
+    let raw = raw
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| bad("payment screenshot is required"))?;
+    let raw = match raw.split_once(";base64,") {
+        Some((prefix, rest)) if prefix.starts_with("data:image/") => rest,
+        _ => raw,
+    };
+    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.len() > (crate::uploads::SCREENSHOT_MAX_BYTES.div_ceil(3)) * 4 + 4 {
+        return Err(err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "screenshot must be at most 5 MB",
+        ));
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(&compact)
+        .map_err(|_| bad("screenshot_base64 is not valid base64"))
+}
+
 #[derive(Deserialize)]
 struct CreditRequestBody {
     amount: i64,
-    reason: String,
+    reason: Option<String>,
+    tx_hash: Option<String>,
+    screenshot_base64: Option<String>,
+    #[allow(dead_code)] // accepted, never trusted; mime is detected
+    screenshot_mime: Option<String>,
 }
 
+/// Credit purchase request: 1 USDT = 1 credit, so usdt_amount = amount.
+/// JSON {amount, reason, tx_hash, screenshot_base64, screenshot_mime};
+/// tx_hash + screenshot required. The wallet/network snapshot comes from
+/// settings at submission. Credits are granted solely by admin approval.
 async fn create_credit_request(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -2417,13 +2490,74 @@ async fn create_credit_request(
     if body.amount <= 0 || body.amount > 100_000 {
         return Err(bad("amount must be between 1 and 100,000 credits"));
     }
-    if body.reason.trim().len() < 4 {
-        return Err(bad("give a short reason for the request"));
+    let reason = body.reason.as_deref().unwrap_or("").trim().to_string();
+    if reason.len() > 500 {
+        return Err(bad("reason is too long"));
+    }
+    let reason = if reason.is_empty() {
+        format!(
+            "Credit purchase: {} USDT for {} credits",
+            body.amount, body.amount
+        )
+    } else {
+        reason
+    };
+    let screenshot_bytes = decode_screenshot_base64(body.screenshot_base64.as_deref())?;
+    let screenshot_mime =
+        crate::uploads::validate_screenshot(&screenshot_bytes).map_err(|msg| {
+            if msg.contains("at most 5 MB") {
+                err(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", msg)
+            } else {
+                bad(msg)
+            }
+        })?;
+    let (wallet_shown, payment_network) = {
+        let db = state.store.read_db();
+        let settings = db.settings.as_ref();
+        (
+            settings
+                .map(|s| s.payment_wallet_address.trim().to_string())
+                .unwrap_or_default(),
+            settings
+                .map(|s| s.payment_wallet_network.trim().to_ascii_uppercase())
+                .unwrap_or_default(),
+        )
+    };
+    if wallet_shown.is_empty() || payment_network.is_empty() {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "payment_wallet_not_configured",
+            "credit purchases are not available yet; the payment wallet is not configured",
+        ));
+    }
+    let tx_hash = normalize_tx_hash(&payment_network, body.tx_hash.as_deref().unwrap_or(""))?;
+    if !state.rate_ok(&[(&format!("credit-request:{}", user.id), 10)]) {
+        return Err(rate_limited());
     }
     let fingerprint = crate::db::sha256_hex(
-        format!("credit_request:{}:{}", body.amount, body.reason.trim()).as_bytes(),
+        format!(
+            "credit_request:{}:{}:{}:{}",
+            body.amount,
+            reason,
+            tx_hash,
+            crate::db::sha256_hex(&screenshot_bytes)
+        )
+        .as_bytes(),
     );
-    let response = transact(&state, |db| {
+    // Store the screenshot before the transaction; delete it again on
+    // replay / duplicate / any failure so no orphan evidence remains.
+    let screenshot_file =
+        crate::uploads::store_screenshot(&state.upload_dir, &screenshot_bytes, screenshot_mime)
+            .map_err(|detail| {
+                tracing::error!("screenshot store failed: {detail}");
+                err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "screenshot_storage_failed",
+                    "screenshot could not be stored on the server; contact the administrator",
+                )
+            })?;
+    let request_id = new_id();
+    let result = transact(&state, |db| {
         revalidate_user_session(db, &user, session_id.as_deref())?;
         match db.idempotent_replay("credit_request", &key, &user.id, &fingerprint) {
             Ok(Some(replay)) => return Ok(replay),
@@ -2434,12 +2568,40 @@ async fn create_credit_request(
             if !settings.feature_flags.credit_requests_enabled && !user.role.is_admin() {
                 return Err(forbidden("credit requests are currently disabled"));
             }
+            // Snapshot must be the wallet the user was shown.
+            if settings.payment_wallet_address.trim() != wallet_shown
+                || settings.payment_wallet_network.trim().to_ascii_uppercase() != payment_network
+            {
+                return Err(err(
+                    StatusCode::CONFLICT,
+                    "payment_wallet_changed",
+                    "the payment wallet changed; refresh and verify the address before submitting",
+                ));
+            }
+        }
+        if db.credit_requests.iter().any(|r| {
+            r.tx_hash
+                .as_deref()
+                .map(|h| h.eq_ignore_ascii_case(&tx_hash))
+                .unwrap_or(false)
+        }) {
+            return Err(err(
+                StatusCode::CONFLICT,
+                "duplicate_tx_hash",
+                "this transaction hash was already submitted for a credit request",
+            ));
         }
         let request = CreditRequest {
-            id: new_id(),
+            id: request_id.clone(),
             user_id: user.id.clone(),
             amount: body.amount,
-            reason: body.reason.trim().to_string(),
+            usdt_amount: Some(body.amount as f64),
+            tx_hash: Some(tx_hash.clone()),
+            wallet_address_shown: Some(wallet_shown.clone()),
+            payment_network: Some(payment_network.clone()),
+            screenshot_file: Some(screenshot_file.clone()),
+            screenshot_mime: Some(screenshot_mime.to_string()),
+            reason: reason.clone(),
             status: "pending".into(),
             reviewed_by: None,
             review_note: None,
@@ -2456,7 +2618,21 @@ async fn create_credit_request(
             response.clone(),
         );
         Ok(response)
-    })?;
+    });
+    let response = match result {
+        Ok(response) => {
+            // Idempotent replay returns the original request; the copy
+            // stored above is not referenced by any row.
+            if response["request"]["id"].as_str() != Some(request_id.as_str()) {
+                crate::uploads::delete_screenshot(&state.upload_dir, Some(&screenshot_file));
+            }
+            response
+        }
+        Err(e) => {
+            crate::uploads::delete_screenshot(&state.upload_dir, Some(&screenshot_file));
+            return Err(e);
+        }
+    };
     state.emit("credit_request");
     Ok(Json(response))
 }
@@ -3471,7 +3647,11 @@ fn authorize_user_delete(actor: &UserRecord, target: &UserRecord) -> Result<(), 
 
 /// Hard-delete a plain user + all user-owned rows; nullify references from
 /// other rows (reviewed_by / actor_id), keep audit logs (actor_email kept).
-fn delete_user_db(db: &mut Db, actor: &UserRecord, id: &str) -> Result<UserRecord, ApiErr> {
+fn delete_user_db(
+    db: &mut Db,
+    actor: &UserRecord,
+    id: &str,
+) -> Result<(UserRecord, Vec<String>), ApiErr> {
     let idx = db
         .users
         .iter()
@@ -3489,6 +3669,12 @@ fn delete_user_db(db: &mut Db, actor: &UserRecord, id: &str) -> Result<UserRecor
         .retain(|e| !invoice_ids.contains(&e.invoice_id));
     db.invoices.retain(|i| i.user_id != id);
     db.notifications.retain(|n| n.user_id != id);
+    let screenshot_files: Vec<String> = db
+        .credit_requests
+        .iter()
+        .filter(|r| r.user_id == id)
+        .filter_map(|r| r.screenshot_file.clone())
+        .collect();
     db.credit_requests.retain(|r| r.user_id != id);
     for r in db.credit_requests.iter_mut() {
         if r.reviewed_by.as_deref() == Some(id) {
@@ -3520,7 +3706,7 @@ fn delete_user_db(db: &mut Db, actor: &UserRecord, id: &str) -> Result<UserRecor
         Some(id),
         format!("deleted plain user {} ({})", target.email, target.full_name),
     );
-    Ok(target)
+    Ok((target, screenshot_files))
 }
 
 async fn admin_delete_user(
@@ -3530,10 +3716,13 @@ async fn admin_delete_user(
 ) -> ApiResult {
     let admin = require_admin(&state, &headers).await?;
     admin_rate_ok(&state, &admin)?;
-    let deleted = transact(&state, |db| {
+    let (deleted, screenshot_files) = transact(&state, |db| {
         let admin = revalidate_actor(db, &admin, false)?;
         delete_user_db(db, &admin, &id)
     })?;
+    for file in &screenshot_files {
+        crate::uploads::delete_screenshot(&state.upload_dir, Some(file));
+    }
     state.emit("users");
     Ok(Json(json!({
         "ok": true,
@@ -3813,6 +4002,14 @@ async fn admin_list_credit_requests(
         .cloned()
         .collect();
     requests.sort_by_key(|x| std::cmp::Reverse(x.created_at));
+    // Flag legacy duplicate tx hashes (new duplicates are blocked at
+    // submit). Counts cover all requests, not just this page/filter.
+    let mut hash_counts: std::collections::HashMap<String, usize> = Default::default();
+    for r in &db.credit_requests {
+        if let Some(hash) = &r.tx_hash {
+            *hash_counts.entry(hash.to_ascii_lowercase()).or_default() += 1;
+        }
+    }
     let items: Vec<Value> = requests
         .iter()
         .map(|r| {
@@ -3820,6 +4017,15 @@ async fn admin_list_credit_requests(
             let mut item = serde_json::to_value(r).unwrap_or_else(|_| json!({}));
             item["requester_name"] = json!(requester.map(|u| u.full_name.clone()));
             item["requester_email"] = json!(requester.map(|u| u.email.clone()));
+            item["tx_hash_duplicate"] = json!(r
+                .tx_hash
+                .as_ref()
+                .map(|h| hash_counts
+                    .get(&h.to_ascii_lowercase())
+                    .copied()
+                    .unwrap_or(0)
+                    > 1)
+                .unwrap_or(false));
             item
         })
         .collect();
@@ -3842,8 +4048,17 @@ async fn admin_review_credit_request(
     let admin = require_admin(&state, &headers).await?;
     admin_rate_ok(&state, &admin)?;
     let approve = body.approve.unwrap_or(false);
-    if body.note.as_deref().map(|n| n.len() > 500).unwrap_or(false) {
+    let note = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string);
+    if note.as_deref().map(|n| n.len() > 500).unwrap_or(false) {
         return Err(bad("review note is too long"));
+    }
+    if !approve && note.is_none() {
+        return Err(bad("give a reason when rejecting a credit request"));
     }
     let updated = transact(&state, |db| {
         let admin = revalidate_actor(db, &admin, false)?;
@@ -3876,7 +4091,7 @@ async fn admin_review_credit_request(
         }
         db.credit_requests[idx].status = if approve { "approved" } else { "rejected" }.into();
         db.credit_requests[idx].reviewed_by = Some(admin.id.clone());
-        db.credit_requests[idx].review_note = body.note.clone();
+        db.credit_requests[idx].review_note = note.clone();
         db.credit_requests[idx].reviewed_at = Some(now());
         let updated = db.credit_requests[idx].clone();
         db.notify(
@@ -3889,8 +4104,7 @@ async fn admin_review_credit_request(
             &format!(
                 "{} fictional credits — {}",
                 request.amount,
-                body.note
-                    .clone()
+                note.clone()
                     .unwrap_or_else(|| "reviewed by administrator".into())
             ),
             if approve { "success" } else { "warning" },
@@ -3906,6 +4120,52 @@ async fn admin_review_credit_request(
     })?;
     state.emit("credits");
     Ok(Json(json!({ "request": updated })))
+}
+
+/// Serve a credit-request payment screenshot to admins only. There is no
+/// public URL for screenshots; the stored random filename is never sent.
+async fn admin_credit_request_screenshot(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResponse {
+    require_admin(&state, &headers).await?;
+    let (file, mime) = {
+        let db = state.store.read_db();
+        let request = db
+            .credit_requests
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| not_found("credit request"))?;
+        (
+            request.screenshot_file.clone(),
+            request.screenshot_mime.clone(),
+        )
+    };
+    let mime = mime.filter(|m| crate::uploads::screenshot_ext(m).is_some());
+    let path = crate::uploads::screenshot_path(&state.upload_dir, file.as_deref());
+    let (path, mime) = match (path, mime) {
+        (Some(path), Some(mime)) => (path, mime),
+        _ => return Err(not_found("screenshot")),
+    };
+    let bytes = std::fs::read(&path).map_err(|_| not_found("screenshot"))?;
+    let ext = crate::uploads::screenshot_ext(&mime).unwrap_or("png");
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("image/png")),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("inline; filename=\"payment-screenshot.{ext}\""))
+            .unwrap_or(HeaderValue::from_static("inline")),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
 }
 
 async fn admin_list_invoices(
@@ -3991,6 +4251,27 @@ struct SettingsBody {
     maintenance_message: Option<String>,
     announcement_banner: Option<String>,
     feature_flags: Option<FeatureFlags>,
+    payment_wallet_address: Option<String>,
+    payment_wallet_network: Option<String>,
+}
+
+/// Validate + normalize the credit-purchase wallet settings (mirrors PHP
+/// tl_validate_payment_wallet). Empty address/network = unset.
+fn validate_payment_wallet(address: &str, network: &str) -> Result<(String, String), ApiErr> {
+    let address = address.trim().to_string();
+    let network = network.trim().to_ascii_uppercase();
+    if address.len() > 128 {
+        return Err(bad("payment wallet address is too long"));
+    }
+    if !address.is_empty() && !address.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(bad(
+            "payment wallet address must contain only letters and numbers (no spaces)",
+        ));
+    }
+    if !network.is_empty() && !["TRC20", "ERC20", "BEP20"].contains(&network.as_str()) {
+        return Err(bad("payment wallet network must be TRC20, ERC20 or BEP20"));
+    }
+    Ok((address, network))
 }
 
 fn validate_settings(candidate: &SystemSettings) -> Result<(), ApiErr> {
@@ -4003,6 +4284,10 @@ fn validate_settings(candidate: &SystemSettings) -> Result<(), ApiErr> {
     if candidate.announcement_banner.len() > 500 {
         return Err(bad("announcement banner is too long"));
     }
+    validate_payment_wallet(
+        &candidate.payment_wallet_address,
+        &candidate.payment_wallet_network,
+    )?;
     Ok(())
 }
 
@@ -4031,6 +4316,18 @@ async fn admin_update_settings(
         if let Some(v) = &body.feature_flags {
             candidate.feature_flags = v.clone();
         }
+        if body.payment_wallet_address.is_some() || body.payment_wallet_network.is_some() {
+            let (address, network) = validate_payment_wallet(
+                body.payment_wallet_address
+                    .as_deref()
+                    .unwrap_or(&candidate.payment_wallet_address),
+                body.payment_wallet_network
+                    .as_deref()
+                    .unwrap_or(&candidate.payment_wallet_network),
+            )?;
+            candidate.payment_wallet_address = address;
+            candidate.payment_wallet_network = network;
+        }
         validate_settings(&candidate)?;
         candidate.updated_at = now();
         db.settings = Some(candidate.clone());
@@ -4040,8 +4337,22 @@ async fn admin_update_settings(
             "system_settings",
             None,
             format!(
-                "maintenance={} banner={:?}",
-                candidate.maintenance_mode, candidate.announcement_banner
+                "maintenance={} banner={:?} payment_wallet={}",
+                candidate.maintenance_mode,
+                candidate.announcement_banner,
+                if candidate.payment_wallet_network.is_empty() {
+                    "unset".to_string()
+                } else {
+                    format!(
+                        "{} {}",
+                        candidate.payment_wallet_network,
+                        if candidate.payment_wallet_address.is_empty() {
+                            "cleared"
+                        } else {
+                            "set"
+                        }
+                    )
+                }
             ),
         );
         Ok(candidate)
@@ -4620,6 +4931,8 @@ mod tests {
                 credit_requests_enabled: true,
                 registrations_open: true,
             },
+            payment_wallet_address: String::new(),
+            payment_wallet_network: String::new(),
             version: "1".into(),
             updated_at: now(),
         };
@@ -5222,5 +5535,47 @@ mod tests {
         assert!(db.notifications.is_empty());
         insert_announcement(&mut db, &announcement(true));
         assert_eq!(db.notifications.len(), 2);
+    }
+
+    #[test]
+    fn credit_purchase_validation() {
+        // tx hash format per network + normalization.
+        let tron = "A".repeat(64);
+        assert_eq!(normalize_tx_hash("TRC20", &tron).unwrap(), "a".repeat(64));
+        assert!(normalize_tx_hash("TRC20", &format!("0x{}", "a".repeat(64))).is_err());
+        assert!(normalize_tx_hash("TRC20", "abc").is_err());
+        assert!(normalize_tx_hash("TRC20", "").is_err());
+        assert_eq!(
+            normalize_tx_hash("ERC20", &format!("0x{}", "B".repeat(64))).unwrap(),
+            format!("0x{}", "b".repeat(64))
+        );
+        assert_eq!(
+            normalize_tx_hash("BEP20", &"c".repeat(64)).unwrap(),
+            format!("0x{}", "c".repeat(64))
+        );
+        assert!(normalize_tx_hash("ERC20", "0x1234").is_err());
+        // Wallet settings: empty = unset, network allowlist, no spaces.
+        assert_eq!(
+            validate_payment_wallet("", "").unwrap(),
+            (String::new(), String::new())
+        );
+        assert_eq!(
+            validate_payment_wallet(" TTest123 ", "trc20").unwrap(),
+            ("TTest123".to_string(), "TRC20".to_string())
+        );
+        assert!(validate_payment_wallet("has spaces", "TRC20").is_err());
+        assert!(validate_payment_wallet("TTest123", "XXX20").is_err());
+        assert!(validate_payment_wallet(&"x".repeat(129), "TRC20").is_err());
+        // Screenshot base64: required, strict, size-capped before decode.
+        assert!(decode_screenshot_base64(None).is_err());
+        assert!(decode_screenshot_base64(Some("")).is_err());
+        assert!(decode_screenshot_base64(Some("!!!not-base64!!!")).is_err());
+        assert_eq!(
+            decode_screenshot_base64(Some("aGVsbG8=")).unwrap(),
+            b"hello".to_vec()
+        );
+        let oversize = "A".repeat(8 * 1024 * 1024);
+        let err = decode_screenshot_base64(Some(&oversize)).unwrap_err();
+        assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 }

@@ -176,13 +176,110 @@ check "notifications exist" True "$(jget "d['total']>=2")"
 req POST /notifications/read-all '{}' -H "authorization: Bearer $USER_TOKEN"
 check "read-all ok" True "$(jget "d['ok']")"
 
-echo "== credit request review =="
-req POST /wallet/credit-requests '{"amount":100,"reason":"need more credits"}' \
+echo "== credit purchase: wallet settings + evidence + review =="
+PNG_B64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+HASH1="$(printf 'a%.0s' $(seq 1 64))"
+HASH2="$(printf 'b%.0s' $(seq 1 64))"
+HASH3="$(printf 'c%.0s' $(seq 1 64))"
+WALLET_ADDR="TTestWalletAddress1234567890abc"
+req GET /config/public
+check "payment wallet empty by default" "" "$(jget "d['settings']['payment_wallet_address']")"
+check "payment network empty by default" "" "$(jget "d['settings']['payment_wallet_network']")"
+# Purchase before wallet configured: clear 409, nothing created.
+req POST /wallet/credit-requests "{\"amount\":100,\"reason\":\"need more credits\",\"tx_hash\":\"$HASH1\",\"screenshot_base64\":\"$PNG_B64\",\"screenshot_mime\":\"image/png\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-nowallet"
+check "purchase without wallet 409" 409 "$STATUS"
+check "purchase without wallet code" payment_wallet_not_configured "$(jget "d['error']['code']")"
+# Admin sets wallet (super only, validated); public config exposes it.
+req PATCH /admin/settings "{\"payment_wallet_address\":\"$WALLET_ADDR\",\"payment_wallet_network\":\"trc20\"}" -H "authorization: Bearer $ADMIN_TOKEN"
+check "set payment wallet 200" 200 "$STATUS"
+check "wallet network normalized" TRC20 "$(jget "d['settings']['payment_wallet_network']")"
+req GET /config/public
+check "public config wallet address" "$WALLET_ADDR" "$(jget "d['settings']['payment_wallet_address']")"
+check "public config wallet network" TRC20 "$(jget "d['settings']['payment_wallet_network']")"
+req PATCH /admin/settings '{"payment_wallet_network":"XXX20"}' -H "authorization: Bearer $ADMIN_TOKEN"
+check "invalid wallet network 400" 400 "$STATUS"
+req PATCH /admin/settings '{"payment_wallet_address":"has spaces in it"}' -H "authorization: Bearer $ADMIN_TOKEN"
+check "invalid wallet address 400" 400 "$STATUS"
+# Valid purchase: 100 credits = 100 USDT, snapshot + evidence stored.
+req POST /wallet/credit-requests "{\"amount\":100,\"reason\":\"need more credits\",\"tx_hash\":\"$HASH1\",\"screenshot_base64\":\"$PNG_B64\",\"screenshot_mime\":\"image/png\"}" \
   -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-1"
 check "credit request 200" 200 "$STATUS"
 CR_ID="$(jget "d['request']['id']")"
+check "usdt_amount equals amount" 100 "$(jget "d['request']['usdt_amount']")"
+check "tx_hash stored" "$HASH1" "$(jget "d['request']['tx_hash']")"
+check "wallet snapshot stored" "$WALLET_ADDR" "$(jget "d['request']['wallet_address_shown']")"
+check "network snapshot stored" TRC20 "$(jget "d['request']['payment_network']")"
+check "has_screenshot true" True "$(jget "d['request']['has_screenshot']")"
+case "$BODY" in *screenshot_file*|*private_uploads*) check "no screenshot path exposed" no yes;; *) check "no screenshot path exposed" no no;; esac
+# Idempotent replay: same key + same evidence returns the same request.
+req POST /wallet/credit-requests "{\"amount\":100,\"reason\":\"need more credits\",\"tx_hash\":\"$HASH1\",\"screenshot_base64\":\"$PNG_B64\",\"screenshot_mime\":\"image/png\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-1"
+check "credit request replay same id" "$CR_ID" "$(jget "d['request']['id']")"
+# Duplicate tx hash (new key, different case) blocked.
+HASH1_UPPER="$(printf 'A%.0s' $(seq 1 64))"
+req POST /wallet/credit-requests "{\"amount\":100,\"reason\":\"again\",\"tx_hash\":\"$HASH1_UPPER\",\"screenshot_base64\":\"$PNG_B64\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-dup"
+check "duplicate tx_hash 409" 409 "$STATUS"
+check "duplicate tx_hash code" duplicate_tx_hash "$(jget "d['error']['code']")"
+# Required evidence + format validation.
+req POST /wallet/credit-requests "{\"amount\":10,\"reason\":\"x\",\"tx_hash\":\"$HASH2\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-noshot"
+check "missing screenshot 400" 400 "$STATUS"
+req POST /wallet/credit-requests "{\"amount\":10,\"reason\":\"x\",\"screenshot_base64\":\"$PNG_B64\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-nohash"
+check "missing tx_hash 400" 400 "$STATUS"
+req POST /wallet/credit-requests "{\"amount\":10,\"reason\":\"x\",\"tx_hash\":\"not-a-hash\",\"screenshot_base64\":\"$PNG_B64\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-badhash"
+check "bad tx_hash format 400" 400 "$STATUS"
+NOTIMG_B64="$(printf 'hello not an image' | base64 | tr -d '\n')"
+req POST /wallet/credit-requests "{\"amount\":10,\"reason\":\"x\",\"tx_hash\":\"$HASH2\",\"screenshot_base64\":\"$NOTIMG_B64\",\"screenshot_mime\":\"image/png\"}" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-badmime"
+check "invalid screenshot mime 400" 400 "$STATUS"
+python3 -c "
+import base64, json
+big = base64.b64encode(b'\\x89PNG' + b'0' * (5*1024*1024)).decode()
+open('$TMP/big.json','w').write(json.dumps({'amount':10,'reason':'x','tx_hash':'$HASH2','screenshot_base64':big}))
+"
+STATUS="$(curl -s -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/wallet/credit-requests" \
+  -H 'content-type: application/json' -H "authorization: Bearer $USER_TOKEN" \
+  -H "idempotency-key: cr-big" --data-binary @"$TMP/big.json")"
+BODY="$(cat "$TMP/body")"
+check "oversize screenshot 413" 413 "$STATUS"
+# Multipart variant also accepted.
+printf '%s' "$PNG_B64" | base64 -d > "$TMP/shot.png"
+STATUS="$(curl -s -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/wallet/credit-requests" \
+  -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: cr-multi" \
+  -F amount=10 -F reason="multipart purchase" -F tx_hash="$HASH2" \
+  -F screenshot=@"$TMP/shot.png;type=image/png")"
+BODY="$(cat "$TMP/body")"
+check "multipart purchase 200" 200 "$STATUS"
+check "multipart has_screenshot" True "$(jget "d['request']['has_screenshot']")"
+CR2_ID="$(jget "d['request']['id']")"
+# Admin list + screenshot serving (admin only).
 req GET /admin/credit-requests "" -H "authorization: Bearer $ADMIN_TOKEN"
-check "admin sees requester" user@example.com "$(jget "d['items'][0]['requester_email']")"
+check "admin sees requester" user@example.com "$(jget "[i for i in d['items'] if i['id']=='$CR_ID'][0]['requester_email']")"
+check "admin sees usdt" 100 "$(jget "[i for i in d['items'] if i['id']=='$CR_ID'][0]['usdt_amount']")"
+check "admin duplicate flag false" False "$(jget "[i for i in d['items'] if i['id']=='$CR_ID'][0]['tx_hash_duplicate']")"
+STATUS="$(curl -s -D "$TMP/headers" -o "$TMP/shot-out.png" -w '%{http_code}' \
+  -H "authorization: Bearer $ADMIN_TOKEN" "$BASE/admin/credit-requests/$CR_ID/screenshot")"
+HEADERS="$(cat "$TMP/headers")"
+check "admin screenshot 200" 200 "$STATUS"
+check_contains "admin screenshot png type" "image/png" "$HEADERS"
+cmp -s "$TMP/shot.png" "$TMP/shot-out.png" && check "admin screenshot bytes match" yes yes || check "admin screenshot bytes match" yes no
+check_contains "private uploads deny-all htaccess" "Require all denied" "$(cat "$TMP/api/private_uploads/.htaccess" 2>/dev/null)"
+req GET "/admin/credit-requests/$CR_ID/screenshot" "" -H "authorization: Bearer $USER_TOKEN"
+check "non-admin screenshot 403" 403 "$STATUS"
+req GET "/admin/credit-requests/$CR_ID/screenshot"
+check "anonymous screenshot 401" 401 "$STATUS"
+# Reject needs a reason; rejected request cannot be re-reviewed.
+req POST "/admin/credit-requests/$CR2_ID/review" '{"approve":false,"note":""}' -H "authorization: Bearer $ADMIN_TOKEN"
+check "reject without reason 400" 400 "$STATUS"
+req POST "/admin/credit-requests/$CR2_ID/review" '{"approve":false,"note":"payment not received"}' -H "authorization: Bearer $ADMIN_TOKEN"
+check "reject with reason 200" rejected "$(jget "d['request']['status']")"
+req POST "/admin/credit-requests/$CR2_ID/review" '{"approve":true,"note":"ok"}' -H "authorization: Bearer $ADMIN_TOKEN"
+check "re-review rejected 409" 409 "$STATUS"
+# Approve grants exactly once.
 req POST "/admin/credit-requests/$CR_ID/review" '{"approve":true,"note":"ok"}' -H "authorization: Bearer $ADMIN_TOKEN"
 check "review approved" approved "$(jget "d['request']['status']")"
 req POST "/admin/credit-requests/$CR_ID/review" '{"approve":true,"note":"again"}' -H "authorization: Bearer $ADMIN_TOKEN"
@@ -318,7 +415,7 @@ check "detail counts runs" 1 "$(jget "d['counts']['runs']")"
 check "detail recent runs" 1 "$(jget "len(d['recent']['runs'])")"
 check "detail recent ledger" True "$(jget "len(d['recent']['ledger'])>=2")"
 check "detail recent invoices" 2 "$(jget "len(d['recent']['invoices'])")"
-check "detail recent credit requests" 1 "$(jget "len(d['recent']['credit_requests'])")"
+check "detail recent credit requests" 2 "$(jget "len(d['recent']['credit_requests'])")"
 check "detail last activity present" True "$(jget "d['last_activity_at'] is not None")"
 case "$BODY" in *password_hash*|*refresh_hash*|*token_hash*) check "detail no secret fields" no yes;; *) check "detail no secret fields" no no;; esac
 req GET "/admin/users/$USER_ID" "" -H "authorization: Bearer $USER_TOKEN"

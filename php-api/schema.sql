@@ -78,8 +78,16 @@ CREATE TABLE IF NOT EXISTS testnet_records (
             note TEXT NOT NULL, created_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Credit purchase: usdt_amount = amount (1 USDT = 1 credit); tx_hash is the
+-- user-supplied payment hash (unverified); screenshot_file is a random
+-- basename in private storage, never a public path. Existing installs get
+-- these columns from the idempotent migration in lib/schema.php
+-- (tl_ensure_credit_purchase_schema), no manual ALTER needed.
 CREATE TABLE IF NOT EXISTS credit_requests (
             id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL, amount BIGINT NOT NULL,
+            usdt_amount DOUBLE NOT NULL DEFAULT 0, tx_hash VARCHAR(128) NULL,
+            wallet_address_shown VARCHAR(128) NULL, payment_network VARCHAR(10) NULL,
+            screenshot_file VARCHAR(128) NULL, screenshot_mime VARCHAR(64) NULL,
             reason TEXT NOT NULL, status VARCHAR(20) NOT NULL, reviewed_by VARCHAR(36) NULL,
             review_note TEXT NULL, created_at BIGINT NOT NULL, reviewed_at BIGINT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

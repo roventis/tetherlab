@@ -148,6 +148,19 @@ export interface CreditRequest {
   requester_name?: string | null;
   requester_email?: string | null;
   amount: number;
+  /** USDT to pay for this request; 1 USDT = 1 credit, so equals amount. */
+  usdt_amount: number;
+  /** User-supplied payment transaction hash (normalized), or null on
+   *  requests predating credit purchases. */
+  tx_hash: string | null;
+  /** Snapshot of the payment destination shown at submission time. */
+  wallet_address_shown: string | null;
+  payment_network: string | null;
+  /** Payment screenshot exists server-side (admin-only serving; the
+   *  filename/path are never exposed). */
+  has_screenshot: boolean;
+  /** Another request carries the same tx_hash (legacy duplicates). */
+  tx_hash_duplicate: boolean;
   reason: string;
   status: CreditRequestStatus;
   reviewed_by: string | null;
@@ -278,6 +291,10 @@ export interface SystemSettings {
   maintenance_message: string;
   announcement_banner: string;
   feature_flags: FeatureFlags;
+  /** Credit-purchase destination shown to users; empty until the admin
+   *  sets it. Exposed via public config so software can display it. */
+  payment_wallet_address: string;
+  payment_wallet_network: string;
   version: string;
   updated_at: string;
 }

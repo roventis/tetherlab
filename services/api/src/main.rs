@@ -8,6 +8,7 @@ mod routes;
 mod seed;
 mod simulator;
 mod store;
+mod uploads;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

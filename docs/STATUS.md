@@ -1,6 +1,7 @@
 # TETHERLAB — Status
 
-Updated: 2026-12-21 — **v0.1.17, PARTIAL / not production-ready.**
+Updated: 2026-12-21 — **v0.1.18, PARTIAL / not production-ready.**
+> v0.1.18 (2026-12-21): drawer 9 options with vector icons (Documentation + Crypto Payments removed from panel), keyboard-only focus ring (no click mark), simple Wallet/Transactions/Deposit History/Notifications pages, repeated footer block removed, small Request-credits popup. Credit purchase flow: 1 USDT = 1 credit, admin-set payment wallet+network in Settings (empty = unavailable), required tx hash + payment screenshot (private, admin-only, duplicate hash blocked), admin manual Approve/Reject/keep Pending with fake-screenshot warning; credits only after approval. Website/API deploy package prepared for owner-browser upload; not claimed live until verified.
 > v0.1.17 (2026-12-21): software 3D/motion same-to-same as website landing (mouse tilt/parallax login, orbs+spotlight, coin flip, card hover lift/tilt/spotlight, button scale, staggered entrance, page transition, drawer slide; interaction/entrance only, idle zero, first-click preserved). Word "F" replaces the former E-word everywhere (website, admin, software, docs; grep zero).
 > F v0.1.17 website+API LIVE verified 2026-12-21 00:22 PST
 > https://tetherlab.gt.tc — title "F USDT", no former E-word, direct

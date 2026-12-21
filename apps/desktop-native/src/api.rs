@@ -765,15 +765,20 @@ impl ApiClient {
     pub async fn credit_requests(&self, query: &str) -> ApiResult<Paginated<CreditRequest>> {
         self.get(&format!("/wallet/credit-requests{query}")).await
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn request_credits(
         &self,
         amount: i64,
         reason: &str,
+        tx_hash: &str,
+        screenshot_base64: &str,
+        screenshot_mime: &str,
         key: &str,
     ) -> ApiResult<CreditRequestEnvelope> {
         self.post(
             "/wallet/credit-requests",
-            &serde_json::json!({"amount": amount, "reason": reason}),
+            &serde_json::json!({"amount": amount, "reason": reason, "tx_hash": tx_hash,
+                "screenshot_base64": screenshot_base64, "screenshot_mime": screenshot_mime}),
             Some(key),
         )
         .await
