@@ -57,7 +57,7 @@ function h_admin_products(): void {
     $params = [];
     if (!empty($_GET['network'])) { $where[] = 'network = ?'; $params[] = (string)$_GET['network']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(name LIKE ? ESCAPE '\\' OR network LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    if ($search !== null) { $where[] = "(name LIKE ? ESCAPE '!' OR network LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')"; array_push($params, $search, $search, $search); }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
     $total = qCount($pdo, "SELECT COUNT(*) FROM products$whereSql", $params);
     [$limit, $offset] = tl_page_params();
@@ -164,7 +164,7 @@ function h_admin_users(): void {
     $params = [];
     if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(full_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR role LIKE ? ESCAPE '\\' OR registration_ip LIKE ? ESCAPE '\\' OR last_login_ip LIKE ? ESCAPE '\\' OR last_seen_ip LIKE ? ESCAPE '\\' OR geo_country LIKE ? ESCAPE '\\' OR geo_region LIKE ? ESCAPE '\\' OR geo_city LIKE ? ESCAPE '\\' OR last_device_json LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search, $search, $search, $search, $search, $search, $search, $search); }
+    if ($search !== null) { $where[] = "(full_name LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!' OR role LIKE ? ESCAPE '!' OR registration_ip LIKE ? ESCAPE '!' OR last_login_ip LIKE ? ESCAPE '!' OR last_seen_ip LIKE ? ESCAPE '!' OR geo_country LIKE ? ESCAPE '!' OR geo_region LIKE ? ESCAPE '!' OR geo_city LIKE ? ESCAPE '!' OR last_device_json LIKE ? ESCAPE '!')"; array_push($params, $search, $search, $search, $search, $search, $search, $search, $search, $search, $search); }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
     $dir = ($_GET['dir'] ?? '') === 'asc' ? 'ASC' : 'DESC';
     $order = match ($_GET['sort'] ?? '') {
@@ -418,7 +418,7 @@ function h_admin_credit_requests(): void {
     $params = [];
     if (!empty($_GET['status'])) { $where[] = 'r.status = ?'; $params[] = (string)$_GET['status']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(r.reason LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    if ($search !== null) { $where[] = "(r.reason LIKE ? ESCAPE '!' OR u.full_name LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!')"; array_push($params, $search, $search, $search); }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
     $from = "FROM credit_requests r LEFT JOIN users u ON u.id = r.user_id$whereSql";
     $total = qCount($pdo, "SELECT COUNT(*) $from", $params);
@@ -504,7 +504,7 @@ function h_admin_payments(): void {
         $params = [];
         if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
         $search = tl_search();
-        if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '\\' OR plan_name LIKE ? ESCAPE '\\' OR user_id LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+        if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '!' OR plan_name LIKE ? ESCAPE '!' OR user_id LIKE ? ESCAPE '!')"; array_push($params, $search, $search, $search); }
         $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
         $total = qCount($pdo, "SELECT COUNT(*) FROM invoices$whereSql", $params);
         [$limit, $offset] = tl_page_params();
@@ -826,7 +826,7 @@ function h_admin_subscriptions(): void {
         if (!empty($_GET['user_id'])) { $where[] = 's.user_id = ?'; $params[] = (string)$_GET['user_id']; }
         $search = tl_search();
         if ($search !== null) {
-            $where[] = "(s.plan_name LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')";
+            $where[] = "(s.plan_name LIKE ? ESCAPE '!' OR u.full_name LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!')";
             array_push($params, $search, $search, $search);
         }
         $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
@@ -1045,7 +1045,7 @@ function h_admin_audit_logs(): void {
     $params = [];
     $search = tl_search();
     if ($search !== null) {
-        $where[] = "(action LIKE ? ESCAPE '\\' OR target_type LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR actor_email LIKE ? ESCAPE '\\')";
+        $where[] = "(action LIKE ? ESCAPE '!' OR target_type LIKE ? ESCAPE '!' OR detail LIKE ? ESCAPE '!' OR actor_email LIKE ? ESCAPE '!')";
         array_push($params, $search, $search, $search, $search);
     }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';

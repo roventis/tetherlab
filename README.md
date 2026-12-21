@@ -13,6 +13,11 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.22 (2026-12-21):** Admin Products search internal error fixed
+> (PHP LIKE escape broke on live MySQL; now portable `ESCAPE '!'`, all
+> searches fixed, Rust parity). Deploy `tetherlab-api-v0.1.22.zip` to
+> `/htdocs/api` (static unchanged). Tests: PHP 302/302, Rust API 81/81.
+
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![Slint](https://img.shields.io/badge/Slint-1.19.1-blue)](https://slint.dev/)
 [![React](https://img.shields.io/badge/React-19-61dafb?logo=react)](https://react.dev/)

@@ -138,6 +138,22 @@ ADMIN_TOKEN="$(jget "d['token']")"
 req POST /admin/products '{"name":"Test TRC20 Pack","network":"trc20","simulated_usdt_amount":1000,"demo_credit_cost":60,"description":"admin-created test product","icon":"zap"}' -H "authorization: Bearer $ADMIN_TOKEN"
 check "admin creates product" 200 "$STATUS"
 PRODUCT_ID="$(jget "d['product']['id']")"; PRODUCT_COST=60
+# Regression: Admin Products search 500'd on live MySQL (ESCAPE backslash
+# swallowed placeholders; SQLite passed). Search must work + stay literal.
+req POST /admin/products '{"name":"FLASH Starter Pack","network":"erc20","simulated_usdt_amount":500,"demo_credit_cost":30,"description":"search regression","icon":"zap"}' -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin creates FLASH product" 200 "$STATUS"
+req GET "/admin/products?search=Starter" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin products search Starter 200" 200 "$STATUS"
+check "admin products search Starter hits" 1 "$(jget "d['total']")"
+req GET "/admin/products?search=FLASH" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin products search FLASH hits" 1 "$(jget "d['total']")"
+req GET "/admin/products?search=%25" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin products search literal percent" 0 "$(jget "d['total']")"
+req GET "/admin/products?search=_" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin products search literal underscore" 0 "$(jget "d['total']")"
+req GET "/catalogue/products?search=FLASH" "" -H "authorization: Bearer $USER_TOKEN"
+check "catalogue search FLASH hits" 1 "$(jget "d['total']")"
+if grep -rn "ESCAPE '\\\\'" "$ROOT/lib" >/dev/null; then check "no MySQL-breaking LIKE escape" no yes; else check "no MySQL-breaking LIKE escape" no no; fi
 req POST /simulations "{\"product_id\":\"$PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN"
 check "run without idempotency key 400" 400 "$STATUS"
 req POST /simulations "{\"product_id\":\"$PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: run-1"

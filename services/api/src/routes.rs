@@ -6909,6 +6909,20 @@ mod tests {
     }
 
     #[test]
+    fn list_search_matches_literal_terms() {
+        // Parity with PHP tl_search (ESCAPE '!'): plain substring, %/_ literal.
+        let q = |s: &str| ListQuery {
+            search: Some(s.into()),
+            ..Default::default()
+        };
+        assert!(q("Starter").matches("TRC20 Starter trc20 pack"));
+        assert!(q("FLASH").matches("flash starter pack erc20"));
+        assert!(!q("%").matches("TRC20 Starter"));
+        assert!(!q("_").matches("TRC20 Starter"));
+        assert!(q("  ").matches("anything"));
+    }
+
+    #[test]
     fn reorder_unknown_id_rejected_without_partial_reorder() {
         let mut db = Db::default();
         for (id, sort) in [("p1", 1), ("p2", 2), ("p3", 3)] {

@@ -405,7 +405,7 @@ function h_products(): void {
     $params = [];
     if (!empty($_GET['network'])) { $where[] = 'p.network = ?'; $params[] = (string)$_GET['network']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(p.name LIKE ? ESCAPE '\\' OR p.network LIKE ? ESCAPE '\\' OR p.description LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    if ($search !== null) { $where[] = "(p.name LIKE ? ESCAPE '!' OR p.network LIKE ? ESCAPE '!' OR p.description LIKE ? ESCAPE '!')"; array_push($params, $search, $search, $search); }
     $from = 'FROM products p JOIN networks n ON n.id = p.network WHERE ' . implode(' AND ', $where);
     $total = qCount($pdo, "SELECT COUNT(*) $from", $params);
     [$limit, $offset] = tl_page_params();
@@ -523,7 +523,7 @@ function tl_runs_query(PDO $pdo, ?string $userId): array {
     if (!empty($_GET['network'])) { $where[] = 'network = ?'; $params[] = (string)$_GET['network']; }
     if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '\\' OR product_name LIKE ? ESCAPE '\\' OR network LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '!' OR product_name LIKE ? ESCAPE '!' OR network LIKE ? ESCAPE '!')"; array_push($params, $search, $search, $search); }
     if (!empty($_GET['from']) && ($ts = strtotime((string)$_GET['from'] . ' UTC')) !== false) { $where[] = 'created_at >= ?'; $params[] = $ts; }
     if (!empty($_GET['to']) && ($ts = strtotime((string)$_GET['to'] . ' UTC')) !== false) { $where[] = 'created_at < ?'; $params[] = $ts + 86400; }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
@@ -558,7 +558,7 @@ function h_ledger(): void {
     $params = [$auth['user']['id']];
     if (!empty($_GET['status'])) { $where[] = 'entry_type = ?'; $params[] = (string)$_GET['status']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(entry_type LIKE ? ESCAPE '\\' OR reason LIKE ? ESCAPE '\\')"; array_push($params, $search, $search); }
+    if ($search !== null) { $where[] = "(entry_type LIKE ? ESCAPE '!' OR reason LIKE ? ESCAPE '!')"; array_push($params, $search, $search); }
     $whereSql = ' WHERE ' . implode(' AND ', $where);
     $dir = ($_GET['dir'] ?? '') === 'asc' ? 'ASC' : 'DESC';
     $total = qCount($pdo, "SELECT COUNT(*) FROM ledger$whereSql", $params);
@@ -733,7 +733,7 @@ function h_notifications(): void {
     $where = ['user_id = ?'];
     $params = [$auth['user']['id']];
     $search = tl_search();
-    if ($search !== null) { $where[] = "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')"; array_push($params, $search, $search); }
+    if ($search !== null) { $where[] = "(title LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')"; array_push($params, $search, $search); }
     $whereSql = ' WHERE ' . implode(' AND ', $where);
     $total = qCount($pdo, "SELECT COUNT(*) FROM notifications$whereSql", $params);
     [$limit, $offset] = tl_page_params();
@@ -922,7 +922,7 @@ function h_invoices(): void {
         $params = [$auth['user']['id']];
         if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
         $search = tl_search();
-        if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '\\' OR plan_name LIKE ? ESCAPE '\\')"; array_push($params, $search, $search); }
+        if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '!' OR plan_name LIKE ? ESCAPE '!')"; array_push($params, $search, $search); }
         $whereSql = ' WHERE ' . implode(' AND ', $where);
         $total = qCount($pdo, "SELECT COUNT(*) FROM invoices$whereSql", $params);
         [$limit, $offset] = tl_page_params();

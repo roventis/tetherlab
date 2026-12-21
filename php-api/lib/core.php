@@ -673,7 +673,9 @@ function tl_page_params(): array {
 }
 function tl_search(): ?string {
     $s = $_GET['search'] ?? null;
-    return is_string($s) && trim($s) !== '' ? '%' . str_replace(['%', '_'], ['\\%', '\\_'], trim($s)) . '%' : null;
+    // ESCAPE '!' is portable: a backslash escape breaks on MySQL
+    // (escaped quote swallows placeholders -> 500) while SQLite passes.
+    return is_string($s) && trim($s) !== '' ? '%' . strtr(trim($s), ['!' => '!!', '%' => '!%', '_' => '!_']) . '%' : null;
 }
 function tl_expire_invoices(PDO $pdo): void {
     qExec($pdo, "UPDATE invoices SET status = 'expired' WHERE status = 'awaiting_payment' AND expires_at < ?", [tl_now()]);
