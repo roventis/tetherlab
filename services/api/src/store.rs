@@ -37,6 +37,17 @@ pub struct Db {
     pub payment_events: Vec<PaymentEventRecord>,
     #[serde(default)]
     pub device_history: Vec<DeviceHistoryEntry>,
+    #[serde(default)]
+    pub user_subscriptions: Vec<UserSubscription>,
+    #[serde(default)]
+    pub messages: Vec<SupportMessage>,
+    /// Transient, never persisted: set only by delete-user cascade so
+    /// sync_diff may purge that user's append-only history rows (and
+    /// nullify actor references) inside the same transaction.
+    #[serde(skip)]
+    pub purge_user_ids: Vec<String>,
+    #[serde(skip)]
+    pub purge_invoice_ids: Vec<String>,
 }
 
 /// Why a `transact_persist` closure did not commit.

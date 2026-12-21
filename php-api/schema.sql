@@ -49,7 +49,30 @@ CREATE TABLE IF NOT EXISTS networks (
 CREATE TABLE IF NOT EXISTS plans (
             id VARCHAR(36) NOT NULL PRIMARY KEY, name VARCHAR(120) NOT NULL, tier VARCHAR(10) NOT NULL DEFAULT 'pro',
             duration_days BIGINT NOT NULL, price_amount VARCHAR(40) NOT NULL,
-            price_currency VARCHAR(10) NOT NULL, description TEXT NOT NULL, active BIGINT NOT NULL DEFAULT 1
+            price_currency VARCHAR(10) NOT NULL, description TEXT NOT NULL, active BIGINT NOT NULL DEFAULT 1,
+            price_credits BIGINT NOT NULL DEFAULT 0, credits_included BIGINT NOT NULL DEFAULT 0,
+            features TEXT NULL, popular BIGINT NOT NULL DEFAULT 0, sort_order BIGINT NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Subscriptions bought with credits (source=credits) or assigned by an
+-- admin (source=admin); status active|cancelled|expired. Existing installs
+-- get these tables/columns from tl_ensure_subscription_schema in
+-- lib/schema.php (price_credits backfilled from price_amount, 1 USDT =
+-- 1 credit), no manual ALTER needed.
+CREATE TABLE IF NOT EXISTS user_subscriptions (
+            id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL, plan_id VARCHAR(36) NULL,
+            plan_name VARCHAR(120) NOT NULL, status VARCHAR(20) NOT NULL,
+            source VARCHAR(20) NOT NULL, credits_paid BIGINT NOT NULL DEFAULT 0,
+            started_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+            created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Support thread: one thread per user, sender user|admin.
+CREATE TABLE IF NOT EXISTS messages (
+            id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL, sender VARCHAR(10) NOT NULL,
+            sender_id VARCHAR(36) NULL, body TEXT NOT NULL,
+            read_by_user BIGINT NOT NULL DEFAULT 0, read_by_admin BIGINT NOT NULL DEFAULT 0,
+            created_at BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -156,6 +179,14 @@ CREATE INDEX idx_credit_requests_status ON credit_requests (status, created_at);
 CREATE INDEX idx_invoices_user ON invoices (user_id, created_at);
 
 CREATE INDEX idx_audit_created ON audit_logs (created_at);
+
+CREATE INDEX idx_user_subscriptions_user ON user_subscriptions (user_id, created_at);
+
+CREATE INDEX idx_user_subscriptions_status ON user_subscriptions (status, expires_at);
+
+CREATE INDEX idx_messages_user ON messages (user_id, created_at);
+
+CREATE INDEX idx_plans_sort ON plans (active, sort_order);
 
 
 CREATE TABLE IF NOT EXISTS device_history (

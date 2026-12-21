@@ -306,6 +306,7 @@ function h_admin_delete_user(string $id): void {
     tl_admin_rate($auth['user']);
     $hasScreenshotCol = in_array('screenshot_file',
         tl_credit_request_column_names(tl_db(), tl_driver()), true);
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
     $screenshotFiles = [];
     $deleted = tl_tx(function (PDO $pdo) use ($auth, $id, $hasScreenshotCol, &$screenshotFiles) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
@@ -324,6 +325,8 @@ function h_admin_delete_user(string $id): void {
         $del('payment_events', 'DELETE FROM payment_events WHERE invoice_id IN (SELECT id FROM invoices WHERE user_id = ?)', [$id]);
         $del('invoices', 'DELETE FROM invoices WHERE user_id = ?', [$id]);
         $del('notifications', 'DELETE FROM notifications WHERE user_id = ?', [$id]);
+        $del('user_subscriptions', 'DELETE FROM user_subscriptions WHERE user_id = ?', [$id]);
+        $del('messages', 'DELETE FROM messages WHERE user_id = ?', [$id]);
         try { $del('device_history', 'DELETE FROM device_history WHERE user_id = ?', [$id]); } catch (Throwable $e) {}
         if ($hasScreenshotCol) {
             $screenshotFiles = array_map(fn($r) => $r['screenshot_file'],
@@ -342,6 +345,7 @@ function h_admin_delete_user(string $id): void {
         qExec($pdo, 'UPDATE credit_requests SET reviewed_by = NULL WHERE reviewed_by = ?', [$id]);
         qExec($pdo, 'UPDATE ledger SET actor_id = NULL WHERE actor_id = ?', [$id]);
         qExec($pdo, 'UPDATE audit_logs SET actor_id = NULL WHERE actor_id = ?', [$id]);
+        qExec($pdo, 'UPDATE messages SET sender_id = NULL WHERE sender_id = ?', [$id]);
         if (qExec($pdo, 'DELETE FROM users WHERE id = ?', [$id]) === 0) throw errNotFound('user');
         $summary = implode(' ', array_map(fn($k, $v) => "$k=$v", array_keys($counts), $counts));
         tl_audit($pdo, $admin, 'admin.user_delete', 'user', $id,
@@ -714,47 +718,326 @@ function h_admin_update_network(string $id): void {
 }
 function h_admin_plans(): void {
     tl_require_admin();
-    $rows = qAll(tl_db(), 'SELECT * FROM plans ORDER BY duration_days');
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $rows = qAll(tl_db(), 'SELECT * FROM plans ORDER BY sort_order ASC, duration_days ASC, name ASC');
     tl_json(['items' => array_map('tl_fmt_plan', $rows)]);
 }
+/** Legacy super-admin-only plan PATCH; now also stores the v0.1.20 fields
+    (price_credits/credits_included/features/popular/sort_order). */
 function h_admin_update_plan(string $id): void {
     $auth = tl_require_super();
     tl_admin_rate($auth['user']);
     $body = tl_body();
-    if (isset($body['features'])) {
-        $features = $body['features'];
-        if (!is_array($features) || count($features) > 20
-            || array_filter($features, fn($f) => !is_string($f) || $f === '' || strlen($f) > 100)) {
-            throw errBad('features must be at most 20 items of 1-100 characters');
-        }
-        throw errBad('plan features are not supported by this schema');
-    }
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
     $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
         $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'super');
         $candidate = q1($pdo, 'SELECT * FROM plans WHERE id = ?', [$id]);
         if ($candidate === null) throw errNotFound('plan');
-        if (isset($body['name'])) $candidate['name'] = trim((string)$body['name']);
-        if (isset($body['price_amount'])) $candidate['price_amount'] = (string)$body['price_amount'];
-        if (isset($body['price_currency'])) $candidate['price_currency'] = (string)$body['price_currency'];
-        if (isset($body['duration_days'])) $candidate['duration_days'] = (int)$body['duration_days'];
-        if (isset($body['description'])) $candidate['description'] = (string)$body['description'];
-        if (isset($body['active'])) $candidate['active'] = $body['active'] ? 1 : 0;
-        if (trim($candidate['name']) === '' || strlen($candidate['name']) > 120) throw errBad('plan name must be 1-120 characters');
-        if (!is_numeric($candidate['price_amount'])) throw errBad('price amount must be a number');
-        $price = (float)$candidate['price_amount'];
-        if (!is_finite($price) || $price <= 0 || $price > 1000000) throw errBad('price amount must be between 0 and 1,000,000');
-        if (strlen($candidate['price_currency']) < 3 || strlen($candidate['price_currency']) > 5) throw errBad('price currency must be a 3-5 letter code');
-        if ((int)$candidate['duration_days'] < 1 || (int)$candidate['duration_days'] > 3650) throw errBad('duration must be 1-3650 days');
-        if (strlen($candidate['description']) > 2000) throw errBad('description is too long');
-        qExec($pdo, 'UPDATE plans SET name = ?, price_amount = ?, price_currency = ?, duration_days = ?, description = ?, active = ? WHERE id = ?',
-            [$candidate['name'], $candidate['price_amount'], $candidate['price_currency'],
-             $candidate['duration_days'], $candidate['description'], $candidate['active'], $id]);
+        $candidate = tl_apply_plan_body($candidate, $body, false);
+        tl_update_plan_row($pdo, $candidate);
         tl_audit($pdo, $admin, 'admin.plan_update', 'plan', $id,
-            "{$candidate['name']} {$candidate['price_amount']} {$candidate['price_currency']}");
+            "{$candidate['name']} {$candidate['price_amount']} {$candidate['price_currency']} {$candidate['price_credits']} credits");
         return $candidate;
     });
     tl_json(['plan' => tl_fmt_plan($updated)]);
 }
+
+/* ---------------- subscription plans / subscriptions / messages ----------------
+   Admin + super_admin (admin RBAC). Every mutation is audited. */
+function h_admin_subscription_plans(): void {
+    tl_require_admin();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $rows = qAll(tl_db(), 'SELECT * FROM plans ORDER BY sort_order ASC, duration_days ASC, name ASC');
+    tl_json(['items' => array_map('tl_fmt_plan', $rows)]);
+}
+function h_admin_create_subscription_plan(): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $plan = tl_tx(function (PDO $pdo) use ($auth, $body) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $maxSort = q1($pdo, 'SELECT MAX(sort_order) AS m FROM plans');
+        $candidate = tl_apply_plan_body([
+            'id' => tl_uuid(), 'name' => '', 'tier' => 'pro', 'duration_days' => 30,
+            'price_amount' => '0', 'price_currency' => 'USDT', 'description' => '',
+            'active' => 1, 'price_credits' => 0, 'credits_included' => 0,
+            'features' => '', 'popular' => 0,
+            'sort_order' => (int)($maxSort['m'] ?? 0) + 1,
+        ], $body, true);
+        tl_insert_plan($pdo, $candidate);
+        tl_audit($pdo, $admin, 'admin.subscription_plan_create', 'subscription_plan', $candidate['id'],
+            "{$candidate['name']} {$candidate['duration_days']} days {$candidate['price_credits']} credits");
+        return $candidate;
+    });
+    tl_json(['plan' => tl_fmt_plan($plan)]);
+}
+function h_admin_update_subscription_plan(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $candidate = q1($pdo, 'SELECT * FROM plans WHERE id = ?', [$id]);
+        if ($candidate === null) throw errNotFound('plan');
+        $candidate = tl_apply_plan_body($candidate, $body, false);
+        tl_update_plan_row($pdo, $candidate);
+        tl_audit($pdo, $admin, 'admin.subscription_plan_update', 'subscription_plan', $id,
+            "{$candidate['name']} {$candidate['duration_days']} days {$candidate['price_credits']} credits active="
+            . ($candidate['active'] ? 'true' : 'false'));
+        return $candidate;
+    });
+    tl_json(['plan' => tl_fmt_plan($updated)]);
+}
+/** Hard-delete a plan with no subscriptions; a plan with subscription
+    history is disabled instead so history stays meaningful. */
+function h_admin_delete_subscription_plan(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $result = tl_tx(function (PDO $pdo) use ($auth, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $plan = q1($pdo, 'SELECT * FROM plans WHERE id = ?', [$id]);
+        if ($plan === null) throw errNotFound('plan');
+        $subs = qCount($pdo, 'SELECT COUNT(*) FROM user_subscriptions WHERE plan_id = ?', [$id]);
+        if ($subs > 0) {
+            qExec($pdo, 'UPDATE plans SET active = 0 WHERE id = ?', [$id]);
+            $plan['active'] = 0;
+            tl_audit($pdo, $admin, 'admin.subscription_plan_delete', 'subscription_plan', $id,
+                "{$plan['name']} disabled (has $subs subscriptions)");
+            return ['ok' => true, 'deleted' => false, 'disabled' => true, 'plan' => tl_fmt_plan($plan)];
+        }
+        qExec($pdo, 'DELETE FROM plans WHERE id = ?', [$id]);
+        tl_audit($pdo, $admin, 'admin.subscription_plan_delete', 'subscription_plan', $id,
+            "{$plan['name']} deleted");
+        return ['ok' => true, 'deleted' => true, 'disabled' => false];
+    });
+    tl_json($result);
+}
+function h_admin_subscriptions(): void {
+    tl_require_admin();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $result = tl_tx(function (PDO $pdo) {
+        tl_expire_subscriptions($pdo, null);
+        $where = [];
+        $params = [];
+        if (!empty($_GET['status'])) { $where[] = 's.status = ?'; $params[] = (string)$_GET['status']; }
+        if (!empty($_GET['user_id'])) { $where[] = 's.user_id = ?'; $params[] = (string)$_GET['user_id']; }
+        $search = tl_search();
+        if ($search !== null) {
+            $where[] = "(s.plan_name LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')";
+            array_push($params, $search, $search, $search);
+        }
+        $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+        $from = "FROM user_subscriptions s LEFT JOIN users u ON u.id = s.user_id$whereSql";
+        $total = qCount($pdo, "SELECT COUNT(*) $from", $params);
+        [$limit, $offset] = tl_page_params();
+        $rows = qAll($pdo, "SELECT s.*, u.full_name AS u_name, u.email AS u_email $from
+                            ORDER BY s.created_at DESC, s.expires_at DESC LIMIT ? OFFSET ?",
+            [...$params, $limit, $offset]);
+        $items = array_map(fn($r) => tl_fmt_subscription($r, ['full_name' => $r['u_name'], 'email' => $r['u_email']]), $rows);
+        return tl_paginate($items, $total);
+    });
+    tl_json($result);
+}
+/** Assign (or stack/extend) a plan for a user with no credit deduction. */
+function h_admin_assign_subscription(): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $userId = trim((string)($body['user_id'] ?? ''));
+    $planId = trim((string)($body['plan_id'] ?? ''));
+    if ($userId === '' || $planId === '') throw errBad('user_id and plan_id are required');
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $sub = tl_tx(function (PDO $pdo) use ($auth, $userId, $planId) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        tl_expire_subscriptions($pdo, $userId);
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$userId]);
+        if ($user === null) throw errNotFound('user');
+        // Admin assignment may use an inactive plan (comp/manual grant).
+        $plan = q1($pdo, 'SELECT * FROM plans WHERE id = ?', [$planId]);
+        if ($plan === null) throw errNotFound('plan');
+        $sub = tl_create_subscription($pdo, $user, $plan, 'admin', 0);
+        tl_audit($pdo, $admin, 'admin.subscription_assign', 'subscription', $sub['id'],
+            "{$plan['name']} assigned to {$user['email']}; expires " . gmdate('Y-m-d', $sub['expires_at']));
+        tl_notify($pdo, $user['id'], 'Subscription active',
+            "{$plan['name']} is active until " . gmdate('Y-m-d', $sub['expires_at']) . '.', 'success');
+        return tl_fmt_subscription($sub, $user);
+    });
+    tl_json(['subscription' => $sub]);
+}
+function h_admin_extend_subscription(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    if (!isset($body['days'])) throw errBad('days is required');
+    $days = tl_int_input($body['days'], 'days');
+    if ($days < 1 || $days > 3650) throw errBad('days must be 1-3650');
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $sub = tl_tx(function (PDO $pdo) use ($auth, $id, $days) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $sub = q1($pdo, 'SELECT * FROM user_subscriptions WHERE id = ?' . tl_for_update(), [$id]);
+        if ($sub === null) throw errNotFound('subscription');
+        if ($sub['status'] === 'cancelled') {
+            throw errConflict('subscription_cancelled', 'a cancelled subscription cannot be extended; assign a new one');
+        }
+        $expires = max(tl_now(), (int)$sub['expires_at']) + $days * 86400;
+        qExec($pdo, "UPDATE user_subscriptions SET status = 'active', expires_at = ?, updated_at = ? WHERE id = ?",
+            [$expires, tl_now(), $id]);
+        $sub['status'] = 'active';
+        $sub['expires_at'] = $expires;
+        $sub['updated_at'] = tl_now();
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$sub['user_id']]);
+        if ($user !== null) {
+            $userExpiry = max($expires, (int)($user['subscription_expires_at'] ?? 0));
+            qExec($pdo, "UPDATE users SET subscription_tier = 'pro', subscription_expires_at = ? WHERE id = ?",
+                [$userExpiry, $user['id']]);
+            tl_notify($pdo, $user['id'], 'Subscription extended',
+                "{$sub['plan_name']} now runs until " . gmdate('Y-m-d', $expires) . '.', 'success');
+        }
+        tl_audit($pdo, $admin, 'admin.subscription_extend', 'subscription', $id,
+            "+$days days; expires " . gmdate('Y-m-d', $expires));
+        return tl_fmt_subscription($sub, $user);
+    });
+    tl_json(['subscription' => $sub]);
+}
+function h_admin_cancel_subscription(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $sub = tl_tx(function (PDO $pdo) use ($auth, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $sub = q1($pdo, 'SELECT * FROM user_subscriptions WHERE id = ?' . tl_for_update(), [$id]);
+        if ($sub === null) throw errNotFound('subscription');
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$sub['user_id']]);
+        if ($sub['status'] === 'active' && (int)$sub['expires_at'] > tl_now()) {
+            qExec($pdo, "UPDATE user_subscriptions SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                [tl_now(), $id]);
+            $sub['status'] = 'cancelled';
+            $sub['updated_at'] = tl_now();
+            // Tier falls back to any remaining active subscription, else
+            // free (a later non-subscription expiry is preserved).
+            tl_sync_user_tier($pdo, $sub['user_id']);
+            if ($user !== null) {
+                tl_notify($pdo, $user['id'], 'Subscription cancelled',
+                    "{$sub['plan_name']} was cancelled by an administrator.", 'warning');
+            }
+            tl_audit($pdo, $admin, 'admin.subscription_cancel', 'subscription', $id,
+                "{$sub['plan_name']} cancelled for " . ($user['email'] ?? $sub['user_id']));
+        } elseif ($sub['status'] === 'active') {
+            qExec($pdo, "UPDATE user_subscriptions SET status = 'expired', updated_at = ? WHERE id = ?",
+                [tl_now(), $id]);
+            $sub['status'] = 'expired';
+            $sub['updated_at'] = tl_now();
+            tl_sync_user_tier($pdo, $sub['user_id']);
+            tl_audit($pdo, $admin, 'admin.subscription_cancel', 'subscription', $id,
+                "{$sub['plan_name']} already expired");
+        }
+        return tl_fmt_subscription($sub, $user);
+    });
+    tl_json(['subscription' => $sub]);
+}
+function tl_admin_message_user_summary(array $u): array {
+    $device = null;
+    if (!empty($u['last_device_json'])) {
+        $decoded = json_decode((string)$u['last_device_json'], true);
+        if (is_array($decoded)) $device = $decoded;
+    }
+    return [
+        'ip' => $u['last_seen_ip'] ?? $u['last_login_ip'] ?? $u['registration_ip'] ?? null,
+        'last_seen_ip' => $u['last_seen_ip'] ?? null,
+        'last_login_ip' => $u['last_login_ip'] ?? null,
+        'registration_ip' => $u['registration_ip'] ?? null,
+        'geo_country' => $u['geo_country'] ?? null,
+        'geo_region' => $u['geo_region'] ?? null,
+        'geo_city' => $u['geo_city'] ?? null,
+        'device' => $device,
+        'last_device' => $device,
+    ];
+}
+function h_admin_messages(): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    tl_ensure_subscription_schema($pdo, tl_driver());
+    tl_ensure_user_device_schema($pdo, tl_driver());
+    $threads = qAll($pdo, "SELECT m.user_id,
+            COUNT(*) AS total_messages,
+            SUM(CASE WHEN m.sender = 'user' AND m.read_by_admin = 0 THEN 1 ELSE 0 END) AS unread_admin,
+            MAX(m.created_at) AS last_at
+        FROM messages m GROUP BY m.user_id ORDER BY last_at DESC");
+    $items = [];
+    foreach ($threads as $t) {
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$t['user_id']]);
+        if ($user === null) continue;
+        $last = q1($pdo, 'SELECT * FROM messages WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
+            [$t['user_id']]);
+        $items[] = array_merge([
+            'user_id' => $user['id'],
+            'user_name' => $user['full_name'], 'user_email' => $user['email'],
+            'full_name' => $user['full_name'], 'email' => $user['email'],
+            'subscription_tier' => tl_effective_tier($user),
+            'last_message' => $last['body'] ?? null, 'last_body' => $last['body'] ?? null,
+            'last_sender' => $last['sender'] ?? null,
+            'last_message_at' => tl_iso((int)$t['last_at']), 'last_at' => tl_iso((int)$t['last_at']),
+            'unread_admin' => (int)$t['unread_admin'], 'unread' => (int)$t['unread_admin'],
+            'total_messages' => (int)$t['total_messages'],
+        ], tl_admin_message_user_summary($user));
+    }
+    tl_json(['items' => $items, 'total' => count($items)]);
+}
+function h_admin_message_thread(string $userId): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    tl_ensure_subscription_schema($pdo, tl_driver());
+    tl_ensure_user_device_schema($pdo, tl_driver());
+    $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$userId]);
+    if ($user === null) throw errNotFound('user');
+    $rows = qAll($pdo, 'SELECT * FROM messages WHERE user_id = ? ORDER BY created_at ASC, id ASC', [$userId]);
+    $unread = qCount($pdo, "SELECT COUNT(*) FROM messages WHERE user_id = ? AND sender = 'user' AND read_by_admin = 0",
+        [$userId]);
+    tl_json([
+        'user' => array_merge(tl_admin_user($user), tl_admin_message_user_summary($user)),
+        'items' => array_map('tl_fmt_message', $rows),
+        'unread_admin' => $unread, 'unread' => $unread,
+    ]);
+}
+function h_admin_reply_message(string $userId): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $text = tl_validate_message_body(tl_body());
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $message = tl_tx(function (PDO $pdo) use ($auth, $userId, $text) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$userId]);
+        if ($user === null) throw errNotFound('user');
+        $message = [
+            'id' => tl_uuid(), 'user_id' => $userId, 'sender' => 'admin',
+            'sender_id' => $admin['id'], 'body' => $text,
+            'read_by_user' => 0, 'read_by_admin' => 1,
+            'created_at' => tl_next_message_time($pdo, $userId),
+        ];
+        qExec($pdo, 'INSERT INTO messages (id, user_id, sender, sender_id, body, read_by_user, read_by_admin, created_at)
+                     VALUES (?, ?, ?, ?, ?, 0, 1, ?)',
+            [$message['id'], $userId, 'admin', $admin['id'], $text, $message['created_at']]);
+        tl_notify($pdo, $userId, 'New message from support', $text, 'info');
+        tl_audit($pdo, $admin, 'admin.message_reply', 'message', $message['id'],
+            "support reply to {$user['email']}");
+        return $message;
+    });
+    tl_json(['message' => tl_fmt_message($message)]);
+}
+function h_admin_messages_read(string $userId): void {
+    $auth = tl_require_admin();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    tl_tx(function (PDO $pdo) use ($auth, $userId) {
+        tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        if (q1($pdo, 'SELECT id FROM users WHERE id = ?', [$userId]) === null) throw errNotFound('user');
+        qExec($pdo, "UPDATE messages SET read_by_admin = 1 WHERE user_id = ? AND sender = 'user'", [$userId]);
+    });
+    tl_json(['ok' => true, 'unread_admin' => 0, 'unread' => 0]);
+}
+
 function h_admin_audit_logs(): void {
     tl_require_admin();
     $pdo = tl_db();

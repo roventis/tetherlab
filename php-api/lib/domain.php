@@ -123,13 +123,221 @@ function tl_fmt_testnet(array $r): array {
         'note' => $r['note'], 'created_at' => tl_iso((int)$r['created_at']),
     ];
 }
+function tl_plan_features_list($raw): array {
+    if (is_array($raw)) $lines = $raw;
+    else $lines = preg_split('/\r\n|\r|\n/', (string)($raw ?? ''));
+    $out = [];
+    foreach ($lines as $line) {
+        $line = trim((string)$line);
+        if ($line !== '') $out[] = $line;
+    }
+    return $out;
+}
 function tl_fmt_plan(array $p): array {
+    $features = tl_plan_features_list($p['features'] ?? '');
     return [
         'id' => $p['id'], 'name' => $p['name'], 'tier' => 'pro',
         'duration_days' => (int)$p['duration_days'],
         'price_amount' => (string)$p['price_amount'], 'price_currency' => $p['price_currency'],
+        // Numeric USDT price (= price_amount) and the credit price actually
+        // charged by POST /subscription/purchase (1 USDT = 1 credit).
+        'price_usdt' => (float)$p['price_amount'],
+        'price_credits' => (int)($p['price_credits'] ?? 0),
+        'credits_included' => (int)($p['credits_included'] ?? 0),
+        'features' => $features,
+        'features_text' => implode("\n", $features),
+        'popular' => (bool)(int)($p['popular'] ?? 0),
+        'sort_order' => (int)($p['sort_order'] ?? 0),
         'description' => $p['description'], 'active' => (bool)(int)$p['active'],
     ];
+}
+/** Computed status: an active row past expires_at reads as expired even
+    before the lazy-expiry write lands. */
+function tl_subscription_status(array $s): string {
+    if ($s['status'] === 'active' && (int)$s['expires_at'] <= tl_now()) return 'expired';
+    return (string)$s['status'];
+}
+function tl_fmt_subscription(array $s, ?array $user = null): array {
+    $out = [
+        'id' => $s['id'], 'user_id' => $s['user_id'], 'plan_id' => $s['plan_id'],
+        'plan_name' => $s['plan_name'], 'status' => tl_subscription_status($s),
+        'source' => $s['source'], 'credits_paid' => (int)$s['credits_paid'],
+        'started_at' => tl_iso((int)$s['started_at']),
+        'expires_at' => tl_iso((int)$s['expires_at']),
+        'created_at' => tl_iso((int)$s['created_at']),
+        'updated_at' => tl_iso((int)$s['updated_at']),
+    ];
+    if ($user !== null) {
+        $out['user_name'] = $user['full_name'] ?? null;
+        $out['user_email'] = $user['email'] ?? null;
+    }
+    return $out;
+}
+function tl_fmt_message(array $m): array {
+    return [
+        'id' => $m['id'], 'user_id' => $m['user_id'], 'sender' => $m['sender'],
+        'sender_id' => $m['sender_id'], 'body' => $m['body'],
+        'read_by_user' => (bool)(int)$m['read_by_user'],
+        'read_by_admin' => (bool)(int)$m['read_by_admin'],
+        'created_at' => tl_iso((int)$m['created_at']),
+    ];
+}
+function tl_bool_input($value, string $field): int {
+    if (is_bool($value)) return $value ? 1 : 0;
+    if (is_int($value) && ($value === 0 || $value === 1)) return $value;
+    if (is_string($value) && in_array(strtolower(trim($value)), ['1', 'true', 'yes'], true)) return 1;
+    if (is_string($value) && in_array(strtolower(trim($value)), ['0', 'false', 'no'], true)) return 0;
+    throw errBad("$field must be a boolean");
+}
+function tl_int_input($value, string $field): int {
+    if (is_int($value)) return $value;
+    if (is_float($value) && floor($value) === $value) return (int)$value;
+    if (is_string($value) && preg_match('/^-?\d+$/', trim($value))) return (int)trim($value);
+    throw errBad("$field must be an integer");
+}
+/** Apply plan fields from an admin body onto a candidate row (create or
+    patch) and validate. Accepts price_amount (string|number), price_usdt
+    (number) and features (array of strings or newline text). On create,
+    when only one of price_credits / price_amount is given the other is
+    mirrored 1:1 (1 USDT = 1 credit); on patch fields change only when sent. */
+function tl_apply_plan_body(array $candidate, array $body, bool $isCreate): array {
+    if (isset($body['name'])) $candidate['name'] = trim((string)$body['name']);
+    if (isset($body['duration_days'])) $candidate['duration_days'] = tl_int_input($body['duration_days'], 'duration_days');
+    $priceSent = false;
+    if (isset($body['price_usdt'])) {
+        if (!is_numeric($body['price_usdt'])) throw errBad('price_usdt must be a number');
+        $candidate['price_amount'] = rtrim(rtrim(number_format((float)$body['price_usdt'], 6, '.', ''), '0'), '.');
+        if ($candidate['price_amount'] === '' || $candidate['price_amount'] === '-0') $candidate['price_amount'] = '0';
+        $priceSent = true;
+    }
+    if (isset($body['price_amount'])) {
+        if (!is_numeric($body['price_amount'])) throw errBad('price amount must be a number');
+        $candidate['price_amount'] = trim((string)$body['price_amount']);
+        $priceSent = true;
+    }
+    if (isset($body['price_currency'])) $candidate['price_currency'] = strtoupper(trim((string)$body['price_currency']));
+    if (isset($body['description'])) $candidate['description'] = (string)$body['description'];
+    if (isset($body['active'])) $candidate['active'] = tl_bool_input($body['active'], 'active');
+    if (isset($body['price_credits'])) $candidate['price_credits'] = tl_int_input($body['price_credits'], 'price_credits');
+    if (isset($body['credits_included'])) $candidate['credits_included'] = tl_int_input($body['credits_included'], 'credits_included');
+    if (isset($body['popular'])) $candidate['popular'] = tl_bool_input($body['popular'], 'popular');
+    if (isset($body['sort_order'])) $candidate['sort_order'] = tl_int_input($body['sort_order'], 'sort_order');
+    if (array_key_exists('features', $body) || array_key_exists('features_text', $body)) {
+        $raw = $body['features'] ?? $body['features_text'];
+        if (!is_array($raw) && !is_string($raw)) throw errBad('features must be a list or newline text');
+        $features = tl_plan_features_list($raw);
+        if (count($features) > 20 || array_filter($features, fn($f) => strlen($f) > 100)) {
+            throw errBad('features must be at most 20 items of 1-100 characters');
+        }
+        $candidate['features'] = implode("\n", $features);
+    }
+    if ($isCreate) {
+        if ($priceSent && !isset($body['price_credits'])) {
+            $candidate['price_credits'] = (int)round((float)$candidate['price_amount']);
+        } elseif (!$priceSent && isset($body['price_credits'])) {
+            $candidate['price_amount'] = (string)(int)$candidate['price_credits'];
+        }
+    }
+    if (trim((string)$candidate['name']) === '' || strlen((string)$candidate['name']) > 120) throw errBad('plan name must be 1-120 characters');
+    if (!is_numeric($candidate['price_amount'])) throw errBad('price amount must be a number');
+    $price = (float)$candidate['price_amount'];
+    if (!is_finite($price) || $price < 0 || $price > 1000000) throw errBad('price amount must be between 0 and 1,000,000');
+    if (!preg_match('/^[A-Z]{3,5}$/', (string)$candidate['price_currency'])) throw errBad('price currency must be a 3-5 letter code');
+    if ((int)$candidate['duration_days'] < 1 || (int)$candidate['duration_days'] > 3650) throw errBad('duration must be 1-3650 days');
+    if (strlen((string)$candidate['description']) > 2000) throw errBad('description is too long');
+    if ((int)$candidate['price_credits'] < 0 || (int)$candidate['price_credits'] > 1000000) throw errBad('price_credits must be between 0 and 1,000,000');
+    if ((int)$candidate['credits_included'] < 0 || (int)$candidate['credits_included'] > 1000000) throw errBad('credits_included must be between 0 and 1,000,000');
+    if ((int)$candidate['sort_order'] < -100000 || (int)$candidate['sort_order'] > 100000) throw errBad('sort_order out of range');
+    $candidate['tier'] = 'pro';
+    return $candidate;
+}
+function tl_insert_plan(PDO $pdo, array $p): void {
+    qExec($pdo, 'INSERT INTO plans (id, name, tier, duration_days, price_amount, price_currency, description, active, price_credits, credits_included, features, popular, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [$p['id'], $p['name'], 'pro', (int)$p['duration_days'], (string)$p['price_amount'],
+         $p['price_currency'], $p['description'], (int)$p['active'], (int)$p['price_credits'],
+         (int)$p['credits_included'], $p['features'] ?? '', (int)$p['popular'], (int)$p['sort_order']]);
+}
+function tl_update_plan_row(PDO $pdo, array $p): void {
+    qExec($pdo, 'UPDATE plans SET name = ?, tier = ?, duration_days = ?, price_amount = ?, price_currency = ?,
+                 description = ?, active = ?, price_credits = ?, credits_included = ?, features = ?,
+                 popular = ?, sort_order = ? WHERE id = ?',
+        [$p['name'], 'pro', (int)$p['duration_days'], (string)$p['price_amount'], $p['price_currency'],
+         $p['description'], (int)$p['active'], (int)$p['price_credits'], (int)$p['credits_included'],
+         $p['features'] ?? '', (int)$p['popular'], (int)$p['sort_order'], $p['id']]);
+}
+/* ---- subscription state helpers (call inside tl_tx) ---- */
+/** Lazily mark a user's (or, when $userId is null, every) active-but-past-
+    expiry subscription expired; drop the user to free when no active
+    subscription and no later non-subscription expiry remains. */
+function tl_expire_subscriptions(PDO $pdo, ?string $userId): void {
+    $now = tl_now();
+    $where = "status = 'active' AND expires_at <= ?";
+    $params = [$now];
+    if ($userId !== null) { $where .= ' AND user_id = ?'; $params[] = $userId; }
+    $stale = qAll($pdo, "SELECT DISTINCT user_id FROM user_subscriptions WHERE $where", $params);
+    if (!$stale) return;
+    qExec($pdo, "UPDATE user_subscriptions SET status = 'expired', updated_at = ? WHERE $where",
+        array_merge([$now], $params));
+    foreach ($stale as $row) tl_sync_user_tier($pdo, $row['user_id']);
+}
+/** Recompute users.subscription_tier/expires from active subscriptions.
+    A future expiry later than every subscription (e.g. verified-invoice
+    Pro) is preserved; otherwise free/null when nothing is active. */
+function tl_sync_user_tier(PDO $pdo, string $userId): void {
+    $now = tl_now();
+    $best = q1($pdo, "SELECT MAX(expires_at) AS m FROM user_subscriptions
+                      WHERE user_id = ? AND status = 'active' AND expires_at > ?", [$userId, $now]);
+    $user = q1($pdo, 'SELECT subscription_tier, subscription_expires_at FROM users WHERE id = ?', [$userId]);
+    if ($user === null) return;
+    $userExpiry = $user['subscription_expires_at'] === null ? null : (int)$user['subscription_expires_at'];
+    if ($best !== null && $best['m'] !== null) {
+        $expiry = max((int)$best['m'], ($userExpiry !== null && $userExpiry > $now) ? $userExpiry : 0);
+        qExec($pdo, "UPDATE users SET subscription_tier = 'pro', subscription_expires_at = ? WHERE id = ?",
+            [$expiry, $userId]);
+    } elseif ($userExpiry !== null && $userExpiry > $now && $user['subscription_tier'] === 'pro'
+        && qCount($pdo, 'SELECT COUNT(*) FROM user_subscriptions WHERE user_id = ? AND expires_at = ?',
+            [$userId, $userExpiry]) === 0) {
+        // Pro from another source (verified invoice) with no matching
+        // subscription row: leave it alone.
+        return;
+    } else {
+        qExec($pdo, "UPDATE users SET subscription_tier = 'free', subscription_expires_at = NULL WHERE id = ?",
+            [$userId]);
+    }
+}
+/** Current (active, unexpired) subscription row for a user, latest expiry. */
+function tl_current_subscription(PDO $pdo, string $userId): ?array {
+    return q1($pdo, "SELECT * FROM user_subscriptions
+                     WHERE user_id = ? AND status = 'active' AND expires_at > ?
+                     ORDER BY expires_at DESC, created_at DESC LIMIT 1", [$userId, tl_now()]);
+}
+/** Expiry base for a new/assigned subscription: stacks on remaining Pro. */
+function tl_subscription_base(PDO $pdo, array $user): int {
+    $base = tl_now();
+    $current = tl_current_subscription($pdo, $user['id']);
+    if ($current !== null) $base = max($base, (int)$current['expires_at']);
+    if (($user['subscription_tier'] ?? '') === 'pro' && !empty($user['subscription_expires_at'])) {
+        $base = max($base, (int)$user['subscription_expires_at']);
+    }
+    return $base;
+}
+function tl_create_subscription(PDO $pdo, array $user, array $plan, string $source, int $creditsPaid): array {
+    $now = tl_now();
+    $expires = tl_subscription_base($pdo, $user) + (int)$plan['duration_days'] * 86400;
+    $sub = [
+        'id' => tl_uuid(), 'user_id' => $user['id'], 'plan_id' => $plan['id'],
+        'plan_name' => $plan['name'], 'status' => 'active', 'source' => $source,
+        'credits_paid' => $creditsPaid, 'started_at' => $now, 'expires_at' => $expires,
+        'created_at' => $now, 'updated_at' => $now,
+    ];
+    qExec($pdo, 'INSERT INTO user_subscriptions (id, user_id, plan_id, plan_name, status, source, credits_paid, started_at, expires_at, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [$sub['id'], $sub['user_id'], $sub['plan_id'], $sub['plan_name'], 'active', $source,
+         $creditsPaid, $now, $expires, $now, $now]);
+    qExec($pdo, "UPDATE users SET subscription_tier = 'pro', subscription_expires_at = ? WHERE id = ?",
+        [$expires, $user['id']]);
+    return $sub;
 }
 function tl_fmt_invoice(array $i): array {
     return [
@@ -317,10 +525,11 @@ function tl_seed_catalogue(PDO $pdo): void {
         }
     }
     if (qCount($pdo, 'SELECT COUNT(*) FROM plans') === 0) {
-        qExec($pdo, 'INSERT INTO plans (id, name, tier, duration_days, price_amount, price_currency, description, active)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
+        qExec($pdo, 'INSERT INTO plans (id, name, tier, duration_days, price_amount, price_currency, description, active, price_credits, credits_included, features, popular, sort_order)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 10, 0, ?, 1, 1)',
             [tl_uuid(), 'TETHERLAB Pro — 30 days', 'pro', 30, '10', 'USDT',
-             'Software subscription access only. Payment never buys tokens or credits. Price is admin-configurable pricing until a real payment provider is connected.']);
+             'Software subscription access only. Payment never buys tokens or credits. Price is admin-configurable pricing until a real payment provider is connected.',
+             '']);
     }
     if (q1($pdo, 'SELECT id FROM settings WHERE id = 1') === null) {
         qExec($pdo, 'INSERT INTO settings (id, data) VALUES (1, ?)', [json_encode(tl_seed_settings())]);

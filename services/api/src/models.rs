@@ -437,7 +437,12 @@ pub struct TestnetRecord {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Subscription plan. `price_amount` (string, legacy) and the derived
+/// numeric `price_usdt` are the USDT price; `price_credits` is what
+/// POST /subscription/purchase actually charges (1 USDT = 1 credit).
+/// `features_text` is the stored newline list; the wire form emits both
+/// `features` (array) and `features_text` (newline string).
+#[derive(Clone, Debug, Deserialize)]
 pub struct SubscriptionPlan {
     pub id: String,
     pub name: String,
@@ -447,6 +452,92 @@ pub struct SubscriptionPlan {
     pub price_currency: String,
     pub description: String,
     pub active: bool,
+    #[serde(default)]
+    pub price_credits: i64,
+    #[serde(default)]
+    pub credits_included: i64,
+    #[serde(default)]
+    pub features_text: String,
+    #[serde(default)]
+    pub popular: bool,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+impl SubscriptionPlan {
+    pub fn features(&self) -> Vec<String> {
+        self.features_text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+    pub fn price_usdt(&self) -> f64 {
+        self.price_amount.trim().parse().unwrap_or(0.0)
+    }
+}
+impl Serialize for SubscriptionPlan {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("SubscriptionPlan", 15)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("name", &self.name)?;
+        out.serialize_field("tier", &self.tier)?;
+        out.serialize_field("duration_days", &self.duration_days)?;
+        out.serialize_field("price_amount", &self.price_amount)?;
+        out.serialize_field("price_currency", &self.price_currency)?;
+        out.serialize_field("price_usdt", &self.price_usdt())?;
+        out.serialize_field("price_credits", &self.price_credits)?;
+        out.serialize_field("credits_included", &self.credits_included)?;
+        out.serialize_field("features", &self.features())?;
+        out.serialize_field("features_text", &self.features_text)?;
+        out.serialize_field("popular", &self.popular)?;
+        out.serialize_field("sort_order", &self.sort_order)?;
+        out.serialize_field("description", &self.description)?;
+        out.serialize_field("active", &self.active)?;
+        out.end()
+    }
+}
+
+/// One subscription purchase/assignment. Stacking creates a new row whose
+/// expires_at extends past the previous expiry; history is preserved.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserSubscription {
+    pub id: String,
+    pub user_id: String,
+    pub plan_id: Option<String>,
+    pub plan_name: String,
+    pub status: String, // active | cancelled | expired
+    pub source: String, // credits | admin
+    pub credits_paid: i64,
+    pub started_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+impl UserSubscription {
+    /// Computed status: active past expiry reads as expired even before
+    /// the lazy-expiry write lands.
+    pub fn computed_status(&self, at: DateTime<Utc>) -> &str {
+        if self.status == "active" && self.expires_at <= at {
+            "expired"
+        } else {
+            &self.status
+        }
+    }
+}
+
+/// Support-thread message; one thread per user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SupportMessage {
+    pub id: String,
+    pub user_id: String,
+    pub sender: String, // user | admin
+    pub sender_id: Option<String>,
+    pub body: String,
+    pub read_by_user: bool,
+    pub read_by_admin: bool,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Crypto subscription invoice. Buys software access only — never tokens,
@@ -651,6 +742,42 @@ mod tests {
         assert!(back.firebase_subject.is_none());
         assert_eq!(back.auth_version, 0);
         assert_eq!(back.email, "a@example.com");
+    }
+
+    #[test]
+    fn plan_wire_shape_has_credit_price_features_and_usdt() {
+        let plan = SubscriptionPlan {
+            id: "p1".into(),
+            name: "Pro".into(),
+            tier: "pro".into(),
+            duration_days: 30,
+            price_amount: "9.50".into(),
+            price_currency: "USDT".into(),
+            description: String::new(),
+            active: true,
+            price_credits: 10,
+            credits_included: 5,
+            features_text: "Fast support\nBonus credits".into(),
+            popular: true,
+            sort_order: 2,
+        };
+        let v: serde_json::Value = serde_json::to_value(&plan).unwrap();
+        assert_eq!(v["price_usdt"], 9.5);
+        assert_eq!(v["price_credits"], 10);
+        assert_eq!(v["credits_included"], 5);
+        assert_eq!(
+            v["features"],
+            serde_json::json!(["Fast support", "Bonus credits"])
+        );
+        assert_eq!(v["features_text"], "Fast support\nBonus credits");
+        assert_eq!(v["popular"], true);
+        assert_eq!(v["sort_order"], 2);
+        // Legacy stored plan JSON without the new fields still loads.
+        let old = r#"{"id":"p0","name":"Old","tier":"pro","duration_days":30,
+            "price_amount":"10","price_currency":"USDT","description":"","active":true}"#;
+        let back: SubscriptionPlan = serde_json::from_str(old).unwrap();
+        assert_eq!(back.price_credits, 0);
+        assert!(back.features().is_empty());
     }
 
     #[test]

@@ -56,7 +56,22 @@ function tl_schema_statements(string $driver): array {
         "CREATE TABLE IF NOT EXISTS plans (
             id $id PRIMARY KEY, name VARCHAR(120) NOT NULL, tier VARCHAR(10) NOT NULL DEFAULT 'pro',
             duration_days $int NOT NULL, price_amount VARCHAR(40) NOT NULL,
-            price_currency VARCHAR(10) NOT NULL, description $text NOT NULL, active $int NOT NULL DEFAULT 1
+            price_currency VARCHAR(10) NOT NULL, description $text NOT NULL, active $int NOT NULL DEFAULT 1,
+            price_credits $int NOT NULL DEFAULT 0, credits_included $int NOT NULL DEFAULT 0,
+            features $text NULL, popular $int NOT NULL DEFAULT 0, sort_order $int NOT NULL DEFAULT 0
+        )$engine",
+        "CREATE TABLE IF NOT EXISTS user_subscriptions (
+            id $id PRIMARY KEY, user_id VARCHAR(36) NOT NULL, plan_id VARCHAR(36) NULL,
+            plan_name VARCHAR(120) NOT NULL, status VARCHAR(20) NOT NULL,
+            source VARCHAR(20) NOT NULL, credits_paid $int NOT NULL DEFAULT 0,
+            started_at $int NOT NULL, expires_at $int NOT NULL,
+            created_at $int NOT NULL, updated_at $int NOT NULL
+        )$engine",
+        "CREATE TABLE IF NOT EXISTS messages (
+            id $id PRIMARY KEY, user_id VARCHAR(36) NOT NULL, sender VARCHAR(10) NOT NULL,
+            sender_id VARCHAR(36) NULL, body $text NOT NULL,
+            read_by_user $int NOT NULL DEFAULT 0, read_by_admin $int NOT NULL DEFAULT 0,
+            created_at $int NOT NULL
         )$engine",
         "CREATE TABLE IF NOT EXISTS settings (
             id $int NOT NULL PRIMARY KEY, data $text NOT NULL
@@ -140,6 +155,10 @@ function tl_schema_statements(string $driver): array {
         'CREATE INDEX idx_credit_requests_status ON credit_requests (status, created_at)',
         'CREATE INDEX idx_invoices_user ON invoices (user_id, created_at)',
         'CREATE INDEX idx_audit_created ON audit_logs (created_at)',
+        'CREATE INDEX idx_user_subscriptions_user ON user_subscriptions (user_id, created_at)',
+        'CREATE INDEX idx_user_subscriptions_status ON user_subscriptions (status, expires_at)',
+        'CREATE INDEX idx_messages_user ON messages (user_id, created_at)',
+        'CREATE INDEX idx_plans_sort ON plans (active, sort_order)',
     ];
     if ($mysql) {
         // MySQL has no CREATE INDEX IF NOT EXISTS; installer checks first.
@@ -162,6 +181,7 @@ function tl_create_schema(PDO $pdo, string $driver): void {
     }
     tl_ensure_credit_purchase_schema($pdo, $driver);
     tl_ensure_user_device_schema($pdo, $driver);
+    tl_ensure_subscription_schema($pdo, $driver);
 }
 
 /** Credit-purchase columns added after first release. Existing installs
@@ -286,5 +306,88 @@ function tl_ensure_user_device_schema(PDO $pdo, string $driver): void {
     $pdo->exec("CREATE TABLE IF NOT EXISTS ip_geo_cache (
         ip VARCHAR(45) NOT NULL PRIMARY KEY, country VARCHAR(80) NULL,
         region VARCHAR(80) NULL, city VARCHAR(80) NULL, created_at $int NOT NULL)$engine");
+    $done = true;
+}
+
+/** Column names of a table (either dialect); [] when table is absent. */
+function tl_table_column_names(PDO $pdo, string $driver, string $table): array {
+    if ($driver === 'sqlite') {
+        return array_map(fn($r) => (string)$r['name'], qAll($pdo, "PRAGMA table_info($table)"));
+    }
+    return array_map(fn($r) => (string)$r['COLUMN_NAME'],
+        qAll($pdo, 'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$table]));
+}
+function tl_ensure_index(PDO $pdo, string $driver, string $table, string $index, string $columns): void {
+    try {
+        if ($driver === 'sqlite') {
+            $pdo->exec("CREATE INDEX IF NOT EXISTS $index ON $table ($columns)");
+            return;
+        }
+        $exists = q1($pdo, 'SELECT COUNT(*) AS c FROM information_schema.STATISTICS
+                            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?',
+            [$table, $index]);
+        if ($exists !== null && (int)$exists['c'] > 0) return;
+        $pdo->exec("CREATE INDEX $index ON $table ($columns)");
+    } catch (Throwable $e) {
+        error_log("tetherlab php-api: index $index not created: " . $e->getMessage());
+    }
+}
+/** Subscription plans v0.1.20: plan credit pricing/features columns +
+    user_subscriptions + messages (support thread) tables. Idempotent
+    add-column/create-table migration for existing installs (installer
+    locked), called by the installer and lazily by the endpoints that
+    need them. Call BEFORE opening a transaction: MySQL ALTER/CREATE
+    implicitly commits. */
+function tl_ensure_subscription_schema(PDO $pdo, string $driver): void {
+    static $done = false;
+    if ($done) return;
+    $int = $driver === 'mysql' ? 'BIGINT' : 'INTEGER';
+    $cols = [
+        'price_credits' => "$int NOT NULL DEFAULT 0",
+        'credits_included' => "$int NOT NULL DEFAULT 0",
+        'features' => 'TEXT NULL',
+        'popular' => "$int NOT NULL DEFAULT 0",
+        'sort_order' => "$int NOT NULL DEFAULT 0",
+    ];
+    $existing = tl_table_column_names($pdo, $driver, 'plans');
+    $addedPriceCredits = false;
+    foreach ($cols as $name => $def) {
+        if (in_array($name, $existing, true)) continue;
+        try {
+            $pdo->exec("ALTER TABLE plans ADD COLUMN $name $def");
+            if ($name === 'price_credits') $addedPriceCredits = true;
+        } catch (Throwable $e) {
+            if (!in_array($name, tl_table_column_names($pdo, $driver, 'plans'), true)) {
+                error_log('tetherlab php-api: subscription migration failed: ' . $e->getMessage());
+                throw new ApiError(503, 'migration_failed',
+                    'subscription storage is not ready; contact the administrator');
+            }
+        }
+    }
+    if ($addedPriceCredits) {
+        // Existing plans were priced in USDT and 1 USDT = 1 credit, so
+        // backfill the credit price once; a migrated plan must never
+        // silently become free. Admins can change it afterwards.
+        $pdo->exec($driver === 'mysql'
+            ? 'UPDATE plans SET price_credits = ROUND(CAST(price_amount AS DECIMAL(12,2)))'
+            : 'UPDATE plans SET price_credits = CAST(ROUND(CAST(price_amount AS REAL)) AS INTEGER)');
+    }
+    $engine = $driver === 'mysql' ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS user_subscriptions (
+        id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
+        plan_id VARCHAR(36) NULL, plan_name VARCHAR(120) NOT NULL,
+        status VARCHAR(20) NOT NULL, source VARCHAR(20) NOT NULL,
+        credits_paid $int NOT NULL DEFAULT 0, started_at $int NOT NULL,
+        expires_at $int NOT NULL, created_at $int NOT NULL, updated_at $int NOT NULL)$engine");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS messages (
+        id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
+        sender VARCHAR(10) NOT NULL, sender_id VARCHAR(36) NULL, body TEXT NOT NULL,
+        read_by_user $int NOT NULL DEFAULT 0, read_by_admin $int NOT NULL DEFAULT 0,
+        created_at $int NOT NULL)$engine");
+    tl_ensure_index($pdo, $driver, 'user_subscriptions', 'idx_user_subscriptions_user', 'user_id, created_at');
+    tl_ensure_index($pdo, $driver, 'user_subscriptions', 'idx_user_subscriptions_status', 'status, expires_at');
+    tl_ensure_index($pdo, $driver, 'messages', 'idx_messages_user', 'user_id, created_at');
+    tl_ensure_index($pdo, $driver, 'plans', 'idx_plans_sort', 'active, sort_order');
     $done = true;
 }

@@ -1,8 +1,117 @@
 @import "@tetherlab/design-system/styles.css";
 @source "./**/*.{ts,tsx}";
 
+/*
+ * TETHERLAB Admin — permanent dark appearance (v0.1.20).
+ *
+ * The shared design system ships light token values on :root; the admin
+ * app overrides every token here with the software's dark token set
+ * (same values as the desktop dark palette), unconditionally — there is
+ * no light variant, no OS-preference branch and no user switch in admin.
+ * Because the design system's @theme inline mapping resolves utilities
+ * through these variables at runtime, overriding them re-skins every
+ * page, table, drawer, modal, form, badge and chart that uses tokens.
+ */
+:root {
+  color-scheme: dark;
+  --primary: #f8fafc;
+  --secondary: #cbd5e1;
+  --accent: #14b8a6;
+  --background: #090d16;
+  --surface: #111827;
+  --surface-elevated: #1e293b;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --border: #1f2937;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --error: #ef4444;
+  --info: #38bdf8;
+}
+
 html, body, #root { height: 100%; }
-body { margin: 0; overflow: hidden; }
+html {
+  background: var(--background);
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--text-primary);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--text-primary);
+}
+
+/* Keyboard focus stays visible on the dark surfaces everywhere, including
+   controls that do not carry the design-system focus class. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Dark scrollbars for every internal list/panel (page itself never scrolls). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2b3a52 transparent;
+}
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: #2b3a52;
+  border: 2px solid var(--background);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover { background: #0f766e; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+/* Native form controls render dark: dropdown lists, calendar/clock
+   pickers, number spinners, checkboxes, radios and file buttons. */
+input, select, textarea, button { color-scheme: dark; }
+input[type="checkbox"], input[type="radio"], input[type="range"] {
+  accent-color: var(--accent);
+}
+input::placeholder, textarea::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+select option, select optgroup {
+  background: var(--surface);
+  color: var(--text-primary);
+}
+input:disabled, select:disabled, textarea:disabled {
+  color: var(--text-secondary);
+}
+/* Chrome/Edge autofill paints a pale box by default — keep it dark. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--text-primary);
+  caret-color: var(--text-primary);
+  box-shadow: inset 0 0 0 1000px var(--background);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+/* Login brand panel: the design system's authx-brand is a pale teal-glass
+   gradient with dark slate copy; in admin it becomes a deep teal-slate
+   panel with light copy (copy classes live in App.tsx). */
+.authx-brand {
+  background: linear-gradient(135deg, #0a141f 0%, #0c2422 38%, #0b1a2b 72%, #0a111e 100%);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(248, 250, 252, 0.06);
+}
+.authx-card {
+  box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(248, 250, 252, 0.05);
+}
+
+/* Uploaded proof images with transparency sit on an elevated tile instead
+   of showing the page through them. */
+.admin-main img { background: var(--surface-elevated); }
 
 /* Stable admin shell: page never scrolls; only lists/panels scroll. */
 .admin-main { min-height: 0; overflow: hidden; }
@@ -15,7 +124,8 @@ body { margin: 0; overflow: hidden; }
 .admin-table-scroll { overflow: auto; min-height: 0; flex: 1 1 auto; }
 .admin-table-scroll thead th {
   position: sticky; top: 0; z-index: 2;
-  background: var(--surface, #fff);
+  background: var(--surface, #111827);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 .admin-table-scroll tbody td { padding-top: 0.45rem; padding-bottom: 0.45rem; }
 .admin-scroll { overflow-y: auto; min-height: 0; }

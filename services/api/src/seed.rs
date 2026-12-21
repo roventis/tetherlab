@@ -151,6 +151,11 @@ pub fn seed_catalogue(db: &mut Db) {
             "Software subscription access only. Payment never buys tokens or credits. Price is admin-configurable pricing until a real payment provider is connected."
                 .into(),
         active: true,
+        price_credits: 10,
+        credits_included: 0,
+        features_text: String::new(),
+        popular: true,
+        sort_order: 1,
     }];
 
     db.settings = Some(SystemSettings {

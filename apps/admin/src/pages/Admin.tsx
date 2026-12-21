@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, Coins, Copy, CreditCard, Download, ExternalLink, Eye, Megaphone,
   Package, Plus, Search, Settings2, ShieldCheck, Trash2, Users,
@@ -15,13 +15,13 @@ import {
 } from "@tetherlab/shared";
 import { errorMessage, useAdmin, useAsync } from "../lib/core";
 
-function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status }: { status: string }) {
   const tone =
     ["active", "approved", "verified_paid", "completed"].includes(status)
       ? "accent"
       : ["pending", "awaiting_payment", "confirming"].includes(status)
         ? "warning"
-        : ["suspended", "rejected", "expired", "failed"].includes(status)
+        : ["suspended", "rejected", "expired", "failed", "cancelled", "canceled"].includes(status)
           ? "danger"
           : "neutral";
   const label = status.replaceAll("_", " ");
@@ -72,8 +72,8 @@ function BarChart({ title, rows }: { title: string; rows: Array<[string, number]
         {rows.map(([label, value]) => (
           <div key={label} className="flex items-center gap-2 text-xs">
             <span className="w-28 shrink-0 truncate text-text-secondary">{label}</span>
-            <span className="h-3 flex-1 overflow-hidden rounded bg-surface-elevated">
-              <span className="block h-full rounded bg-accent" style={{ width: `${Math.round((value / max) * 100)}%` }} />
+            <span className="h-3 flex-1 overflow-hidden rounded border border-border bg-background">
+              <span className="block h-full rounded bg-[linear-gradient(90deg,#0f766e,var(--accent)_55%,#2dd4bf)]" style={{ width: `${Math.round((value / max) * 100)}%` }} />
             </span>
             <span className="w-10 text-right font-mono">{value}</span>
           </div>
@@ -84,7 +84,7 @@ function BarChart({ title, rows }: { title: string; rows: Array<[string, number]
   );
 }
 
-function PageTitle({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {
+export function PageTitle({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <div>
@@ -472,7 +472,6 @@ export function AdminUsers() {
   const [adjustReason, setAdjustReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [notifyTitle, setNotifyTitle] = useState("");
@@ -487,6 +486,14 @@ export function AdminUsers() {
     () => (selected ? api.adminUserDetail(selected.id) : Promise.resolve(null)),
     [selected?.id, refreshTick],
   );
+  const deepLinkedRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkedRef.current || !all) return;
+    const id = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("user");
+    if (!id) { deepLinkedRef.current = true; return; }
+    const found = all.find((u) => u.id === id);
+    if (found) { deepLinkedRef.current = true; setSelected(found); setTab("profile"); }
+  }, [all]);
   const countries = useMemo(
     () => [...new Set((all ?? []).map((u) => u.geo_country).filter(Boolean) as string[])].sort(),
     [all],
@@ -520,13 +527,13 @@ export function AdminUsers() {
     } catch (e) { toast("error", "Update failed", errorMessage(e)); }
   }
   async function deleteUser() {
-    if (!deleteTarget || deleteConfirm.trim().toLowerCase() !== deleteTarget.email.toLowerCase()) return;
+    if (!deleteTarget || deleteTarget.role !== "user" || deleteTarget.id === me?.id) return;
     setDeleting(true);
     try {
       await api.adminDeleteUser(deleteTarget.id);
       toast("success", "User deleted", deleteTarget.email);
       if (selected?.id === deleteTarget.id) setSelected(null);
-      setDeleteTarget(null); setDeleteConfirm("");
+      setDeleteTarget(null);
       refresh(); reload();
     } catch (e) { toast("error", "Delete failed", errorMessage(e)); }
     finally { setDeleting(false); }
@@ -662,7 +669,7 @@ export function AdminUsers() {
             <DataTable
               columns={[
                 { key: "check", header: "", render: (u) => (
-                  <input type="checkbox" aria-label={`Select ${u.email}`} checked={checked.has(u.id)}
+                  <input type="checkbox" className="h-4 w-4 accent-accent" aria-label={`Select ${u.email}`} checked={checked.has(u.id)}
                     onClick={(e) => e.stopPropagation()} onChange={() => toggleCheck(u.id)} />
                 ) },
                 { key: "user", header: "User", render: (u) => (
@@ -697,7 +704,7 @@ export function AdminUsers() {
                     ))}
                     {u.role === "user" && u.id !== me?.id && (
                       <Button variant="danger" className="px-2.5 py-1 text-xs"
-                        onClick={() => { setDeleteTarget(u); setDeleteConfirm(""); }}>
+                        onClick={() => setDeleteTarget(u)}>
                         <Trash2 size={13} /> Delete
                       </Button>
                     )}
@@ -734,10 +741,10 @@ export function AdminUsers() {
           <div className="space-y-4">
             <p className="text-sm text-text-secondary">Permanently deletes these plain user accounts and all their data. Admin accounts in the selection are skipped and can never be deleted.</p>
             <ul className="admin-scroll max-h-40 space-y-1 text-sm">
-              {bulkDeletable.map((u) => <li key={u.id} className="font-mono text-xs">{u.email}</li>)}
+              {bulkDeletable.map((u) => <li key={u.id} className="text-xs"><span className="font-medium">{u.full_name}</span> <span className="font-mono text-text-secondary">{u.email}</span></li>)}
             </ul>
             <div className="flex justify-end gap-2">
-              <Button onClick={() => setBulkDeleteOpen(false)}>Cancel</Button>
+              <Button onClick={() => setBulkDeleteOpen(false)} disabled={busy}>Cancel</Button>
               <Button variant="danger" loading={busy} onClick={() => void bulkDelete()}><Trash2 size={14} /> Delete {bulkDeletable.length} user(s)</Button>
             </div>
           </div>
@@ -745,21 +752,15 @@ export function AdminUsers() {
       )}
       {deleteTarget && (
         <Modal title="Delete user permanently?" subtitle={`${deleteTarget.full_name} · ${deleteTarget.email}`}
-          onClose={() => { if (!deleting) { setDeleteTarget(null); setDeleteConfirm(""); } }}>
+          onClose={() => { if (!deleting) setDeleteTarget(null); }}>
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-text-secondary">
               Permanently deletes <strong className="text-text-primary">{deleteTarget.full_name}</strong> ({deleteTarget.email})
               and all their data. Cannot be undone. Admin accounts cannot be deleted.
             </p>
-            <Field label="Type the user's email to confirm">
-              <Input type="email" aria-label="Type the user's email to confirm deletion"
-                placeholder={deleteTarget.email} value={deleteConfirm} autoComplete="off"
-                onChange={(e) => setDeleteConfirm(e.target.value)} />
-            </Field>
             <div className="flex justify-end gap-2">
-              <Button onClick={() => { setDeleteTarget(null); setDeleteConfirm(""); }} disabled={deleting}>Cancel</Button>
-              <Button variant="danger" loading={deleting}
-                disabled={deleteConfirm.trim().toLowerCase() !== deleteTarget.email.toLowerCase()}
+              <Button onClick={() => setDeleteTarget(null)} disabled={deleting}>Cancel</Button>
+              <Button variant="danger" loading={deleting} disabled={deleting}
                 onClick={() => void deleteUser()}>
                 <Trash2 size={14} /> Delete user
               </Button>

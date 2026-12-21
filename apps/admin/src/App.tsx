@@ -11,6 +11,9 @@ import {
   AdminAudit, AdminContent, AdminCredits, AdminDashboard, AdminPayments,
   AdminProducts, AdminSystem, AdminUsers,
 } from "./pages/Admin";
+import { AdminSubscriptions } from "./pages/Subscriptions";
+import { AdminMessages } from "./pages/Messages";
+import { extraApi } from "./lib/extraApi";
 
 const ROUTES = [
   { id: "dashboard", label: "Dashboard" },
@@ -21,6 +24,8 @@ const ROUTES = [
   { id: "content", label: "Content" },
   { id: "system", label: "System" },
   { id: "audit", label: "Audit Log" },
+  { id: "subscriptions", label: "Subscriptions" },
+  { id: "messages", label: "Messages" },
 ] as const;
 
 
@@ -86,16 +91,16 @@ function LoginPage() {
       />
       <main className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-6xl items-center px-4 py-10 sm:px-6 lg:px-8">
         <div className="grid w-full items-stretch gap-6 lg:grid-cols-[1.15fr_1fr]">
-        <section aria-label="About TETHERLAB Admin" className="order-2 lg:order-1 rounded-2xl authx-brand p-8 text-slate-900 shadow-xl sm:p-10">
+        <section aria-label="About TETHERLAB Admin" className="order-2 lg:order-1 rounded-2xl authx-brand p-8 text-text-primary shadow-xl shadow-black/50 sm:p-10">
           <div className="flex items-center gap-3">
             <span className="authx-logo flex h-12 w-12 items-center justify-center rounded-xl bg-accent font-display text-2xl font-bold text-white" aria-hidden>₮</span>
             <span>
               <span className="block font-display text-lg font-bold tracking-wide">TETHERLAB</span>
-              <span className="block font-mono text-[11px] font-semibold uppercase tracking-widest text-teal-700">Administration</span>
+              <span className="block font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">Administration</span>
             </span>
           </div>
           <h1 className="authx-rise mt-10 font-display text-3xl font-bold leading-tight sm:text-4xl">Run the platform. Every action verified server-side.</h1>
-          <p className="mt-4 max-w-lg text-sm leading-relaxed text-slate-700">
+          <p className="mt-4 max-w-lg text-sm leading-relaxed text-text-secondary">
             Catalogue, credits, users, payments and system settings — administrator
             role is verified by the API on every request.
           </p>
@@ -106,14 +111,14 @@ function LoginPage() {
               "USDT and credits are fictional and nonredeemable",
             ].map((feature, i) => (
               <li key={feature} className="authx-rise flex items-start gap-3" style={{ "--d": `${250 + i * 90}ms` } as React.CSSProperties}>
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-teal-600/40 bg-white/70">
-                  <Check className="h-3.5 w-3.5 text-teal-700" aria-hidden />
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-accent/40 bg-accent/15">
+                  <Check className="h-3.5 w-3.5 text-accent" aria-hidden />
                 </span>
-                <span className="text-slate-800">{feature}</span>
+                <span className="text-secondary">{feature}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-10 border-t border-teal-900/10 pt-5 text-xs leading-relaxed text-slate-600">
+          <p className="mt-10 border-t border-border pt-5 text-xs leading-relaxed text-text-secondary">
             Hiding this page is not the security boundary. Sign in only with an
             account that holds an administrator role.
           </p>
@@ -200,10 +205,11 @@ export function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifs, setNotifs] = useState<Array<{ label: string; sub: string; route: string }>>([]);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const [route, setRoute] = useState(routeFromHash);
   const navigate = useCallback((next: string) => {
     window.location.hash = `/${next}`;
-    setRoute(next);
+    setRoute(next.split("?")[0] ?? next);
   }, []);
 
   useEffect(() => {
@@ -215,7 +221,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearchOpen(true); }
-      else if (e.altKey && /^[1-8]$/.test(e.key)) { const r = ROUTES[Number(e.key) - 1]; if (r) navigate(r.id); }
+      else if (e.altKey && /^[0-9]$/.test(e.key)) { const r = ROUTES[e.key === "0" ? 9 : Number(e.key) - 1]; if (r) navigate(r.id); }
       else if (e.key === "?" && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) setHelpOpen(true);
     };
     window.addEventListener("keydown", onKey);
@@ -266,6 +272,17 @@ export function App() {
     });
   }, [notifOpen, api, refreshTick]);
 
+  useEffect(() => {
+    if (!user || (user.role !== "admin" && user.role !== "super_admin")) return;
+    let live = true;
+    const load = () => extraApi.threads(api)
+      .then((t) => { if (live) setUnreadMessages(t.reduce((n, x) => n + (x.unread ?? 0), 0)); })
+      .catch(() => { if (live) setUnreadMessages(0); });
+    void load();
+    const timer = window.setInterval(load, 30_000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [api, user, refreshTick, route]);
+
   if (booting) {
     return (
       <div className="min-h-screen bg-background text-text-primary">
@@ -310,7 +327,14 @@ export function App() {
   }
   const active = ROUTES.find((r) => r.id === route);
   const navigationItems: NavigationItem[] = ROUTES.map((item) => ({
-    label: item.label,
+    label: item.id === "messages" && unreadMessages > 0 ? (
+      <span className="flex items-center gap-2">{item.label}
+        <span aria-label={`${unreadMessages} unread messages`}
+          className="flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1 font-mono text-[11px] font-bold text-white">
+          {unreadMessages}
+        </span>
+      </span>
+    ) : item.label,
     href: `#/${item.id}`,
     active: route === item.id,
   }));
@@ -397,6 +421,8 @@ export function App() {
                 {route === "content" && <AdminContent />}
                 {route === "system" && <AdminSystem />}
                 {route === "audit" && <AdminAudit />}
+                {route === "subscriptions" && <AdminSubscriptions />}
+                {route === "messages" && <AdminMessages navigate={navigate} />}
               </>
             )}
           </div>
@@ -440,7 +466,7 @@ export function App() {
         <Modal title="Keyboard shortcuts" onClose={() => setHelpOpen(false)}>
           <ul className="space-y-2 text-sm text-text-secondary">
             <li><span className="font-mono text-text-primary">Ctrl+K</span> — global search</li>
-            <li><span className="font-mono text-text-primary">Alt+1…8</span> — Dashboard, Products, Users, Credits, Payments, Content, System, Audit</li>
+            <li><span className="font-mono text-text-primary">Alt+1…9,0</span> — Dashboard, Products, Users, Credits, Payments, Content, System, Audit, Subscriptions, Messages</li>
             <li><span className="font-mono text-text-primary">?</span> — this help</li>
             <li><span className="font-mono text-text-primary">Esc</span> — close dialog/drawer</li>
           </ul>

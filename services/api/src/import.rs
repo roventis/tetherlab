@@ -89,6 +89,8 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
         "password_resets",
         "payment_events",
         "device_history",
+        "user_subscriptions",
+        "messages",
     ];
     if let Some(object) = value.as_object() {
         for key in object.keys() {
@@ -231,6 +233,16 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
             ));
         }
     }
+    for sub in &db.user_subscriptions {
+        if !user_ids.contains(sub.user_id.as_str()) {
+            errors.push(format!("subscription {} references missing user", sub.id));
+        }
+    }
+    for message in &db.messages {
+        if !user_ids.contains(message.user_id.as_str()) {
+            errors.push(format!("message {} references missing user", message.id));
+        }
+    }
     if !db.sessions.is_empty() {
         warnings.push(format!(
             "{} session(s) will not be imported; users must authenticate again",
@@ -258,6 +270,8 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
         ("announcements".into(), db.announcements.len()),
         ("audit_logs".into(), db.audit_logs.len()),
         ("idempotency".into(), db.idempotency.len()),
+        ("user_subscriptions".into(), db.user_subscriptions.len()),
+        ("messages".into(), db.messages.len()),
         ("sessions_excluded".into(), db.sessions.len()),
         ("password_resets_excluded".into(), db.password_resets.len()),
     ];

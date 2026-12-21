@@ -20,8 +20,8 @@ use crate::{AppWindow, RowData, Theme};
 pub const ROUTES: [(&str, &str, &str); 9] = [
     ("overview", "Overview", "Ctrl+1"),
     ("simulator", "USDT", "Ctrl+2"),
-    ("networks", "Networks", ""),
     ("wallet", "Wallet", ""),
+    ("subscription", "Subscription", ""),
     ("transactions", "Transactions", "Ctrl+3"),
     ("deposits", "Deposit History", ""),
     ("notifications", "Notifications", ""),
@@ -546,6 +546,21 @@ fn icon_glyph(icon: &str) -> &'static str {
     }
 }
 
+
+fn apply_messages(app: &AppWindow, st: MessagesState) {
+    app.set_msg_unread(st.unread as i32);
+    app.set_msg_rows(model(st.messages.iter().map(|m| row(&m.id,&m.body,"","",if m.sender=="admin"{"Support"}else{"You"},"",&format_date(&m.created_at),"",m.sender!="admin",0.0)).collect()));
+}
+fn load_messages(app: &AppWindow, mark_read: bool) {
+    let api = state().lock().unwrap().api.clone();
+    let weak = app.as_weak();
+    spawn(async move {
+        if mark_read { let _ = api.read_messages().await; }
+        if let Ok(st) = api.messages().await {
+            let _ = weak.upgrade_in_event_loop(move |app| apply_messages(&app, st));
+        }
+    });
+}
 pub fn load_route(app: &AppWindow) {
     let route = state().lock().unwrap().route.clone();
     app.set_route(route.clone().into());
@@ -747,7 +762,7 @@ pub fn load_route(app: &AppWindow) {
                     ("page", Some(page.to_string())),
                     ("page_size", Some("12".into())),
                 ]);
-                let (products, wallet) = tokio::join!(api.products(&query), api.wallet());
+                let (products, wallet, sims) = tokio::join!(api.products(&query), api.wallet(), api.simulations("?page_size=4"));
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if !current(generation) {
                         return;
@@ -771,6 +786,9 @@ pub fn load_route(app: &AppWindow) {
                         }
                     }
                     app.set_sim_balance(credits(balance).into());
+                    if let Ok(page_data) = sims {
+                        app.set_recent_rows(model(page_data.items.iter().map(|run| row(&run.id,&run.reference,"",&status_label(&run.status),&run.network.to_uppercase(),&simulated(run.simulated_usdt_amount),&format_date(&run.created_at),"",false,0.0)).collect()));
+                    }
                     match products {
                         Ok(page_data) => {
                             let (text, pages) =
@@ -812,6 +830,38 @@ pub fn load_route(app: &AppWindow) {
                             ));
                         }
                         Err(error) => app.set_page_error(error.message.into()),
+                    }
+                });
+            }
+            "subscription" => {
+                let (plans, sub) = tokio::join!(api.subscription_plans(), api.subscription());
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if !current(generation) { return; }
+                    app.set_page_loading(false);
+                    match sub {
+                        Ok(st) => {
+                            app.set_sub_balance(credits(st.balance).into());
+                            match &st.current {
+                                Some(c) => {
+                                    app.set_sub_current(c.plan_name.clone().into());
+                                    app.set_sub_expiry(format!("Active until {}", format_date(&c.expires_at)).into());
+                                }
+                                None => {
+                                    app.set_sub_current("Free".into());
+                                    app.set_sub_expiry("No active subscription".into());
+                                }
+                            }
+                            app.set_sub_history_rows(model(st.history.iter().map(|h| row(&h.id,&h.plan_name,&format!("{} · {} credits", h.source, h.credits_paid),"",&h.status.to_uppercase(),&format_date(&h.started_at),&format!("until {}",format_date(&h.expires_at)),"",h.status=="active",0.0)).collect()));
+                        }
+                        Err(e) => app.set_page_error(e.message.into()),
+                    }
+                    match plans {
+                        Ok(items) => app.set_sub_plan_rows(model(items.items.iter().map(|pl| {
+                            let price = if pl.price_credits>0 { pl.price_credits } else { pl.price_amount.parse::<f64>().unwrap_or(0.0) as i64 };
+                            let feats = if pl.features.trim().is_empty() { pl.description.clone() } else { pl.features.replace('\n'," · ") };
+                            row(&pl.id,&pl.name,&feats,&format!("{} days{}",pl.duration_days,if pl.credits_included>0{format!(" · +{} credits included",pl.credits_included)}else{String::new()}),if pl.popular{"POPULAR"}else{""},&format!("{} credits",price),&format!("≈ {} USDT",pl.price_amount),"Buy with credits",true,0.0)
+                        }).collect())),
+                        Err(e) => app.set_page_error(e.message.into()),
                     }
                 });
             }
@@ -1342,6 +1392,8 @@ fn start_realtime(app: &AppWindow) {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
     });
+    let msg_api0 = api.clone();
+    let msg_weak0 = weak.clone();
     let health = runtime().spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -1351,8 +1403,23 @@ fn start_realtime(app: &AppWindow) {
     });
     let st = state();
     let mut guard = st.lock().unwrap();
+    let msg_api = msg_api0;
+    let msg_weak = msg_weak0;
+    let msg_poll = runtime().spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            if !msg_api.has_session() { break; }
+            if let Ok(st) = msg_api.messages().await {
+                let _ = msg_weak.upgrade_in_event_loop(move |app| {
+                    if app.get_msg_open() { apply_messages(&app, st); }
+                    else { app.set_msg_unread(st.unread as i32); }
+                });
+            }
+        }
+    });
     guard.tasks.push(sse.abort_handle());
     guard.tasks.push(health.abort_handle());
+    guard.tasks.push(msg_poll.abort_handle());
 }
 fn stop_realtime() {
     let st = state();
@@ -1898,7 +1965,9 @@ fn navigate(app: &AppWindow, route: &str) {
     if state().lock().unwrap().user.is_none() {
         return;
     }
-    let route = if ROUTES.iter().any(|(id, _, _)| *id == route) {
+    // "networks" stays reachable internally (testnet config button)
+    // but is not a panel/palette option (v0.1.20).
+    let route = if route == "networks" || ROUTES.iter().any(|(id, _, _)| *id == route) {
         route
     } else {
         "notfound"
@@ -2016,6 +2085,44 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                     .set_description("External links are blocked in this build until an opener permission is separately approved.")
                     .set_level(rfd::MessageLevel::Warning)
                     .show();
+            });
+        }
+        "sub-buy" => {
+            let plan_id = value.to_owned();
+            app.set_sub_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let result = api.purchase_subscription(&plan_id, &new_idempotency_key()).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_sub_busy(false);
+                    match result {
+                        Ok(_) => { toast(&app,"success","Subscription active","Plan purchased with credits."); load_route(&app); }
+                        Err(e) => toast(&app,"error","Purchase failed",&e.message),
+                    }
+                });
+            });
+        }
+        "msg-toggle" => {
+            let open = !app.get_msg_open();
+            app.set_msg_open(open);
+            if open { load_messages(app, true); }
+        }
+        "msg-send" => {
+            let body = app.get_msg_input().trim().to_owned();
+            if body.is_empty() { return; }
+            app.set_msg_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let result = api.send_message(&body).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_msg_busy(false);
+                    match result {
+                        Ok(st) => { app.set_msg_input("".into()); apply_messages(&app, st); }
+                        Err(e) => app.set_msg_error(e.message.into()),
+                    }
+                });
             });
         }
         "product" => {

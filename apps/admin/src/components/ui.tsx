@@ -35,9 +35,9 @@ import {
 
 /*
  * Admin-local compatibility layer for the pre-Phase-4 page API.
- * It contains no design tokens of its own: every visual class comes from
- * @tetherlab/design-system, preserving the design language
- * while allowing feature logic/API calls to remain unchanged.
+ * Visual classes come from the design-system tokens (dark values are set
+ * in ../index.css); badge tints mix those same tokens.
+ * Feature logic/API calls remain unchanged.
  */
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "outline";
@@ -86,11 +86,11 @@ type BadgeTone = "accent" | "violet" | "warning" | "danger" | "neutral";
 
 export function Badge({ tone = "neutral", children, className }: { tone?: BadgeTone; children: ReactNode; className?: string }) {
   const toneClass = {
-    accent: "text-success",
-    violet: "text-info",
-    warning: "text-warning",
-    danger: "text-error",
-    neutral: "text-text-secondary",
+    accent: "border-success/40 bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-success",
+    violet: "border-info/40 bg-[color-mix(in_srgb,var(--info)_14%,transparent)] text-info",
+    warning: "border-warning/40 bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] text-warning",
+    danger: "border-error/40 bg-[color-mix(in_srgb,var(--error)_14%,transparent)] text-error",
+    neutral: "border-border bg-surface-elevated text-text-secondary",
   }[tone];
   return (
     <DesignBadge variant={tone === "warning" ? "warning" : "status"} className={cn("inline-flex items-center gap-1 whitespace-nowrap", toneClass, className)}>
@@ -173,7 +173,7 @@ export function Toggle({
         focusClass,
       )}
     >
-      <span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-surface shadow transition-all", checked ? "left-[24px]" : "left-0.5")} />
+      <span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all", checked ? "left-[24px]" : "left-0.5")} />
     </button>
   );
 }
@@ -265,8 +265,8 @@ export function Modal({
   const panelRef = useDialog(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Close dialog" className="absolute inset-0 bg-primary/60" onClick={onClose} />
-      <div ref={panelRef} className={cn(cardClasses.default, "relative max-h-[88vh] w-full overflow-y-auto shadow-lg", wide ? "max-w-2xl" : "max-w-md")}>
+      <button aria-label="Close dialog" className="absolute inset-0 bg-black/70 backdrop-blur-[2px]" onClick={onClose} />
+      <div ref={panelRef} className={cn(cardClasses.default, "relative max-h-[88vh] w-full overflow-y-auto shadow-lg shadow-black/60", wide ? "max-w-2xl" : "max-w-md")}>
         <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
             <h3 className="font-display text-lg font-semibold text-text-primary">{title}</h3>
@@ -303,8 +303,8 @@ export function Drawer({
   const panelRef = useDialog(onClose);
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Close panel" className="absolute inset-0 bg-primary/50" onClick={onClose} />
-      <aside ref={panelRef} className="absolute top-0 right-0 flex h-full w-full max-w-xl flex-col border-l border-border bg-surface shadow-lg">
+      <button aria-label="Close panel" className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={onClose} />
+      <aside ref={panelRef} className="absolute top-0 right-0 flex h-full w-full max-w-xl flex-col border-l border-border bg-surface shadow-lg shadow-black/60">
         <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
             <h3 className="font-display text-lg font-semibold text-text-primary">{title}</h3>
@@ -350,7 +350,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(20rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
         {toasts.map((toast) => (
-          <div key={toast.id} className={cn(cardClasses.compact, "pointer-events-auto flex gap-3 shadow-lg")}>
+          <div key={toast.id} className={cn(cardClasses.compact, "pointer-events-auto flex gap-3 shadow-lg shadow-black/60")}>
             <span className="mt-0.5 shrink-0">{icons[toast.kind]}</span>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-text-primary">{toast.title}</p>
@@ -419,7 +419,7 @@ export function DataTable<T>({
                 }
               } : undefined}
               tabIndex={onRowClick ? 0 : undefined}
-              className={cn("transition-colors hover:bg-surface-elevated", onRowClick && "cursor-pointer")}
+              className={cn("transition-colors hover:bg-surface-elevated focus-visible:bg-surface-elevated", onRowClick && "cursor-pointer")}
             >
               {columns.map((column) => (
                 <TableCell key={column.key} className={column.className}>{column.render(row)}</TableCell>

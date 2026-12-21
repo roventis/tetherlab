@@ -326,6 +326,7 @@ pub struct ListQuery {
     pub range: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
+    pub user_id: Option<String>,
 }
 impl ListQuery {
     fn page(&self) -> usize {
@@ -824,6 +825,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/notifications", get(list_notifications))
         .route("/notifications/{id}/read", post(mark_notification_read))
         .route("/notifications/read-all", post(mark_all_notifications_read))
+        .route("/subscription/plans", get(list_subscription_plans))
+        .route("/subscription", get(get_subscription))
+        .route("/subscription/purchase", post(purchase_subscription))
+        .route("/messages", get(list_messages).post(create_message))
+        .route("/messages/read", post(mark_messages_read))
         .route("/payments/plans", get(list_plans))
         .route(
             "/payments/invoices",
@@ -891,6 +897,35 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/admin/networks/{id}", patch(admin_update_network))
         .route("/admin/plans", get(admin_list_plans))
         .route("/admin/plans/{id}", patch(admin_update_plan))
+        .route(
+            "/admin/subscription-plans",
+            get(admin_list_subscription_plans).post(admin_create_subscription_plan),
+        )
+        .route(
+            "/admin/subscription-plans/{id}",
+            patch(admin_update_subscription_plan).delete(admin_delete_subscription_plan),
+        )
+        .route(
+            "/admin/subscriptions",
+            get(admin_list_subscriptions).post(admin_assign_subscription),
+        )
+        .route(
+            "/admin/subscriptions/{id}/extend",
+            post(admin_extend_subscription),
+        )
+        .route(
+            "/admin/subscriptions/{id}/cancel",
+            post(admin_cancel_subscription),
+        )
+        .route("/admin/messages", get(admin_list_messages))
+        .route(
+            "/admin/messages/{user_id}",
+            get(admin_message_thread).post(admin_reply_message),
+        )
+        .route(
+            "/admin/messages/{user_id}/read",
+            post(admin_mark_messages_read),
+        )
         .route("/admin/audit-logs", get(admin_audit_logs))
         .with_state(state)
 }
@@ -2830,8 +2865,7 @@ async fn mark_all_notifications_read(
 async fn list_plans(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
     authenticate(&state, &headers).await?;
     let db = state.store.read_db();
-    let items: Vec<SubscriptionPlan> = db.plans.iter().filter(|p| p.active).cloned().collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!({ "items": sorted_plans(&db, true) })))
 }
 
 async fn list_invoices(
@@ -3819,10 +3853,19 @@ fn delete_user_db(
         .filter(|i| i.user_id == id)
         .map(|i| i.id.clone())
         .collect();
+    db.purge_user_ids.push(id.to_string());
+    db.purge_invoice_ids.extend(invoice_ids.iter().cloned());
     db.payment_events
         .retain(|e| !invoice_ids.contains(&e.invoice_id));
     db.invoices.retain(|i| i.user_id != id);
     db.notifications.retain(|n| n.user_id != id);
+    db.user_subscriptions.retain(|s| s.user_id != id);
+    db.messages.retain(|m| m.user_id != id);
+    for m in db.messages.iter_mut() {
+        if m.sender_id.as_deref() == Some(id) {
+            m.sender_id = None;
+        }
+    }
     let screenshot_files: Vec<String> = db
         .credit_requests
         .iter()
@@ -4767,21 +4810,40 @@ async fn admin_update_network(
 async fn admin_list_plans(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
     require_admin(&state, &headers).await?;
     let db = state.store.read_db();
-    Ok(Json(json!({ "items": db.plans })))
+    Ok(Json(json!({ "items": sorted_plans(&db, false) })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct PlanBody {
     name: Option<String>,
-    price_amount: Option<String>,
+    /// String or number (legacy clients send a string).
+    price_amount: Option<Value>,
+    price_usdt: Option<f64>,
     price_currency: Option<String>,
     duration_days: Option<i64>,
     description: Option<String>,
-    active: Option<bool>,
-    /// Validated for bounds if sent; plans have no stored features field
-    /// in this schema, so a non-empty value is rejected rather than
-    /// silently dropped.
-    features: Option<Vec<String>>,
+    active: Option<Value>,
+    price_credits: Option<i64>,
+    credits_included: Option<i64>,
+    /// Array of strings or newline-separated text.
+    features: Option<Value>,
+    features_text: Option<String>,
+    popular: Option<Value>,
+    sort_order: Option<i64>,
+}
+
+fn plan_bool(value: &Value, field: &str) -> Result<bool, ApiErr> {
+    match value {
+        Value::Bool(v) => Ok(*v),
+        Value::Number(n) if n.as_i64() == Some(0) => Ok(false),
+        Value::Number(n) if n.as_i64() == Some(1) => Ok(true),
+        Value::String(v) => match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => Ok(true),
+            "0" | "false" | "no" => Ok(false),
+            _ => Err(bad(format!("{field} must be a boolean"))),
+        },
+        _ => Err(bad(format!("{field} must be a boolean"))),
+    }
 }
 
 fn validate_plan(candidate: &SubscriptionPlan) -> Result<(), ApiErr> {
@@ -4793,9 +4855,9 @@ fn validate_plan(candidate: &SubscriptionPlan) -> Result<(), ApiErr> {
         .trim()
         .parse()
         .map_err(|_| bad("price amount must be a number"))?;
-    if !price.is_finite() || price <= 0.0 || price > 1_000_000.0 {
+    if !price.is_finite() || price < 0.0 || price > 1_000_000.0 {
         return Err(bad(
-            "price amount must be finite, greater than 0 and at most 1,000,000",
+            "price amount must be finite, at least 0 and at most 1,000,000",
         ));
     }
     if !(3..=5).contains(&candidate.price_currency.len())
@@ -4812,19 +4874,125 @@ fn validate_plan(candidate: &SubscriptionPlan) -> Result<(), ApiErr> {
     if candidate.description.len() > 2000 {
         return Err(bad("description is too long"));
     }
+    if !(0..=1_000_000).contains(&candidate.price_credits) {
+        return Err(bad("price_credits must be between 0 and 1,000,000"));
+    }
+    if !(0..=1_000_000).contains(&candidate.credits_included) {
+        return Err(bad("credits_included must be between 0 and 1,000,000"));
+    }
+    if !(-100_000..=100_000).contains(&candidate.sort_order) {
+        return Err(bad("sort_order out of range"));
+    }
+    let features = candidate.features();
+    if features.len() > 20 || features.iter().any(|f| f.len() > 100) {
+        return Err(bad("features must be at most 20 items of 1-100 characters"));
+    }
     Ok(())
 }
 
-fn validate_plan_features(features: &Option<Vec<String>>) -> Result<(), ApiErr> {
-    if let Some(features) = features {
-        if features.len() > 20 || features.iter().any(|f| f.is_empty() || f.len() > 100) {
-            return Err(bad("features must be at most 20 items of 1-100 characters"));
+/// Apply plan fields from an admin body onto a candidate (create/patch).
+/// On create, when only one of price_credits / price_amount is given the
+/// other is mirrored 1:1 (1 USDT = 1 credit); on patch, fields change
+/// only when sent.
+fn apply_plan_body(
+    mut candidate: SubscriptionPlan,
+    body: &PlanBody,
+    is_create: bool,
+) -> Result<SubscriptionPlan, ApiErr> {
+    if let Some(v) = &body.name {
+        candidate.name = v.trim().to_string();
+    }
+    let mut price_sent = false;
+    if let Some(v) = body.price_usdt {
+        if !v.is_finite() {
+            return Err(bad("price_usdt must be a number"));
         }
-        if !features.is_empty() {
-            return Err(bad("plan features are not supported by this schema"));
+        let mut text = format!("{v:.6}");
+        while text.contains('.') && text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+        candidate.price_amount = if text == "-0" { "0".into() } else { text };
+        price_sent = true;
+    }
+    if let Some(v) = &body.price_amount {
+        candidate.price_amount = match v {
+            Value::String(text) => text.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(bad("price amount must be a number")),
+        };
+        price_sent = true;
+    }
+    if let Some(v) = &body.price_currency {
+        candidate.price_currency = v.trim().to_uppercase();
+    }
+    if let Some(v) = body.duration_days {
+        candidate.duration_days = v;
+    }
+    if let Some(v) = &body.description {
+        candidate.description = v.clone();
+    }
+    if let Some(v) = &body.active {
+        candidate.active = plan_bool(v, "active")?;
+    }
+    if let Some(v) = body.price_credits {
+        candidate.price_credits = v;
+    }
+    if let Some(v) = body.credits_included {
+        candidate.credits_included = v;
+    }
+    if let Some(v) = &body.popular {
+        candidate.popular = plan_bool(v, "popular")?;
+    }
+    if let Some(v) = body.sort_order {
+        candidate.sort_order = v;
+    }
+    if body.features.is_some() || body.features_text.is_some() {
+        let lines: Vec<String> = match &body.features {
+            Some(Value::Array(items)) => {
+                let mut out = Vec::new();
+                for item in items {
+                    let Some(text) = item.as_str() else {
+                        return Err(bad("features must be a list or newline text"));
+                    };
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        out.push(text.to_string());
+                    }
+                }
+                out
+            }
+            Some(Value::String(text)) => text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Some(_) => return Err(bad("features must be a list or newline text")),
+            None => body
+                .features_text
+                .as_deref()
+                .unwrap_or("")
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect(),
+        };
+        candidate.features_text = lines.join("\n");
+    }
+    if is_create {
+        if price_sent && body.price_credits.is_none() {
+            candidate.price_credits = candidate.price_usdt().round() as i64;
+        } else if !price_sent && body.price_credits.is_some() {
+            candidate.price_amount = candidate.price_credits.to_string();
         }
     }
-    Ok(())
+    candidate.tier = "pro".into();
+    validate_plan(&candidate)?;
+    Ok(candidate)
 }
 
 async fn admin_update_plan(
@@ -4835,7 +5003,6 @@ async fn admin_update_plan(
 ) -> ApiResult {
     let admin = require_super(&state, &headers).await?;
     admin_rate_ok(&state, &admin)?;
-    validate_plan_features(&body.features)?;
     let updated = transact(&state, |db| {
         let admin = revalidate_actor(db, &admin, true)?;
         let idx = db
@@ -4843,26 +5010,7 @@ async fn admin_update_plan(
             .iter()
             .position(|p| p.id == id)
             .ok_or_else(|| not_found("plan"))?;
-        let mut candidate = db.plans[idx].clone();
-        if let Some(v) = &body.name {
-            candidate.name = v.trim().to_string();
-        }
-        if let Some(v) = &body.price_amount {
-            candidate.price_amount = v.trim().to_string();
-        }
-        if let Some(v) = &body.price_currency {
-            candidate.price_currency = v.trim().to_uppercase();
-        }
-        if let Some(v) = body.duration_days {
-            candidate.duration_days = v;
-        }
-        if let Some(v) = &body.description {
-            candidate.description = v.clone();
-        }
-        if let Some(v) = body.active {
-            candidate.active = v;
-        }
-        validate_plan(&candidate)?;
+        let candidate = apply_plan_body(db.plans[idx].clone(), &body, false)?;
         db.plans[idx] = candidate.clone();
         db.audit(
             Some(&admin),
@@ -4870,14 +5018,1038 @@ async fn admin_update_plan(
             "subscription_plan",
             Some(&id),
             format!(
-                "{} {} {}",
-                candidate.name, candidate.price_amount, candidate.price_currency
+                "{} {} {} {} credits",
+                candidate.name,
+                candidate.price_amount,
+                candidate.price_currency,
+                candidate.price_credits
             ),
         );
         Ok(candidate)
     })?;
     state.emit("plans");
     Ok(Json(json!({ "plan": updated })))
+}
+
+/* ---------------- subscriptions + support messages ---------------- */
+
+fn sorted_plans(db: &Db, active_only: bool) -> Vec<SubscriptionPlan> {
+    let mut items: Vec<SubscriptionPlan> = db
+        .plans
+        .iter()
+        .filter(|p| !active_only || p.active)
+        .cloned()
+        .collect();
+    items.sort_by(|a, b| {
+        a.sort_order
+            .cmp(&b.sort_order)
+            .then(a.duration_days.cmp(&b.duration_days))
+            .then(a.name.cmp(&b.name))
+    });
+    items
+}
+
+fn subscription_json(sub: &UserSubscription, user: Option<&UserRecord>) -> Value {
+    let mut value = serde_json::to_value(sub).unwrap_or(Value::Null);
+    value["status"] = json!(sub.computed_status(now()));
+    if let Some(user) = user {
+        value["user_name"] = json!(user.full_name);
+        value["user_email"] = json!(user.email);
+    }
+    value
+}
+
+/// Recompute tier/expiry from active subscriptions. A future expiry later
+/// than every subscription (e.g. verified-invoice Pro, no matching row)
+/// is preserved; otherwise free/null when nothing is active.
+fn sync_user_tier(db: &mut Db, user_id: &str) {
+    let at = now();
+    let best = db
+        .user_subscriptions
+        .iter()
+        .filter(|s| s.user_id == user_id && s.status == "active" && s.expires_at > at)
+        .map(|s| s.expires_at)
+        .max();
+    let Some(user) = db.users.iter().find(|u| u.id == user_id) else {
+        return;
+    };
+    let user_expiry = user.subscription_expires_at;
+    let tier = user.subscription_tier.clone();
+    let has_matching_row = user_expiry
+        .map(|exp| {
+            db.user_subscriptions
+                .iter()
+                .any(|s| s.user_id == user_id && s.expires_at == exp)
+        })
+        .unwrap_or(false);
+    let Some(user) = db.users.iter_mut().find(|u| u.id == user_id) else {
+        return;
+    };
+    match best {
+        Some(expiry) => {
+            user.subscription_tier = "pro".into();
+            user.subscription_expires_at = Some(
+                user_expiry
+                    .filter(|e| *e > at)
+                    .map_or(expiry, |e| e.max(expiry)),
+            );
+        }
+        None => {
+            if tier == "pro" && user_expiry.map(|e| e > at).unwrap_or(false) && !has_matching_row {
+                // Pro from another source (verified invoice): leave alone.
+                return;
+            }
+            user.subscription_tier = "free".into();
+            user.subscription_expires_at = None;
+        }
+    }
+}
+
+/// Lazily mark active-but-past-expiry subscriptions expired (one user, or
+/// all when `user_id` is None) and resync affected users' tiers.
+fn expire_subscriptions(db: &mut Db, user_id: Option<&str>) {
+    let at = now();
+    let mut affected: Vec<String> = Vec::new();
+    for sub in db.user_subscriptions.iter_mut() {
+        if sub.status == "active"
+            && sub.expires_at <= at
+            && user_id.map(|id| id == sub.user_id).unwrap_or(true)
+        {
+            sub.status = "expired".into();
+            sub.updated_at = at;
+            if !affected.contains(&sub.user_id) {
+                affected.push(sub.user_id.clone());
+            }
+        }
+    }
+    for id in affected {
+        sync_user_tier(db, &id);
+    }
+}
+
+fn current_subscription(db: &Db, user_id: &str) -> Option<UserSubscription> {
+    let at = now();
+    db.user_subscriptions
+        .iter()
+        .filter(|s| s.user_id == user_id && s.status == "active" && s.expires_at > at)
+        .max_by_key(|s| (s.expires_at, s.created_at))
+        .cloned()
+}
+
+/// Expiry base for a new/assigned subscription: stacks on remaining Pro.
+fn subscription_base(db: &Db, user: &UserRecord) -> chrono::DateTime<chrono::Utc> {
+    let mut base = now();
+    if let Some(current) = current_subscription(db, &user.id) {
+        base = base.max(current.expires_at);
+    }
+    if user.subscription_tier == "pro" {
+        if let Some(expiry) = user.subscription_expires_at {
+            base = base.max(expiry);
+        }
+    }
+    base
+}
+
+fn create_subscription(
+    db: &mut Db,
+    user: &UserRecord,
+    plan: &SubscriptionPlan,
+    source: &str,
+    credits_paid: i64,
+) -> UserSubscription {
+    let at = now();
+    let expires_at = subscription_base(db, user) + Duration::days(plan.duration_days);
+    let sub = UserSubscription {
+        id: new_id(),
+        user_id: user.id.clone(),
+        plan_id: Some(plan.id.clone()),
+        plan_name: plan.name.clone(),
+        status: "active".into(),
+        source: source.into(),
+        credits_paid,
+        started_at: at,
+        expires_at,
+        created_at: at,
+        updated_at: at,
+    };
+    db.user_subscriptions.push(sub.clone());
+    if let Some(record) = db.users.iter_mut().find(|u| u.id == user.id) {
+        record.subscription_tier = "pro".into();
+        record.subscription_expires_at = Some(expires_at);
+    }
+    sub
+}
+
+fn wallet_json(db: &Db, user_id: &str) -> Value {
+    match db.wallets.iter().find(|w| w.user_id == user_id) {
+        Some(wallet) => serde_json::to_value(wallet).unwrap_or(Value::Null),
+        None => json!({
+            "user_id": user_id,
+            "demo_credit_balance": 0,
+            "updated_at": now(),
+        }),
+    }
+}
+
+/// Buy/extend Pro with credits, atomically inside the caller's
+/// transaction: balance check, ledger debit (subscription_purchase),
+/// optional bonus grant (subscription_bonus), stacking subscription row,
+/// tier update, audit, notification. No payment is taken here: credits
+/// were bought earlier through the verified credit-request flow.
+/// Idempotency-Key optional; replays return the stored response.
+fn purchase_subscription_db(
+    db: &mut Db,
+    user: &UserRecord,
+    plan_id: &str,
+    key: Option<&str>,
+) -> Result<Value, ApiErr> {
+    let fingerprint = crate::db::sha256_hex(format!("subscription_purchase:{plan_id}").as_bytes());
+    if let Some(key) = key {
+        match db.idempotent_replay("subscription_purchase", key, &user.id, &fingerprint) {
+            Ok(Some(replay)) => return Ok(replay),
+            Ok(None) => {}
+            Err(e) => return Err(err(StatusCode::CONFLICT, "idempotency_conflict", e)),
+        }
+    }
+    expire_subscriptions(db, Some(&user.id));
+    let user = db
+        .users
+        .iter()
+        .find(|u| u.id == user.id)
+        .cloned()
+        .ok_or_else(|| not_found("user"))?;
+    let plan = db
+        .plans
+        .iter()
+        .find(|p| p.id == plan_id && p.active)
+        .cloned()
+        .ok_or_else(|| not_found("active plan"))?;
+    let balance = db
+        .wallets
+        .iter()
+        .find(|w| w.user_id == user.id)
+        .map(|w| w.demo_credit_balance)
+        .unwrap_or(0);
+    if balance < plan.price_credits {
+        return Err(err(
+            StatusCode::PAYMENT_REQUIRED,
+            "insufficient_credits",
+            format!(
+                "insufficient credits: balance {balance}, required {}",
+                plan.price_credits
+            ),
+        ));
+    }
+    let sub = create_subscription(db, &user, &plan, "credits", plan.price_credits);
+    db.apply_credit_delta(
+        &user.id,
+        -plan.price_credits,
+        "subscription_purchase",
+        &format!(
+            "Subscription purchase: {} ({} days)",
+            plan.name, plan.duration_days
+        ),
+        Some(&sub.id),
+        Some(&user.id),
+    )
+    .map_err(|e| err(StatusCode::PAYMENT_REQUIRED, "insufficient_credits", e))?;
+    if plan.credits_included > 0 {
+        db.apply_credit_delta(
+            &user.id,
+            plan.credits_included,
+            "subscription_bonus",
+            &format!("Credits included with {}", plan.name),
+            Some(&sub.id),
+            Some(&user.id),
+        )
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, "credit_error", e))?;
+    }
+    db.audit(
+        Some(&user),
+        "subscription.purchase",
+        "subscription",
+        Some(&sub.id),
+        format!(
+            "{} {} days for {} credits{}; expires {}",
+            plan.name,
+            plan.duration_days,
+            plan.price_credits,
+            if plan.credits_included > 0 {
+                format!(", {} bonus credits", plan.credits_included)
+            } else {
+                String::new()
+            },
+            sub.expires_at.format("%Y-%m-%d")
+        ),
+    );
+    db.notify(
+        &user.id,
+        "Subscription active",
+        &format!(
+            "{} is active until {}.{}",
+            plan.name,
+            sub.expires_at.format("%Y-%m-%d"),
+            if plan.credits_included > 0 {
+                format!(
+                    " {} bonus credits were added to your balance.",
+                    plan.credits_included
+                )
+            } else {
+                String::new()
+            }
+        ),
+        "success",
+    );
+    let wallet = wallet_json(db, &user.id);
+    let balance = wallet["demo_credit_balance"].as_i64().unwrap_or(0);
+    let response = json!({
+        "subscription": subscription_json(&sub, None),
+        "balance": balance,
+        "demo_credit_balance": balance,
+        "wallet": wallet,
+    });
+    if let Some(key) = key {
+        db.record_idempotency(
+            "subscription_purchase",
+            key,
+            &user.id,
+            &fingerprint,
+            response.clone(),
+        );
+    }
+    Ok(response)
+}
+
+fn assign_subscription_db(
+    db: &mut Db,
+    admin: &UserRecord,
+    user_id: &str,
+    plan_id: &str,
+) -> Result<Value, ApiErr> {
+    expire_subscriptions(db, Some(user_id));
+    let user = db
+        .users
+        .iter()
+        .find(|u| u.id == user_id)
+        .cloned()
+        .ok_or_else(|| not_found("user"))?;
+    // Admin assignment may use an inactive plan (comp/manual grant).
+    let plan = db
+        .plans
+        .iter()
+        .find(|p| p.id == plan_id)
+        .cloned()
+        .ok_or_else(|| not_found("plan"))?;
+    let sub = create_subscription(db, &user, &plan, "admin", 0);
+    db.audit(
+        Some(admin),
+        "admin.subscription_assign",
+        "subscription",
+        Some(&sub.id),
+        format!(
+            "{} assigned to {}; expires {}",
+            plan.name,
+            user.email,
+            sub.expires_at.format("%Y-%m-%d")
+        ),
+    );
+    db.notify(
+        &user.id,
+        "Subscription active",
+        &format!(
+            "{} is active until {}.",
+            plan.name,
+            sub.expires_at.format("%Y-%m-%d")
+        ),
+        "success",
+    );
+    Ok(subscription_json(&sub, Some(&user)))
+}
+
+fn extend_subscription_db(
+    db: &mut Db,
+    admin: &UserRecord,
+    id: &str,
+    days: i64,
+) -> Result<Value, ApiErr> {
+    if !(1..=3650).contains(&days) {
+        return Err(bad("days must be 1-3650"));
+    }
+    let idx = db
+        .user_subscriptions
+        .iter()
+        .position(|s| s.id == id)
+        .ok_or_else(|| not_found("subscription"))?;
+    if db.user_subscriptions[idx].status == "cancelled" {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "subscription_cancelled",
+            "a cancelled subscription cannot be extended; assign a new one",
+        ));
+    }
+    let at = now();
+    let expires_at = db.user_subscriptions[idx].expires_at.max(at) + Duration::days(days);
+    db.user_subscriptions[idx].status = "active".into();
+    db.user_subscriptions[idx].expires_at = expires_at;
+    db.user_subscriptions[idx].updated_at = at;
+    let sub = db.user_subscriptions[idx].clone();
+    let user = db.users.iter().find(|u| u.id == sub.user_id).cloned();
+    if let Some(record) = db.users.iter_mut().find(|u| u.id == sub.user_id) {
+        record.subscription_tier = "pro".into();
+        record.subscription_expires_at = Some(
+            record
+                .subscription_expires_at
+                .map_or(expires_at, |e| e.max(expires_at)),
+        );
+    }
+    if let Some(user) = &user {
+        db.notify(
+            &user.id,
+            "Subscription extended",
+            &format!(
+                "{} now runs until {}.",
+                sub.plan_name,
+                expires_at.format("%Y-%m-%d")
+            ),
+            "success",
+        );
+    }
+    db.audit(
+        Some(admin),
+        "admin.subscription_extend",
+        "subscription",
+        Some(id),
+        format!("+{days} days; expires {}", expires_at.format("%Y-%m-%d")),
+    );
+    Ok(subscription_json(&sub, user.as_ref()))
+}
+
+fn cancel_subscription_db(db: &mut Db, admin: &UserRecord, id: &str) -> Result<Value, ApiErr> {
+    let idx = db
+        .user_subscriptions
+        .iter()
+        .position(|s| s.id == id)
+        .ok_or_else(|| not_found("subscription"))?;
+    let at = now();
+    let user = db
+        .users
+        .iter()
+        .find(|u| u.id == db.user_subscriptions[idx].user_id)
+        .cloned();
+    let plan_name = db.user_subscriptions[idx].plan_name.clone();
+    let user_id = db.user_subscriptions[idx].user_id.clone();
+    if db.user_subscriptions[idx].status == "active" && db.user_subscriptions[idx].expires_at > at {
+        db.user_subscriptions[idx].status = "cancelled".into();
+        db.user_subscriptions[idx].updated_at = at;
+        sync_user_tier(db, &user_id);
+        if let Some(user) = &user {
+            db.notify(
+                &user.id,
+                "Subscription cancelled",
+                &format!("{plan_name} was cancelled by an administrator."),
+                "warning",
+            );
+        }
+        db.audit(
+            Some(admin),
+            "admin.subscription_cancel",
+            "subscription",
+            Some(id),
+            format!(
+                "{plan_name} cancelled for {}",
+                user.as_ref().map(|u| u.email.as_str()).unwrap_or(&user_id)
+            ),
+        );
+    } else if db.user_subscriptions[idx].status == "active" {
+        db.user_subscriptions[idx].status = "expired".into();
+        db.user_subscriptions[idx].updated_at = at;
+        sync_user_tier(db, &user_id);
+        db.audit(
+            Some(admin),
+            "admin.subscription_cancel",
+            "subscription",
+            Some(id),
+            format!("{plan_name} already expired"),
+        );
+    }
+    Ok(subscription_json(
+        &db.user_subscriptions[idx].clone(),
+        user.as_ref(),
+    ))
+}
+
+fn validate_message_body(raw: &str) -> Result<String, ApiErr> {
+    let text = raw.trim().to_string();
+    let len = text.chars().count();
+    if len < 1 || len > 2000 {
+        return Err(bad("message body must be 1-2000 characters"));
+    }
+    Ok(text)
+}
+
+fn create_message_db(
+    db: &mut Db,
+    user_id: &str,
+    sender: &str,
+    sender_id: &str,
+    body: String,
+) -> SupportMessage {
+    let message = SupportMessage {
+        id: new_id(),
+        user_id: user_id.to_string(),
+        sender: sender.to_string(),
+        sender_id: Some(sender_id.to_string()),
+        body,
+        read_by_user: sender == "user",
+        read_by_admin: sender == "admin",
+        created_at: now(),
+    };
+    db.messages.push(message.clone());
+    message
+}
+
+fn thread_messages(db: &Db, user_id: &str) -> Vec<SupportMessage> {
+    let mut items: Vec<SupportMessage> = db
+        .messages
+        .iter()
+        .filter(|m| m.user_id == user_id)
+        .cloned()
+        .collect();
+    items.sort_by_key(|m| m.created_at);
+    items
+}
+
+fn admin_message_user_summary(user: &UserRecord) -> Value {
+    json!({
+        "ip": user.last_seen_ip.clone().or_else(|| user.last_login_ip.clone()).or_else(|| user.registration_ip.clone()),
+        "last_seen_ip": user.last_seen_ip,
+        "last_login_ip": user.last_login_ip,
+        "registration_ip": user.registration_ip,
+        "geo_country": user.geo_country,
+        "geo_region": user.geo_region,
+        "geo_city": user.geo_city,
+        "device": user.last_device,
+        "last_device": user.last_device,
+    })
+}
+
+async fn list_subscription_plans(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    authenticate(&state, &headers).await?;
+    let db = state.store.read_db();
+    Ok(Json(json!({ "items": sorted_plans(&db, true) })))
+}
+
+async fn get_subscription(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let (user, claims) = authenticate_claims(&state, &headers).await?;
+    let session_id = claims.sid.clone();
+    let out = transact(&state, |db| {
+        revalidate_user_session(db, &user, session_id.as_deref())?;
+        expire_subscriptions(db, Some(&user.id));
+        let record = db
+            .users
+            .iter()
+            .find(|u| u.id == user.id)
+            .cloned()
+            .ok_or_else(|| not_found("user"))?;
+        let current = current_subscription(db, &user.id);
+        let mut history: Vec<UserSubscription> = db
+            .user_subscriptions
+            .iter()
+            .filter(|s| s.user_id == user.id)
+            .cloned()
+            .collect();
+        history.sort_by_key(|s| std::cmp::Reverse((s.created_at, s.expires_at)));
+        let wallet = wallet_json(db, &user.id);
+        let balance = wallet["demo_credit_balance"].as_i64().unwrap_or(0);
+        Ok::<_, ApiErr>(json!({
+            "current": current.as_ref().map(|s| subscription_json(s, None)),
+            "history": history.iter().map(|s| subscription_json(s, None)).collect::<Vec<_>>(),
+            "balance": balance,
+            "demo_credit_balance": balance,
+            "wallet": wallet,
+            "subscription_tier": record.subscription_tier,
+            "subscription_expires_at": record.subscription_expires_at,
+        }))
+    })?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct PurchaseBody {
+    plan_id: String,
+}
+
+async fn purchase_subscription(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<PurchaseBody>,
+) -> ApiResult {
+    let (user, claims) = authenticate_claims(&state, &headers).await?;
+    let session_id = claims.sid.clone();
+    maintenance_block(&state, &user)?;
+    if body.plan_id.trim().is_empty() {
+        return Err(bad("plan_id is required"));
+    }
+    if !state.rate_ok(&[(&format!("subscription-purchase:{}", user.id), 20)]) {
+        return Err(rate_limited());
+    }
+    let key = idempotency_key(&headers);
+    let response = transact(&state, |db| {
+        revalidate_user_session(db, &user, session_id.as_deref())?;
+        purchase_subscription_db(db, &user, body.plan_id.trim(), key.as_deref())
+    })?;
+    state.emit("subscriptions");
+    Ok(Json(response))
+}
+
+#[derive(Deserialize)]
+struct MessageBody {
+    body: String,
+}
+
+async fn list_messages(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let user = authenticate(&state, &headers).await?;
+    let db = state.store.read_db();
+    let unread = db
+        .messages
+        .iter()
+        .filter(|m| m.user_id == user.id && m.sender == "admin" && !m.read_by_user)
+        .count();
+    Ok(Json(json!({
+        "items": thread_messages(&db, &user.id),
+        "unread": unread,
+        "unread_count": unread,
+    })))
+}
+
+async fn create_message(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    Json(body): Json<MessageBody>,
+) -> ApiResult {
+    let (user, claims) = authenticate_claims(&state, &headers).await?;
+    let session_id = claims.sid.clone();
+    let text = validate_message_body(&body.body)?;
+    let ip = client_ip(&state, &headers, &connect);
+    if !state.rate_ok(&[
+        (&format!("message:{}", user.id), 20),
+        (&format!("message-ip:{ip}"), 60),
+    ]) {
+        return Err(rate_limited());
+    }
+    let message = transact(&state, |db| {
+        revalidate_user_session(db, &user, session_id.as_deref())?;
+        Ok::<_, ApiErr>(create_message_db(db, &user.id, "user", &user.id, text))
+    })?;
+    state.emit("messages");
+    Ok(Json(json!({ "message": message })))
+}
+
+async fn mark_messages_read(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let (user, claims) = authenticate_claims(&state, &headers).await?;
+    let session_id = claims.sid.clone();
+    transact(&state, |db| {
+        revalidate_user_session(db, &user, session_id.as_deref())?;
+        for message in db
+            .messages
+            .iter_mut()
+            .filter(|m| m.user_id == user.id && m.sender == "admin")
+        {
+            message.read_by_user = true;
+        }
+        Ok::<(), ApiErr>(())
+    })?;
+    Ok(Json(json!({ "ok": true, "unread": 0, "unread_count": 0 })))
+}
+
+/* ---- admin: subscription plans / subscriptions / messages ---- */
+
+async fn admin_list_subscription_plans(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_admin(&state, &headers).await?;
+    let db = state.store.read_db();
+    Ok(Json(json!({ "items": sorted_plans(&db, false) })))
+}
+
+async fn admin_create_subscription_plan(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<PlanBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let plan = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        let max_sort = db.plans.iter().map(|p| p.sort_order).max().unwrap_or(0);
+        let candidate = apply_plan_body(
+            SubscriptionPlan {
+                id: new_id(),
+                name: String::new(),
+                tier: "pro".into(),
+                duration_days: 30,
+                price_amount: "0".into(),
+                price_currency: "USDT".into(),
+                description: String::new(),
+                active: true,
+                price_credits: 0,
+                credits_included: 0,
+                features_text: String::new(),
+                popular: false,
+                sort_order: max_sort + 1,
+            },
+            &body,
+            true,
+        )?;
+        db.plans.push(candidate.clone());
+        db.audit(
+            Some(&admin),
+            "admin.subscription_plan_create",
+            "subscription_plan",
+            Some(&candidate.id),
+            format!(
+                "{} {} days {} credits",
+                candidate.name, candidate.duration_days, candidate.price_credits
+            ),
+        );
+        Ok(candidate)
+    })?;
+    state.emit("plans");
+    Ok(Json(json!({ "plan": plan })))
+}
+
+async fn admin_update_subscription_plan(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<PlanBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let plan = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        let idx = db
+            .plans
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| not_found("plan"))?;
+        let candidate = apply_plan_body(db.plans[idx].clone(), &body, false)?;
+        db.plans[idx] = candidate.clone();
+        db.audit(
+            Some(&admin),
+            "admin.subscription_plan_update",
+            "subscription_plan",
+            Some(&id),
+            format!(
+                "{} {} days {} credits active={}",
+                candidate.name, candidate.duration_days, candidate.price_credits, candidate.active
+            ),
+        );
+        Ok(candidate)
+    })?;
+    state.emit("plans");
+    Ok(Json(json!({ "plan": plan })))
+}
+
+/// Hard-delete a plan with no subscriptions; a plan with subscription
+/// history is disabled instead so history stays meaningful.
+async fn admin_delete_subscription_plan(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let result = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        let idx = db
+            .plans
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| not_found("plan"))?;
+        let subs = db
+            .user_subscriptions
+            .iter()
+            .filter(|s| s.plan_id.as_deref() == Some(id.as_str()))
+            .count();
+        if subs > 0 {
+            db.plans[idx].active = false;
+            let plan = db.plans[idx].clone();
+            db.audit(
+                Some(&admin),
+                "admin.subscription_plan_delete",
+                "subscription_plan",
+                Some(&id),
+                format!("{} disabled (has {subs} subscriptions)", plan.name),
+            );
+            Ok(json!({ "ok": true, "deleted": false, "disabled": true, "plan": plan }))
+        } else {
+            let plan = db.plans.remove(idx);
+            db.audit(
+                Some(&admin),
+                "admin.subscription_plan_delete",
+                "subscription_plan",
+                Some(&id),
+                format!("{} deleted", plan.name),
+            );
+            Ok(json!({ "ok": true, "deleted": true, "disabled": false }))
+        }
+    })?;
+    state.emit("plans");
+    Ok(Json(result))
+}
+
+async fn admin_list_subscriptions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<ListQuery>,
+) -> ApiResult {
+    require_admin(&state, &headers).await?;
+    let items = transact(&state, |db| {
+        expire_subscriptions(db, None);
+        let mut subs: Vec<UserSubscription> = db
+            .user_subscriptions
+            .iter()
+            .filter(|s| {
+                q.status
+                    .as_deref()
+                    .map(|status| s.computed_status(now()) == status)
+                    .unwrap_or(true)
+            })
+            .filter(|s| {
+                q.user_id
+                    .as_deref()
+                    .map(|user_id| s.user_id == user_id)
+                    .unwrap_or(true)
+            })
+            .cloned()
+            .collect();
+        subs.sort_by_key(|s| std::cmp::Reverse((s.created_at, s.expires_at)));
+        let items: Vec<Value> = subs
+            .iter()
+            .filter_map(|s| {
+                let user = db.users.iter().find(|u| u.id == s.user_id);
+                let haystack = format!(
+                    "{} {} {}",
+                    s.plan_name,
+                    user.map(|u| u.full_name.as_str()).unwrap_or(""),
+                    user.map(|u| u.email.as_str()).unwrap_or("")
+                );
+                if q.matches(&haystack) {
+                    Some(subscription_json(s, user))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Ok::<_, ApiErr>(items)
+    })?;
+    Ok(Json(paginate(items, q.page(), q.page_size())))
+}
+
+#[derive(Deserialize)]
+struct AssignSubscriptionBody {
+    user_id: String,
+    plan_id: String,
+}
+
+async fn admin_assign_subscription(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<AssignSubscriptionBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    if body.user_id.trim().is_empty() || body.plan_id.trim().is_empty() {
+        return Err(bad("user_id and plan_id are required"));
+    }
+    let sub = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        assign_subscription_db(db, &admin, body.user_id.trim(), body.plan_id.trim())
+    })?;
+    state.emit("subscriptions");
+    Ok(Json(json!({ "subscription": sub })))
+}
+
+#[derive(Deserialize)]
+struct ExtendSubscriptionBody {
+    days: i64,
+}
+
+async fn admin_extend_subscription(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<ExtendSubscriptionBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let sub = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        extend_subscription_db(db, &admin, &id, body.days)
+    })?;
+    state.emit("subscriptions");
+    Ok(Json(json!({ "subscription": sub })))
+}
+
+async fn admin_cancel_subscription(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let sub = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        cancel_subscription_db(db, &admin, &id)
+    })?;
+    state.emit("subscriptions");
+    Ok(Json(json!({ "subscription": sub })))
+}
+
+async fn admin_list_messages(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    require_admin(&state, &headers).await?;
+    let db = state.store.read_db();
+    let mut user_ids: Vec<String> = Vec::new();
+    for message in &db.messages {
+        if !user_ids.contains(&message.user_id) {
+            user_ids.push(message.user_id.clone());
+        }
+    }
+    let mut items: Vec<Value> = Vec::new();
+    for user_id in user_ids {
+        let Some(user) = db.users.iter().find(|u| u.id == user_id) else {
+            continue;
+        };
+        let thread = thread_messages(&db, &user_id);
+        let Some(last) = thread.last() else { continue };
+        let unread_admin = thread
+            .iter()
+            .filter(|m| m.sender == "user" && !m.read_by_admin)
+            .count();
+        let mut item = json!({
+            "user_id": user.id,
+            "user_name": user.full_name,
+            "user_email": user.email,
+            "full_name": user.full_name,
+            "email": user.email,
+            "subscription_tier": user.subscription_tier,
+            "last_message": last.body,
+            "last_body": last.body,
+            "last_sender": last.sender,
+            "last_message_at": last.created_at,
+            "last_at": last.created_at,
+            "unread_admin": unread_admin,
+            "unread": unread_admin,
+            "total_messages": thread.len(),
+        });
+        if let (Some(obj), Value::Object(summary)) =
+            (item.as_object_mut(), admin_message_user_summary(user))
+        {
+            obj.extend(summary);
+        }
+        items.push(item);
+    }
+    items.sort_by(|a, b| {
+        b["last_message_at"]
+            .as_str()
+            .cmp(&a["last_message_at"].as_str())
+    });
+    let total = items.len();
+    Ok(Json(json!({ "items": items, "total": total })))
+}
+
+async fn admin_message_thread(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+) -> ApiResult {
+    require_admin(&state, &headers).await?;
+    let db = state.store.read_db();
+    let user = db
+        .users
+        .iter()
+        .find(|u| u.id == user_id)
+        .cloned()
+        .ok_or_else(|| not_found("user"))?;
+    let items = thread_messages(&db, &user_id);
+    let unread_admin = items
+        .iter()
+        .filter(|m| m.sender == "user" && !m.read_by_admin)
+        .count();
+    let mut user_json = serde_json::to_value(PublicUser::admin_from(&user)).unwrap_or(Value::Null);
+    if let (Some(obj), Value::Object(summary)) =
+        (user_json.as_object_mut(), admin_message_user_summary(&user))
+    {
+        obj.extend(summary);
+    }
+    Ok(Json(json!({
+        "user": user_json,
+        "items": items,
+        "unread_admin": unread_admin,
+        "unread": unread_admin,
+    })))
+}
+
+async fn admin_reply_message(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+    Json(body): Json<MessageBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let text = validate_message_body(&body.body)?;
+    let message = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        let user = db
+            .users
+            .iter()
+            .find(|u| u.id == user_id)
+            .cloned()
+            .ok_or_else(|| not_found("user"))?;
+        let message = create_message_db(db, &user_id, "admin", &admin.id, text.clone());
+        db.notify(&user_id, "New message from support", &text, "info");
+        db.audit(
+            Some(&admin),
+            "admin.message_reply",
+            "message",
+            Some(&message.id),
+            format!("support reply to {}", user.email),
+        );
+        Ok(message)
+    })?;
+    state.emit("messages");
+    Ok(Json(json!({ "message": message })))
+}
+
+async fn admin_mark_messages_read(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    let _ = &admin;
+    transact(&state, |db| {
+        revalidate_actor(db, &admin, false)?;
+        if !db.users.iter().any(|u| u.id == user_id) {
+            return Err(not_found("user"));
+        }
+        for message in db
+            .messages
+            .iter_mut()
+            .filter(|m| m.user_id == user_id && m.sender == "user")
+        {
+            message.read_by_admin = true;
+        }
+        Ok::<(), ApiErr>(())
+    })?;
+    Ok(Json(json!({ "ok": true, "unread_admin": 0, "unread": 0 })))
 }
 
 async fn admin_audit_logs(
@@ -5128,16 +6300,25 @@ mod tests {
             price_currency: "USD".into(),
             description: String::new(),
             active: true,
+            price_credits: 10,
+            credits_included: 0,
+            features_text: String::new(),
+            popular: false,
+            sort_order: 0,
         };
-        assert!(validate_plan(&plan("0")).is_err());
+        // A zero price is a deliberately free plan (admin-created).
+        assert!(validate_plan(&plan("0")).is_ok());
         assert!(validate_plan(&plan("9.99")).is_ok());
         for price in ["NaN", "inf", "-inf", "-1", "1000001", "abc", ""] {
             assert!(validate_plan(&plan(price)).is_err(), "{price}");
         }
-        assert!(validate_plan_features(&None).is_ok());
-        assert!(validate_plan_features(&Some(vec![])).is_ok());
-        assert!(validate_plan_features(&Some(vec!["x".into()])).is_err());
-        assert!(validate_plan_features(&Some(vec!["x".repeat(101)])).is_err());
+        let mut with_features = plan("10");
+        with_features.features_text = "Fast support\nBonus credits".into();
+        assert!(validate_plan(&with_features).is_ok());
+        with_features.features_text = "x".repeat(101);
+        assert!(validate_plan(&with_features).is_err());
+        with_features.features_text = (0..21).map(|_| "x").collect::<Vec<_>>().join("\n");
+        assert!(validate_plan(&with_features).is_err());
         // Settings / announcement bounds.
         let settings = SystemSettings {
             app_name: "TETHERLAB".into(),
@@ -5508,6 +6689,11 @@ mod tests {
             price_currency: "USDT".into(),
             description: String::new(),
             active: true,
+            price_credits: 10,
+            credits_included: 0,
+            features_text: String::new(),
+            popular: false,
+            sort_order: 0,
         });
         db.invoices.push(PaymentInvoice {
             id: "inv1".into(),
@@ -5698,6 +6884,11 @@ mod tests {
             price_currency: currency.into(),
             description: String::new(),
             active: true,
+            price_credits: 10,
+            credits_included: 0,
+            features_text: String::new(),
+            popular: false,
+            sort_order: 0,
         };
         // Seed plan currency USDT must validate (admin PATCH regression).
         assert!(validate_plan(&plan("10", "USDT")).is_ok());
@@ -5706,9 +6897,8 @@ mod tests {
         for currency in ["US", "USDTXX", "usdt", "US1", ""] {
             assert!(validate_plan(&plan("10", currency)).is_err(), "{currency}");
         }
-        for price in ["0", "0.00", "-1"] {
-            assert!(validate_plan(&plan(price, "USDT")).is_err(), "{price}");
-        }
+        assert!(validate_plan(&plan("0", "USDT")).is_ok());
+        assert!(validate_plan(&plan("-1", "USDT")).is_err());
         assert!(validate_plan(&plan("0.01", "USDT")).is_ok());
         // Product credit cost must be at least 1.
         let mut c = product();
@@ -5811,5 +7001,249 @@ mod tests {
         let oversize = "A".repeat(8 * 1024 * 1024);
         let err = decode_screenshot_base64(Some(&oversize)).unwrap_err();
         assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    fn subscription_db() -> (Db, UserRecord, UserRecord) {
+        let mut db = Db::default();
+        let user = actor("u-sub", Role::User);
+        let admin = actor("a-sub", Role::Admin);
+        db.users.push(user.clone());
+        db.users.push(admin.clone());
+        db.plans.push(SubscriptionPlan {
+            id: "plan-plus".into(),
+            name: "Pro Plus".into(),
+            tier: "pro".into(),
+            duration_days: 30,
+            price_amount: "50".into(),
+            price_currency: "USDT".into(),
+            description: String::new(),
+            active: true,
+            price_credits: 50,
+            credits_included: 5,
+            features_text: "Fast support\nBonus credits".into(),
+            popular: true,
+            sort_order: 0,
+        });
+        db.apply_credit_delta(&user.id, 200, "admin_grant", "test grant", None, None)
+            .unwrap();
+        (db, user, admin)
+    }
+
+    #[test]
+    fn subscription_purchase_charges_bonus_stacks_and_replays() {
+        let (mut db, user, _admin) = subscription_db();
+        let first = purchase_subscription_db(&mut db, &user, "plan-plus", Some("k1")).unwrap();
+        assert_eq!(first["balance"], 155); // 200 - 50 + 5 bonus
+        assert_eq!(first["subscription"]["source"], "credits");
+        assert_eq!(first["subscription"]["credits_paid"], 50);
+        assert_eq!(first["subscription"]["status"], "active");
+        assert_eq!(db.users[0].subscription_tier, "pro");
+        assert!(db
+            .ledger
+            .iter()
+            .any(|e| e.entry_type == "subscription_purchase" && e.amount == -50));
+        assert!(db
+            .ledger
+            .iter()
+            .any(|e| e.entry_type == "subscription_bonus" && e.amount == 5));
+        assert!(db
+            .audit_logs
+            .iter()
+            .any(|a| a.action == "subscription.purchase"));
+        assert!(db.notifications.iter().any(|n| n.user_id == user.id));
+        // Replay: same response, no second charge.
+        let replay = purchase_subscription_db(&mut db, &user, "plan-plus", Some("k1")).unwrap();
+        assert_eq!(replay["subscription"]["id"], first["subscription"]["id"]);
+        assert_eq!(replay["balance"], 155);
+        assert_eq!(db.user_subscriptions.len(), 1);
+        // Second purchase stacks expiry ~30 days past the first.
+        let second = purchase_subscription_db(&mut db, &user, "plan-plus", None).unwrap();
+        assert_eq!(second["balance"], 110);
+        assert!(
+            second["subscription"]["expires_at"].as_str().unwrap()
+                > first["subscription"]["expires_at"].as_str().unwrap()
+        );
+        assert_eq!(db.user_subscriptions.len(), 2);
+    }
+
+    #[test]
+    fn subscription_purchase_insufficient_and_inactive() {
+        let (mut db, user, _admin) = subscription_db();
+        db.plans[0].price_credits = 10_000;
+        let err = purchase_subscription_db(&mut db, &user, "plan-plus", None).unwrap_err();
+        assert_eq!(err.0, StatusCode::PAYMENT_REQUIRED);
+        assert_eq!(err.1, "insufficient_credits");
+        assert!(db.user_subscriptions.is_empty());
+        db.plans[0].price_credits = 50;
+        db.plans[0].active = false;
+        let err = purchase_subscription_db(&mut db, &user, "plan-plus", None).unwrap_err();
+        assert_eq!(err.0, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn subscription_admin_assign_extend_cancel_and_lazy_expiry() {
+        let (mut db, user, admin) = subscription_db();
+        let assigned = assign_subscription_db(&mut db, &admin, &user.id, "plan-plus").unwrap();
+        assert_eq!(assigned["source"], "admin");
+        assert_eq!(assigned["credits_paid"], 0);
+        assert_eq!(assigned["user_email"], "u-sub@example.com");
+        let sub_id = assigned["id"].as_str().unwrap().to_string();
+        let extended = extend_subscription_db(&mut db, &admin, &sub_id, 10).unwrap();
+        assert!(
+            extended["expires_at"].as_str().unwrap() > assigned["expires_at"].as_str().unwrap()
+        );
+        assert!(extend_subscription_db(&mut db, &admin, &sub_id, 0).is_err());
+        let cancelled = cancel_subscription_db(&mut db, &admin, &sub_id).unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(db.users[0].subscription_tier, "free");
+        assert_eq!(db.users[0].subscription_expires_at, None);
+        let err = extend_subscription_db(&mut db, &admin, &sub_id, 5).unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        // Lazy expiry: assign again, force expiry into the past.
+        let again = assign_subscription_db(&mut db, &admin, &user.id, "plan-plus").unwrap();
+        let again_id = again["id"].as_str().unwrap().to_string();
+        for sub in db.user_subscriptions.iter_mut() {
+            if sub.id == again_id {
+                sub.expires_at = now() - Duration::hours(1);
+            }
+        }
+        db.users[0].subscription_expires_at = Some(now() - Duration::hours(1));
+        assert_eq!(
+            db.user_subscriptions
+                .iter()
+                .find(|s| s.id == again_id)
+                .unwrap()
+                .computed_status(now()),
+            "expired"
+        );
+        expire_subscriptions(&mut db, Some(&user.id));
+        assert_eq!(
+            db.user_subscriptions
+                .iter()
+                .find(|s| s.id == again_id)
+                .unwrap()
+                .status,
+            "expired"
+        );
+        assert_eq!(db.users[0].subscription_tier, "free");
+        assert!(current_subscription(&db, &user.id).is_none());
+        assert!(db
+            .audit_logs
+            .iter()
+            .any(|a| a.action == "admin.subscription_assign"));
+        assert!(db
+            .audit_logs
+            .iter()
+            .any(|a| a.action == "admin.subscription_cancel"));
+    }
+
+    #[test]
+    fn plan_body_mirrors_price_and_parses_features() {
+        let base = SubscriptionPlan {
+            id: "p".into(),
+            name: String::new(),
+            tier: "pro".into(),
+            duration_days: 30,
+            price_amount: "0".into(),
+            price_currency: "USDT".into(),
+            description: String::new(),
+            active: true,
+            price_credits: 0,
+            credits_included: 0,
+            features_text: String::new(),
+            popular: false,
+            sort_order: 1,
+        };
+        let body: PlanBody = serde_json::from_value(json!({
+            "name": "Plus", "price_credits": 50,
+            "features": ["A", " B "], "popular": true
+        }))
+        .unwrap();
+        let plan = apply_plan_body(base.clone(), &body, true).unwrap();
+        assert_eq!(plan.price_amount, "50");
+        assert_eq!(plan.features(), vec!["A".to_string(), "B".to_string()]);
+        assert!(plan.popular);
+        let body: PlanBody = serde_json::from_value(json!({
+            "name": "Plus", "price_usdt": 9.5, "features_text": "X\nY"
+        }))
+        .unwrap();
+        let plan = apply_plan_body(base, &body, true).unwrap();
+        assert_eq!(plan.price_amount, "9.5");
+        assert_eq!(plan.price_credits, 10); // rounded mirror
+        assert_eq!(plan.features().len(), 2);
+    }
+
+    #[test]
+    fn support_messages_thread_and_validation() {
+        let (mut db, user, admin) = subscription_db();
+        assert!(validate_message_body("   ").is_err());
+        assert!(validate_message_body(&"x".repeat(2001)).is_err());
+        assert_eq!(validate_message_body(" hi ").unwrap(), "hi");
+        let first = create_message_db(&mut db, &user.id, "user", &user.id, "hello".into());
+        assert!(first.read_by_user);
+        assert!(!first.read_by_admin);
+        let reply = create_message_db(&mut db, &user.id, "admin", &admin.id, "hi there".into());
+        assert!(!reply.read_by_user);
+        assert!(reply.read_by_admin);
+        let thread = thread_messages(&db, &user.id);
+        assert_eq!(thread.len(), 2);
+        assert_eq!(thread[0].body, "hello");
+        assert_eq!(thread[1].body, "hi there");
+        // Delete-user cascade removes subscriptions + messages.
+        assign_subscription_db(&mut db, &admin, &user.id, "plan-plus").unwrap();
+        let (deleted, _) = delete_user_db(&mut db, &admin, &user.id).unwrap();
+        assert_eq!(deleted.id, user.id);
+        assert!(db.user_subscriptions.is_empty());
+        assert!(db.messages.is_empty());
+        assert!(db.ledger.iter().all(|e| e.user_id != user.id));
+    }
+
+    #[test]
+    fn subscriptions_and_messages_persist_and_cascade_on_delete() {
+        let dir = std::env::temp_dir().join(format!("tetherlab-subs-test-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.db");
+        let (user, admin) = {
+            let store = crate::store::Store::load(path.clone());
+            let (seed, user, admin) = subscription_db();
+            // Ledger grant row owned by the user stays: delete cascade
+            // must purge append-only history through diff-sync + FK checks.
+            store
+                .transact_persist(|db| {
+                    db.users.extend(seed.users.iter().cloned());
+                    db.plans.extend(seed.plans.iter().cloned());
+                    db.wallets.extend(seed.wallets.iter().cloned());
+                    purchase_subscription_db(db, &user, "plan-plus", Some("persist-1"))?;
+                    create_message_db(db, &user.id, "user", &user.id, "hello".into());
+                    Ok::<(), ApiErr>(())
+                })
+                .unwrap();
+            (user, admin)
+        };
+        // Reload: plan fields, subscription, message and tier survive.
+        let store = crate::store::Store::load(path.clone());
+        {
+            let db = store.read_db();
+            let plan = db.plans.iter().find(|p| p.id == "plan-plus").unwrap();
+            assert_eq!(plan.price_credits, 50);
+            assert_eq!(plan.features().len(), 2);
+            assert_eq!(db.user_subscriptions.len(), 1);
+            assert_eq!(db.user_subscriptions[0].source, "credits");
+            assert_eq!(db.messages.len(), 1);
+            assert_eq!(db.messages[0].body, "hello");
+            let record = db.users.iter().find(|u| u.id == user.id).unwrap();
+            assert_eq!(record.subscription_tier, "pro");
+        }
+        // Delete cascade through a real transaction (deferred FKs on the
+        // new tables): subscriptions + messages go with the user.
+        store
+            .transact_persist(|db| delete_user_db(db, &admin, &user.id).map(|_| ()))
+            .unwrap();
+        let store = crate::store::Store::load(path.clone());
+        let db = store.read_db();
+        assert!(!db.users.iter().any(|u| u.id == user.id));
+        assert!(db.user_subscriptions.is_empty());
+        assert!(db.messages.is_empty());
+        assert!(db.ledger.iter().all(|e| e.user_id != user.id));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

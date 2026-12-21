@@ -188,6 +188,57 @@ pub struct SubscriptionPlan {
     pub price_currency: String,
     pub description: String,
     pub active: bool,
+    #[serde(default)]
+    pub price_credits: i64,
+    #[serde(default)]
+    pub price_usdt: f64,
+    #[serde(default)]
+    pub credits_included: i64,
+    #[serde(default)]
+    pub features: String,
+    #[serde(default)]
+    pub popular: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UserSubscription {
+    pub id: String,
+    pub plan_id: String,
+    pub plan_name: String,
+    pub status: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub credits_paid: i64,
+    pub started_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SubscriptionState {
+    pub current: Option<UserSubscription>,
+    #[serde(default)]
+    pub history: Vec<UserSubscription>,
+    #[serde(default)]
+    pub balance: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatMessage {
+    pub id: String,
+    pub sender: String,
+    pub body: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub read_by_user: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessagesState {
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub unread: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

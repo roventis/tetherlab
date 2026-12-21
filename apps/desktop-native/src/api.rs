@@ -834,6 +834,24 @@ impl ApiClient {
     pub async fn plans(&self) -> ApiResult<Items<SubscriptionPlan>> {
         self.get("/payments/plans").await
     }
+    pub async fn subscription_plans(&self) -> ApiResult<Items<SubscriptionPlan>> {
+        self.get("/subscription/plans").await
+    }
+    pub async fn subscription(&self) -> ApiResult<SubscriptionState> {
+        self.get("/subscription").await
+    }
+    pub async fn purchase_subscription(&self, plan_id: &str, key: &str) -> ApiResult<SubscriptionState> {
+        self.post("/subscription/purchase", &serde_json::json!({"plan_id": plan_id}), Some(key)).await
+    }
+    pub async fn messages(&self) -> ApiResult<MessagesState> {
+        self.get("/messages").await
+    }
+    pub async fn send_message(&self, body: &str) -> ApiResult<MessagesState> {
+        self.post("/messages", &serde_json::json!({"body": body}), None).await
+    }
+    pub async fn read_messages(&self) -> ApiResult<OkEnvelope> {
+        self.post("/messages/read", &serde_json::json!({}), None).await
+    }
     pub async fn invoices(&self, query: &str) -> ApiResult<Paginated<PaymentInvoice>> {
         self.get(&format!("/payments/invoices{query}")).await
     }

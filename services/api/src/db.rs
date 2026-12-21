@@ -120,6 +120,7 @@ pub const MIGRATION_3: &str = include_str!("../migrations/0003_append_only_payme
 
 const MIGRATION_5: &str = include_str!("../migrations/0005_credit_purchase.sql");
 const MIGRATION_6: &str = include_str!("../migrations/0006_user_ip_device_geo.sql");
+const MIGRATION_7: &str = include_str!("../migrations/0007_subscriptions_messages.sql");
 
 fn migrations() -> Vec<(i64, &'static str, &'static str)> {
     vec![
@@ -129,6 +130,7 @@ fn migrations() -> Vec<(i64, &'static str, &'static str)> {
         // 0004_external_identities.sql is present but not yet wired in.
         (5, "credit_purchase", MIGRATION_5),
         (6, "user_ip_device_geo", MIGRATION_6),
+        (7, "subscriptions_messages", MIGRATION_7),
     ]
 }
 
@@ -366,6 +368,8 @@ impl Database {
             "rate_limit_events",
             "sse_leases",
             "device_history",
+            "user_subscriptions",
+            "messages",
         ];
         let mut out = Vec::new();
         for table in tables {
@@ -902,7 +906,7 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
         }
     }
     {
-        let mut stmt = conn.prepare("SELECT id,name,tier,duration_days,price_amount,price_currency,description,active FROM plans ORDER BY rowid").map_err(e)?;
+        let mut stmt = conn.prepare("SELECT id,name,tier,duration_days,price_amount,price_currency,description,active,price_credits,credits_included,features,popular,sort_order FROM plans ORDER BY rowid").map_err(e)?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -914,6 +918,11 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                    row.get::<_, i64>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, i64>(11)?,
+                    row.get::<_, i64>(12)?,
                 ))
             })
             .map_err(e)?;
@@ -928,6 +937,77 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                 price_currency: r.5,
                 description: r.6,
                 active: bool_col(r.7),
+                price_credits: r.8,
+                credits_included: r.9,
+                features_text: r.10.unwrap_or_default(),
+                popular: bool_col(r.11),
+                sort_order: r.12,
+            });
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT id,user_id,plan_id,plan_name,status,source,credits_paid,started_at,expires_at,created_at,updated_at FROM user_subscriptions ORDER BY rowid").map_err(e)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                ))
+            })
+            .map_err(e)?;
+        for row in rows {
+            let r = row.map_err(e)?;
+            db.user_subscriptions.push(UserSubscription {
+                id: r.0,
+                user_id: r.1,
+                plan_id: r.2,
+                plan_name: r.3,
+                status: r.4,
+                source: r.5,
+                credits_paid: r.6,
+                started_at: parse_ts(&r.7)?,
+                expires_at: parse_ts(&r.8)?,
+                created_at: parse_ts(&r.9)?,
+                updated_at: parse_ts(&r.10)?,
+            });
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT id,user_id,sender,sender_id,body,read_by_user,read_by_admin,created_at FROM messages ORDER BY rowid").map_err(e)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            })
+            .map_err(e)?;
+        for row in rows {
+            let r = row.map_err(e)?;
+            db.messages.push(SupportMessage {
+                id: r.0,
+                user_id: r.1,
+                sender: r.2,
+                sender_id: r.3,
+                body: r.4,
+                read_by_user: bool_col(r.5),
+                read_by_admin: bool_col(r.6),
+                created_at: parse_ts(&r.7)?,
             });
         }
     }
@@ -1240,16 +1320,92 @@ where
     Ok(())
 }
 
+/// Append-only collection sync. Deletes/updates are refused unless
+/// `allow_change(before, after)` authorizes the exact change — used only
+/// for the delete-user history purge (see history_purge migration).
+#[allow(clippy::too_many_arguments)]
+fn sync_append_only<T, K, U, D, A>(
+    conn: &Connection,
+    name: &str,
+    before: &[T],
+    after: &[T],
+    key: K,
+    upsert: U,
+    delete: D,
+    allow_change: A,
+) -> DbResult<()>
+where
+    T: serde::Serialize,
+    K: Fn(&T) -> String,
+    U: Fn(&Connection, &T) -> DbResult<()>,
+    D: Fn(&Connection, &T) -> DbResult<()>,
+    A: Fn(&T, Option<&T>) -> bool,
+{
+    let before_map: HashMap<String, &T> = before.iter().map(|item| (key(item), item)).collect();
+    let after_map: HashMap<String, &T> = after.iter().map(|item| (key(item), item)).collect();
+    if before_map.len() != before.len() || after_map.len() != after.len() {
+        return Err(format!("duplicate primary key in {name}"));
+    }
+    for item in before {
+        match after_map.get(&key(item)) {
+            None => {
+                if !allow_change(item, None) {
+                    return Err(format!("{name} is append-only; delete refused"));
+                }
+                delete(conn, item)?;
+            }
+            Some(current) if value_of(item) != value_of(current) => {
+                if !allow_change(item, Some(current)) {
+                    return Err(format!("{name} is append-only; update refused"));
+                }
+                upsert(conn, current)?;
+            }
+            _ => {}
+        }
+    }
+    for item in after {
+        if !before_map.contains_key(&key(item)) {
+            upsert(conn, item)?;
+        }
+    }
+    Ok(())
+}
+
+/// True when `after` equals `before` except actor_id nullified, and the
+/// old actor is being purged (delete-user cascade).
+fn actor_nullified<T: serde::Serialize>(
+    before: &T,
+    after: Option<&T>,
+    purge_user_ids: &[String],
+    old_actor: Option<&str>,
+) -> bool {
+    let Some(after) = after else { return false };
+    let Some(actor) = old_actor else { return false };
+    if !purge_user_ids.iter().any(|id| id == actor) {
+        return false;
+    }
+    let mut b = value_of(before);
+    let mut a = value_of(after);
+    if let (Some(b), Some(a)) = (b.as_object_mut(), a.as_object_mut()) {
+        b.insert("actor_id".into(), serde_json::Value::Null);
+        a.insert("actor_id".into(), serde_json::Value::Null);
+    }
+    b == a && value_of(after)["actor_id"].is_null()
+}
+
 fn upsert_user(conn: &Connection, u: &UserRecord) -> DbResult<()> {
     conn.execute(
-        "INSERT INTO users(id,email,email_lower,full_name,role,status,email_verified,auth_provider,password_hash,firebase_subject,auth_version,subscription_tier,subscription_expires_at,is_demonstration_account,created_at,last_login_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
-         ON CONFLICT(id) DO UPDATE SET email=?2,email_lower=?3,full_name=?4,role=?5,status=?6,email_verified=?7,auth_provider=?8,password_hash=?9,firebase_subject=?10,auth_version=?11,subscription_tier=?12,subscription_expires_at=?13,is_demonstration_account=?14,created_at=?15,last_login_at=?16",
+        "INSERT INTO users(id,email,email_lower,full_name,role,status,email_verified,auth_provider,password_hash,firebase_subject,auth_version,subscription_tier,subscription_expires_at,is_demonstration_account,created_at,last_login_at,registration_ip,last_login_ip,last_seen_ip,last_seen_at,last_device_json,last_device_at,geo_country,geo_region,geo_city,geo_ip)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
+         ON CONFLICT(id) DO UPDATE SET email=?2,email_lower=?3,full_name=?4,role=?5,status=?6,email_verified=?7,auth_provider=?8,password_hash=?9,firebase_subject=?10,auth_version=?11,subscription_tier=?12,subscription_expires_at=?13,is_demonstration_account=?14,created_at=?15,last_login_at=?16,registration_ip=?17,last_login_ip=?18,last_seen_ip=?19,last_seen_at=?20,last_device_json=?21,last_device_at=?22,geo_country=?23,geo_region=?24,geo_city=?25,geo_ip=?26",
         params![u.id, u.email, u.email.to_lowercase(), u.full_name, u.role.as_str(), u.status,
             u.email_verified as i64, u.auth_provider, u.password_hash, u.firebase_subject,
             i64::try_from(u.auth_version).map_err(|_| "auth_version overflow".to_string())?,
             u.subscription_tier, ts_opt(u.subscription_expires_at),
-            u.is_demonstration_account as i64, ts(u.created_at), ts_opt(u.last_login_at)],
+            u.is_demonstration_account as i64, ts(u.created_at), ts_opt(u.last_login_at),
+            u.registration_ip, u.last_login_ip, u.last_seen_ip, ts_opt(u.last_seen_at),
+            u.last_device.as_ref().map(|d| serde_json::to_string(d).unwrap_or_default()),
+            ts_opt(u.last_device_at), u.geo_country, u.geo_region, u.geo_city, u.geo_ip],
     ).map_err(e)?;
     Ok(())
 }
@@ -1279,8 +1435,28 @@ fn upsert_session(conn: &Connection, s: &SessionRecord) -> DbResult<()> {
 }
 
 pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
-    // Deletes of dependents first is handled inside each collection; order
-    // collections so parents exist before dependents are inserted.
+    // FK checks deferred to commit: collection sync order then cannot
+    // break delete-user cascade (dependents removed in the same tx).
+    // Checks still run before commit; violations roll everything back.
+    conn.execute_batch("PRAGMA defer_foreign_keys = ON")
+        .map_err(e)?;
+    conn.execute("DELETE FROM history_purge", []).map_err(e)?;
+    for id in &after.purge_user_ids {
+        conn.execute(
+            "INSERT OR IGNORE INTO history_purge(kind, id) VALUES ('user', ?1)",
+            params![id],
+        )
+        .map_err(e)?;
+    }
+    for id in &after.purge_invoice_ids {
+        conn.execute(
+            "INSERT OR IGNORE INTO history_purge(kind, id) VALUES ('invoice', ?1)",
+            params![id],
+        )
+        .map_err(e)?;
+    }
+    let purge_users = &after.purge_user_ids;
+    let purge_invoices = &after.purge_invoice_ids;
     sync_collection(
         conn,
         "networks",
@@ -1342,12 +1518,52 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         |p| p.id.clone(),
         false,
         |conn, p| {
-            conn.execute("INSERT INTO plans(id,name,tier,duration_days,price_amount,price_amount_micro,price_currency,description,active) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET name=?2,tier=?3,duration_days=?4,price_amount=?5,price_amount_micro=?6,price_currency=?7,description=?8,active=?9",
-            params![p.id,p.name,p.tier,p.duration_days,p.price_amount,decimal_to_micro(&p.price_amount)?,p.price_currency,p.description,p.active as i64]).map_err(e)?;
+            conn.execute("INSERT INTO plans(id,name,tier,duration_days,price_amount,price_amount_micro,price_currency,description,active,price_credits,credits_included,features,popular,sort_order) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) ON CONFLICT(id) DO UPDATE SET name=?2,tier=?3,duration_days=?4,price_amount=?5,price_amount_micro=?6,price_currency=?7,description=?8,active=?9,price_credits=?10,credits_included=?11,features=?12,popular=?13,sort_order=?14",
+            params![p.id,p.name,p.tier,p.duration_days,p.price_amount,decimal_to_micro(&p.price_amount)?,p.price_currency,p.description,p.active as i64,p.price_credits,p.credits_included,p.features_text,p.popular as i64,p.sort_order]).map_err(e)?;
             Ok(())
         },
         |conn, p| {
             conn.execute("DELETE FROM plans WHERE id=?1", params![p.id])
+                .map_err(e)?;
+            Ok(())
+        },
+    )?;
+
+    // user_subscriptions/messages FKs are DEFERRABLE INITIALLY DEFERRED,
+    // so delete-user cascade order inside one transaction is safe.
+    sync_collection(
+        conn,
+        "user_subscriptions",
+        &before.user_subscriptions,
+        &after.user_subscriptions,
+        |s| s.id.clone(),
+        false,
+        |conn, s| {
+            conn.execute("INSERT INTO user_subscriptions(id,user_id,plan_id,plan_name,status,source,credits_paid,started_at,expires_at,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(id) DO UPDATE SET user_id=?2,plan_id=?3,plan_name=?4,status=?5,source=?6,credits_paid=?7,started_at=?8,expires_at=?9,created_at=?10,updated_at=?11",
+            params![s.id,s.user_id,s.plan_id,s.plan_name,s.status,s.source,s.credits_paid,ts(s.started_at),ts(s.expires_at),ts(s.created_at),ts(s.updated_at)]).map_err(e)?;
+            Ok(())
+        },
+        |conn, s| {
+            conn.execute("DELETE FROM user_subscriptions WHERE id=?1", params![s.id])
+                .map_err(e)?;
+            Ok(())
+        },
+    )?;
+
+    sync_collection(
+        conn,
+        "messages",
+        &before.messages,
+        &after.messages,
+        |m| m.id.clone(),
+        false,
+        |conn, m| {
+            conn.execute("INSERT INTO messages(id,user_id,sender,sender_id,body,read_by_user,read_by_admin,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET user_id=?2,sender=?3,sender_id=?4,body=?5,read_by_user=?6,read_by_admin=?7,created_at=?8",
+            params![m.id,m.user_id,m.sender,m.sender_id,m.body,m.read_by_user as i64,m.read_by_admin as i64,ts(m.created_at)]).map_err(e)?;
+            Ok(())
+        },
+        |conn, m| {
+            conn.execute("DELETE FROM messages WHERE id=?1", params![m.id])
                 .map_err(e)?;
             Ok(())
         },
@@ -1406,19 +1622,31 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         },
     )?;
 
-    sync_collection(
+    sync_append_only(
         conn,
         "ledger_entries",
         &before.ledger,
         &after.ledger,
         |l| l.id.clone(),
-        true,
         |conn, l| {
-            conn.execute("INSERT INTO ledger_entries(id,user_id,entry_type,amount,balance_after,reason,reference_id,actor_id,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            conn.execute("INSERT INTO ledger_entries(id,user_id,entry_type,amount,balance_after,reason,reference_id,actor_id,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET actor_id=?8",
             params![l.id,l.user_id,l.entry_type,l.amount,l.balance_after,l.reason,l.reference_id,l.actor_id,ts(l.created_at)]).map_err(e)?;
             Ok(())
         },
-        |_, _| Err("ledger_entries is append-only".to_string()),
+        |conn, l| {
+            conn.execute("DELETE FROM ledger_entries WHERE id=?1", params![l.id])
+                .map_err(e)?;
+            Ok(())
+        },
+        |before_entry, after_entry| match after_entry {
+            None => purge_users.iter().any(|id| id == &before_entry.user_id),
+            Some(_) => actor_nullified(
+                before_entry,
+                after_entry,
+                purge_users,
+                before_entry.actor_id.as_deref(),
+            ),
+        },
     )?;
 
     sync_collection(
@@ -1506,19 +1734,28 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         },
     )?;
 
-    sync_collection(
+    sync_append_only(
         conn,
         "payment_events",
         &before.payment_events,
         &after.payment_events,
         |p| p.id.clone(),
-        true,
         |conn, p| {
             conn.execute("INSERT INTO payment_events(id,provider,invoice_id,invoice_reference,event_fingerprint,status,amount,amount_micro,currency,verification,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![p.id,p.provider,p.invoice_id,p.invoice_reference,p.event_fingerprint,p.status,p.amount,decimal_to_micro(&p.amount)?,p.currency,p.verification,ts(p.created_at)]).map_err(e)?;
             Ok(())
         },
-        |_, _| Err("payment_events is append-only".to_string()),
+        |conn, p| {
+            conn.execute("DELETE FROM payment_events WHERE id=?1", params![p.id])
+                .map_err(e)?;
+            Ok(())
+        },
+        |before_event, after_event| {
+            after_event.is_none()
+                && purge_invoices
+                    .iter()
+                    .any(|id| id == &before_event.invoice_id)
+        },
     )?;
 
     sync_collection(
@@ -1592,19 +1829,26 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         (None, None) => {}
     }
 
-    sync_collection(
+    sync_append_only(
         conn,
         "audit_logs",
         &before.audit_logs,
         &after.audit_logs,
         |a| a.id.clone(),
-        true,
         |conn, a| {
-            conn.execute("INSERT INTO audit_logs(id,actor_id,actor_email,action,target_type,target_id,detail,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            conn.execute("INSERT INTO audit_logs(id,actor_id,actor_email,action,target_type,target_id,detail,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET actor_id=?2",
             params![a.id,a.actor_id,a.actor_email,a.action,a.target_type,a.target_id,a.detail,ts(a.created_at)]).map_err(e)?;
             Ok(())
         },
         |_, _| Err("audit_logs is append-only".to_string()),
+        |before_entry, after_entry| {
+            actor_nullified(
+                before_entry,
+                after_entry,
+                purge_users,
+                before_entry.actor_id.as_deref(),
+            )
+        },
     )?;
 
     sync_collection(
@@ -1625,6 +1869,7 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
         },
     )?;
 
+    conn.execute("DELETE FROM history_purge", []).map_err(e)?;
     Ok(())
 }
 
@@ -1815,7 +2060,8 @@ mod tests {
         let path = temp_db("migrate");
         let db = Database::open(&path).unwrap();
         let status = db.migration_status().unwrap();
-        assert_eq!(status.len(), 5);
+        assert_eq!(status.len(), 6);
+        assert_eq!(status[5].0, 7);
         assert_eq!(status[4].0, 6);
         assert_eq!(status[0].0, 1);
         assert_eq!(status[1].0, 2);
@@ -1924,6 +2170,41 @@ mod tests {
             Some("0123456789abcdef0123456789abcdef.png")
         );
         assert_eq!(request.screenshot_mime.as_deref(), Some("image/png"));
+    }
+
+    #[test]
+    fn migration_7_backfills_plan_credit_price() {
+        // Pre-v0.1.20 plans table: price_credits must backfill from
+        // price_amount (1 USDT = 1 credit), never silently become free.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (id TEXT PRIMARY KEY);
+             CREATE TABLE ledger_entries (id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT);
+             CREATE TABLE audit_logs (id TEXT PRIMARY KEY, actor_id TEXT);
+             CREATE TABLE payment_events (id TEXT PRIMARY KEY, invoice_id TEXT);
+             CREATE TABLE plans (id TEXT PRIMARY KEY, name TEXT, tier TEXT,
+               duration_days INTEGER, price_amount TEXT, price_amount_micro INTEGER,
+               price_currency TEXT, description TEXT, active INTEGER);
+             INSERT INTO plans VALUES ('p1','Old Pro','pro',30,'25',25000000,'USDT','old',1);",
+        )
+        .unwrap();
+        conn.execute_batch(MIGRATION_7).unwrap();
+        let credits: i64 = conn
+            .query_row("SELECT price_credits FROM plans WHERE id='p1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(credits, 25);
+        for table in ["user_subscriptions", "messages"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    params![table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "{table}");
+        }
     }
 
     #[test]

@@ -759,10 +759,159 @@ function h_notifications_read_all(): void {
     tl_json(['ok' => true]);
 }
 
+
+/* ---------------- subscriptions + support messages ---------------- */
+function h_subscription_plans(): void {
+    tl_authenticate();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $rows = qAll(tl_db(), 'SELECT * FROM plans WHERE active = 1 ORDER BY sort_order ASC, duration_days ASC, name ASC');
+    tl_json(['items' => array_map('tl_fmt_plan', $rows)]);
+}
+function h_subscription(): void {
+    $auth = tl_authenticate();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $out = tl_tx(function (PDO $pdo) use ($auth) {
+        $user = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], null);
+        tl_expire_subscriptions($pdo, $user['id']);
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$user['id']]);
+        $current = tl_current_subscription($pdo, $user['id']);
+        $history = qAll($pdo, 'SELECT * FROM user_subscriptions WHERE user_id = ? ORDER BY created_at DESC, expires_at DESC', [$user['id']]);
+        $wallet = tl_wallet($pdo, $user['id']);
+        return [
+            'current' => $current === null ? null : tl_fmt_subscription($current),
+            'history' => array_map('tl_fmt_subscription', $history),
+            'balance' => $wallet['demo_credit_balance'],
+            'demo_credit_balance' => $wallet['demo_credit_balance'],
+            'wallet' => $wallet,
+            'subscription_tier' => tl_effective_tier($user),
+            'subscription_expires_at' => $user['subscription_expires_at'] === null
+                ? null : tl_iso((int)$user['subscription_expires_at']),
+        ];
+    });
+    tl_json($out);
+}
+/** Buy/extend Pro with credits. Atomic: balance check, ledger debit
+    (subscription_purchase), optional bonus grant (subscription_bonus),
+    subscription row stacking on remaining Pro, tier update, audit and
+    notification all commit or all roll back. No payment is taken here:
+    credits were bought earlier through the verified credit-request flow.
+    Idempotency-Key is optional; when sent, replays return the stored
+    response and key reuse for another plan is a 409. */
+function h_subscription_purchase(): void {
+    $auth = tl_authenticate();
+    $user = $auth['user'];
+    $body = tl_body();
+    $planId = trim((string)($body['plan_id'] ?? ''));
+    if ($planId === '') throw errBad('plan_id is required');
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    tl_maintenance_block(tl_db(), $user);
+    tl_rate_or_fail(['subscription-purchase:' . $user['id'] => 20]);
+    $key = tl_header('idempotency-key');
+    if ($key !== null && strlen($key) > 128) throw errBad('Idempotency-Key header is too long');
+    $fingerprint = hash('sha256', "subscription_purchase:$planId");
+    $response = tl_tx(function (PDO $pdo) use ($auth, $user, $planId, $key, $fingerprint) {
+        $user = tl_revalidate($pdo, $user, (string)$auth['claims']['sid'], null);
+        if ($key !== null) {
+            $replay = tl_idempotent_replay($pdo, 'subscription_purchase', $key, $user['id'], $fingerprint);
+            if ($replay !== null) return $replay;
+        }
+        tl_expire_subscriptions($pdo, $user['id']);
+        $user = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$user['id']]);
+        $plan = q1($pdo, 'SELECT * FROM plans WHERE id = ? AND active = 1', [$planId]);
+        if ($plan === null) throw errNotFound('active plan');
+        $price = (int)($plan['price_credits'] ?? 0);
+        $walletRow = q1($pdo, 'SELECT * FROM wallets WHERE user_id = ?' . tl_for_update(), [$user['id']]);
+        $balance = $walletRow === null ? 0 : (int)$walletRow['demo_credit_balance'];
+        if ($balance < $price) {
+            throw new ApiError(402, 'insufficient_credits',
+                "insufficient credits: balance $balance, required $price");
+        }
+        $sub = tl_create_subscription($pdo, $user, $plan, 'credits', $price);
+        tl_apply_credit_delta($pdo, $user['id'], -$price, 'subscription_purchase',
+            "Subscription purchase: {$plan['name']} ({$plan['duration_days']} days)", $sub['id'], $user['id']);
+        $bonus = (int)($plan['credits_included'] ?? 0);
+        if ($bonus > 0) {
+            tl_apply_credit_delta($pdo, $user['id'], $bonus, 'subscription_bonus',
+                "Credits included with {$plan['name']}", $sub['id'], $user['id']);
+        }
+        tl_audit($pdo, $user, 'subscription.purchase', 'subscription', $sub['id'],
+            "{$plan['name']} {$plan['duration_days']} days for $price credits"
+            . ($bonus > 0 ? ", $bonus bonus credits" : '')
+            . '; expires ' . gmdate('Y-m-d', $sub['expires_at']));
+        tl_notify($pdo, $user['id'], 'Subscription active',
+            "{$plan['name']} is active until " . gmdate('Y-m-d', $sub['expires_at']) . '.'
+            . ($bonus > 0 ? " $bonus bonus credits were added to your balance." : ''), 'success');
+        $wallet = tl_wallet($pdo, $user['id']);
+        $response = [
+            'subscription' => tl_fmt_subscription($sub),
+            'balance' => $wallet['demo_credit_balance'],
+            'demo_credit_balance' => $wallet['demo_credit_balance'],
+            'wallet' => $wallet,
+        ];
+        if ($key !== null) {
+            tl_record_idempotency($pdo, 'subscription_purchase', $key, $user['id'], $fingerprint, $response);
+        }
+        return $response;
+    });
+    tl_json($response);
+}
+function tl_validate_message_body(array $body): string {
+    $text = trim((string)($body['body'] ?? ''));
+    $len = function_exists('mb_strlen') ? mb_strlen($text) : strlen($text);
+    if ($len < 1 || $len > 2000) throw errBad('message body must be 1-2000 characters');
+    return $text;
+}
+/* Timestamps are epoch seconds; keep a thread strictly ordered even for
+   same-second sends by nudging created_at past the previous message. */
+function tl_next_message_time(PDO $pdo, string $userId): int {
+    $row = q1($pdo, 'SELECT MAX(created_at) AS m FROM messages WHERE user_id = ?', [$userId]);
+    $now = tl_now();
+    return ($row !== null && $row['m'] !== null && (int)$row['m'] >= $now) ? (int)$row['m'] + 1 : $now;
+}
+function h_messages(): void {
+    $auth = tl_authenticate();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $pdo = tl_db();
+    $rows = qAll($pdo, 'SELECT * FROM messages WHERE user_id = ? ORDER BY created_at ASC, id ASC', [$auth['user']['id']]);
+    $unread = qCount($pdo, "SELECT COUNT(*) FROM messages WHERE user_id = ? AND sender = 'admin' AND read_by_user = 0",
+        [$auth['user']['id']]);
+    tl_json(['items' => array_map('tl_fmt_message', $rows), 'unread' => $unread, 'unread_count' => $unread]);
+}
+function h_create_message(): void {
+    $auth = tl_authenticate();
+    $text = tl_validate_message_body(tl_body());
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    tl_rate_or_fail(['message:' . $auth['user']['id'] => 20, 'message-ip:' . tl_client_ip() => 60]);
+    $message = tl_tx(function (PDO $pdo) use ($auth, $text) {
+        $user = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], null);
+        $message = [
+            'id' => tl_uuid(), 'user_id' => $user['id'], 'sender' => 'user',
+            'sender_id' => $user['id'], 'body' => $text,
+            'read_by_user' => 1, 'read_by_admin' => 0, 'created_at' => tl_next_message_time($pdo, $user['id']),
+        ];
+        qExec($pdo, 'INSERT INTO messages (id, user_id, sender, sender_id, body, read_by_user, read_by_admin, created_at)
+                     VALUES (?, ?, ?, ?, ?, 1, 0, ?)',
+            [$message['id'], $user['id'], 'user', $user['id'], $text, $message['created_at']]);
+        return $message;
+    });
+    tl_json(['message' => tl_fmt_message($message)]);
+}
+function h_messages_read(): void {
+    $auth = tl_authenticate();
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    tl_tx(function (PDO $pdo) use ($auth) {
+        tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], null);
+        qExec($pdo, "UPDATE messages SET read_by_user = 1 WHERE user_id = ? AND sender = 'admin'",
+            [$auth['user']['id']]);
+    });
+    tl_json(['ok' => true, 'unread' => 0, 'unread_count' => 0]);
+}
+
 /* ---------------- payments ---------------- */
 function h_plans(): void {
     tl_authenticate();
-    $rows = qAll(tl_db(), 'SELECT * FROM plans WHERE active = 1 ORDER BY duration_days');
+    tl_ensure_subscription_schema(tl_db(), tl_driver());
+    $rows = qAll(tl_db(), 'SELECT * FROM plans WHERE active = 1 ORDER BY sort_order ASC, duration_days ASC, name ASC');
     tl_json(['items' => array_map('tl_fmt_plan', $rows)]);
 }
 function h_invoices(): void {
