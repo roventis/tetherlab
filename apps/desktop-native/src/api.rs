@@ -143,6 +143,38 @@ struct SessionState {
 type RefreshPersister = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 type SessionExpiredCallback = Arc<dyn Fn() + Send + Sync>;
 
+/// Allowlisted device info for admin (OS, device name, app version,
+/// CPU/arch, RAM, screen, timezone/language). No serials/MAC/fingerprinting.
+pub fn device_info() -> serde_json::Value {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    #[cfg(windows)]
+    let (ram_mb, screen, os_version) = {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        let ram = if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
+            Some((status.ullTotalPhys / (1024 * 1024)) as i64)
+        } else { None };
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let screen = if w > 0 && h > 0 { Some(format!("{w}x{h}")) } else { None };
+        (ram, screen, env("OS").map(|_| "Windows".to_string()))
+    };
+    #[cfg(not(windows))]
+    let (ram_mb, screen, os_version): (Option<i64>, Option<String>, Option<String>) = (None, None, None);
+    serde_json::json!({
+        "os": if cfg!(windows) { "Windows" } else { std::env::consts::OS },
+        "os_version": os_version,
+        "device_name": env("COMPUTERNAME").or_else(|| env("HOSTNAME")),
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "cpu": env("PROCESSOR_IDENTIFIER"),
+        "arch": std::env::consts::ARCH,
+        "ram_mb": ram_mb,
+        "screen": screen,
+        "timezone": env("TZ"),
+        "language": env("LANG").or_else(|| env("LANGUAGE")),
+    })
+}
+
 #[derive(Clone)]
 pub struct ApiClient {
     base_url: String,
@@ -588,7 +620,7 @@ impl ApiClient {
             "/auth/register",
             &serde_json::json!({
                 "full_name": full_name, "email": email, "password": password,
-                "client_type": "native"
+                "client_type": "native", "device": device_info()
             }),
             None,
         )
@@ -598,7 +630,8 @@ impl ApiClient {
         self.post(
             "/auth/login",
             &serde_json::json!({
-                "email": email, "password": password, "client_type": "native"
+                "email": email, "password": password, "client_type": "native",
+                "device": device_info()
             }),
             None,
         )

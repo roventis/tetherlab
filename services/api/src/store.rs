@@ -35,6 +35,8 @@ pub struct Db {
     pub password_resets: Vec<PasswordResetRecord>,
     #[serde(default)]
     pub payment_events: Vec<PaymentEventRecord>,
+    #[serde(default)]
+    pub device_history: Vec<DeviceHistoryEntry>,
 }
 
 /// Why a `transact_persist` closure did not commit.
@@ -495,6 +497,16 @@ mod tests {
                 is_demonstration_account: false,
                 created_at: now(),
                 last_login_at: None,
+                registration_ip: None,
+                last_login_ip: None,
+                last_seen_ip: None,
+                last_seen_at: None,
+                last_device: None,
+                last_device_at: None,
+                geo_country: None,
+                geo_region: None,
+                geo_city: None,
+                geo_ip: None,
             });
             db.users.push(dup.clone());
             dup.id = "dup-2".into();
@@ -548,6 +560,16 @@ mod tests {
                 is_demonstration_account: false,
                 created_at: now(),
                 last_login_at: None,
+                registration_ip: None,
+                last_login_ip: None,
+                last_seen_ip: None,
+                last_seen_at: None,
+                last_device: None,
+                last_device_at: None,
+                geo_country: None,
+                geo_region: None,
+                geo_city: None,
+                geo_ip: None,
             });
             drop(db);
             store.persist().unwrap();
@@ -596,6 +618,16 @@ mod tests_phase6d {
                     is_demonstration_account: false,
                     created_at: now(),
                     last_login_at: None,
+                    registration_ip: None,
+                    last_login_ip: None,
+                    last_seen_ip: None,
+                    last_seen_at: None,
+                    last_device: None,
+                    last_device_at: None,
+                    geo_country: None,
+                    geo_region: None,
+                    geo_city: None,
+                    geo_ip: None,
                 });
                 db.apply_credit_delta("u-conc", 100, "grant", "test grant", None, None)
                     .unwrap();

@@ -195,6 +195,88 @@ function tl_client_ip(): string {
 /** Normalize a host for same-host comparison: lowercase, strip :port
     (shared-host SSL proxies set HTTP_HOST=example.com:443 while the
     browser Origin/Referer host has no port), unwrap IPv6 brackets. */
+
+/** Validated client IP or null (never store 'unknown'/spoofed values).
+    Forwarded headers trusted only when trusted_proxy config is on
+    (InfinityFree single proxy), last XFF entry only — see tl_client_ip. */
+function tl_valid_ip(?string $ip): ?string {
+    if ($ip === null) return null;
+    $ip = trim($ip);
+    return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : null;
+}
+function tl_request_ip(): ?string { return tl_valid_ip(tl_client_ip()); }
+/** Allowlisted device info from software register/login. No serials,
+    MAC addresses or fingerprinting fields are accepted/stored. */
+function tl_sanitize_device($raw): ?array {
+    if (!is_array($raw)) return null;
+    $out = [];
+    foreach (['os','os_version','device_name','app_version','cpu','arch','screen','timezone','language'] as $k) {
+        if (isset($raw[$k]) && is_string($raw[$k])) {
+            $v = trim(substr($raw[$k], 0, 120));
+            if ($v !== '') $out[$k] = $v;
+        }
+    }
+    if (isset($raw['ram_mb']) && is_numeric($raw['ram_mb'])) {
+        $ram = (int)$raw['ram_mb'];
+        if ($ram > 0 && $ram < 1048576) $out['ram_mb'] = $ram;
+    }
+    return $out === [] ? null : $out;
+}
+/** Approximate IP geo (country/region/city) via free no-key provider,
+    cached 30 days in ip_geo_cache. Private/reserved IPs and any failure
+    return nulls (unknown) — never invented, never precise GPS. */
+function tl_ip_geo(PDO $pdo, ?string $ip): array {
+    $none = ['country' => null, 'region' => null, 'city' => null];
+    if ($ip === null) return $none;
+    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return $none;
+    try {
+        $cached = q1($pdo, 'SELECT * FROM ip_geo_cache WHERE ip = ?', [$ip]);
+        if ($cached !== null && (int)$cached['created_at'] > tl_now() - 2592000) {
+            return ['country' => $cached['country'], 'region' => $cached['region'], 'city' => $cached['city']];
+        }
+        $ctx = stream_context_create(['http' => ['timeout' => 2, 'ignore_errors' => true,
+            'header' => "User-Agent: TETHERLAB-Admin/1.0
+"]]);
+        $raw = @file_get_contents('https://ipwho.is/' . rawurlencode($ip), false, $ctx);
+        $data = $raw ? json_decode($raw, true) : null;
+        if (!is_array($data) || empty($data['success'])) return $none;
+        $geo = [
+            'country' => isset($data['country']) ? substr((string)$data['country'], 0, 80) : null,
+            'region' => isset($data['region']) ? substr((string)$data['region'], 0, 80) : null,
+            'city' => isset($data['city']) ? substr((string)$data['city'], 0, 80) : null,
+        ];
+        qExec($pdo, 'REPLACE INTO ip_geo_cache (ip, country, region, city, created_at) VALUES (?, ?, ?, ?, ?)',
+            [$ip, $geo['country'], $geo['region'], $geo['city'], tl_now()]);
+        return $geo;
+    } catch (Throwable $e) { return $none; }
+}
+/** Record register/login device+IP+geo and a device_history row.
+    Call inside the auth transaction. $event: register|login. */
+function tl_record_device(PDO $pdo, string $userId, string $event, ?string $ip, ?array $device): void {
+    tl_ensure_user_device_schema($pdo, tl_driver());
+    $now = tl_now();
+    $deviceJson = $device === null ? null : json_encode($device);
+    if ($event === 'register') {
+        qExec($pdo, 'UPDATE users SET registration_ip = ?, last_login_ip = ?, last_seen_ip = ?, last_seen_at = ? WHERE id = ?',
+            [$ip, $ip, $ip, $now, $userId]);
+    } else {
+        qExec($pdo, 'UPDATE users SET last_login_ip = ?, last_seen_ip = ?, last_seen_at = ? WHERE id = ?',
+            [$ip, $ip, $now, $userId]);
+    }
+    if ($deviceJson !== null) {
+        qExec($pdo, 'UPDATE users SET last_device_json = ?, last_device_at = ? WHERE id = ?',
+            [$deviceJson, $now, $userId]);
+    }
+    if ($ip !== null) {
+        $geo = tl_ip_geo($pdo, $ip);
+        if ($geo['country'] !== null || $geo['city'] !== null) {
+            qExec($pdo, 'UPDATE users SET geo_country = ?, geo_region = ?, geo_city = ?, geo_ip = ? WHERE id = ?',
+                [$geo['country'], $geo['region'], $geo['city'], $ip, $userId]);
+        }
+    }
+    qExec($pdo, 'INSERT INTO device_history (id, user_id, event, ip, device_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [tl_uuid(), $userId, $event, $ip, $deviceJson, $now]);
+}
 function tl_normalize_host(?string $host): ?string {
     if ($host === null) return null;
     $host = strtolower(trim($host));
@@ -360,6 +442,18 @@ function tl_authenticate(): array {
         throw errUnauth('session is no longer valid; sign in again');
     }
     if ($user['status'] === 'suspended') throw errForbidden('account suspended; contact support');
+    // Last-seen IP (admin-only), throttled: only on IP change or >5 min.
+    try {
+        $seenIp = tl_request_ip();
+        if ($seenIp !== null && (($user['last_seen_ip'] ?? null) !== $seenIp
+            || (int)($user['last_seen_at'] ?? 0) < tl_now() - 300)) {
+            tl_ensure_user_device_schema($pdo, tl_driver());
+            qExec($pdo, 'UPDATE users SET last_seen_ip = ?, last_seen_at = ? WHERE id = ?',
+                [$seenIp, tl_now(), $user['id']]);
+            $user['last_seen_ip'] = $seenIp;
+            $user['last_seen_at'] = tl_now();
+        }
+    } catch (Throwable $e) { /* last-seen is best-effort */ }
     return ['user' => $user, 'claims' => $claims];
 }
 function tl_require_admin(): array {

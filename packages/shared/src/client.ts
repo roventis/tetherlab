@@ -757,6 +757,8 @@ export class TetherLabApi {
   adminUpdateUser = (id: string, body: { status?: string; role?: string }) =>
     this.request<{ user: User }>("PATCH", `/admin/users/${id}`, body);
   /** Plain `user` accounts only; API rejects admin/super-admin/self (403). */
+  adminNotifyUsers = (user_ids: string[], title: string, body: string) =>
+    this.request<{ ok: boolean; notified: number }>("POST", "/admin/users/notify", { user_ids, title, body });
   adminDeleteUser = (id: string) =>
     this.request<{ ok: boolean; deleted_user: { id: string; email: string; full_name: string } }>(
       "DELETE", `/admin/users/${id}`);

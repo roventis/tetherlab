@@ -241,6 +241,16 @@ pub fn bootstrap_admin(db: &mut Db, spec: &BootstrapAdmin) -> Result<bool, Strin
         is_demonstration_account: false,
         created_at: now(),
         last_login_at: None,
+        registration_ip: None,
+        last_login_ip: None,
+        last_seen_ip: None,
+        last_seen_at: None,
+        last_device: None,
+        last_device_at: None,
+        geo_country: None,
+        geo_region: None,
+        geo_city: None,
+        geo_ip: None,
     };
     let admin_id = admin.id.clone();
     db.wallets.push(Wallet {
@@ -315,6 +325,16 @@ mod tests {
             is_demonstration_account: false,
             created_at: now(),
             last_login_at: None,
+            registration_ip: None,
+            last_login_ip: None,
+            last_seen_ip: None,
+            last_seen_at: None,
+            last_device: None,
+            last_device_at: None,
+            geo_country: None,
+            geo_region: None,
+            geo_city: None,
+            geo_ip: None,
         });
         assert!(bootstrap_admin(&mut db, &spec()).is_err());
         let weak = BootstrapAdmin {

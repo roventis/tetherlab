@@ -79,6 +79,7 @@ $routes = [
     ['PATCH',  '/admin/products/{id}', 'h_admin_update_product'],
     ['DELETE', '/admin/products/{id}', 'h_admin_delete_product'],
     ['GET',    '/admin/users', 'h_admin_users'],
+    ['POST',   '/admin/users/notify', 'h_admin_notify_users'],
     ['GET',    '/admin/users/{id}', 'h_admin_user_detail'],
     ['PATCH',  '/admin/users/{id}', 'h_admin_update_user'],
     ['DELETE', '/admin/users/{id}', 'h_admin_delete_user'],

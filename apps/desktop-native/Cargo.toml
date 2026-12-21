@@ -1,6 +1,6 @@
 [package]
 name = "tetherlab-desktop-native"
-version = "0.1.18"
+version = "0.1.19"
 edition = "2021"
 description = "TETHERLAB native Windows desktop — Slint + Rust, no WebView2/browser engine"
 license = "MIT OR Apache-2.0"
@@ -36,7 +36,7 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 # DWM rounded window corners (Win11) — see main.rs apply_rounded_corners.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemInformation"] }
 keyring = { version = "3", features = ["windows-native"] }
 rfd = { version = "0.17", default-features = false }
 

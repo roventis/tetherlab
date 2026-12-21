@@ -214,6 +214,88 @@ fn client_ip(
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+type Geo = (Option<String>, Option<String>, Option<String>);
+/// Approximate IP geolocation (country/region/city only, no GPS) via the
+/// free no-key ipwho.is service. Private/reserved IPs and any failure
+/// return unknown; results are cached on the user row (geo_ip).
+async fn ip_geo(ip: &str) -> Geo {
+    let Ok(addr) = ip.parse::<std::net::IpAddr>() else {
+        return (None, None, None);
+    };
+    let private = match addr {
+        std::net::IpAddr::V4(v) => {
+            v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified()
+        }
+        std::net::IpAddr::V6(v) => v.is_loopback() || v.is_unspecified(),
+    };
+    if private {
+        return (None, None, None);
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return (None, None, None),
+    };
+    let Ok(resp) = client.get(format!("https://ipwho.is/{ip}")).send().await else {
+        return (None, None, None);
+    };
+    let Ok(v) = resp.json::<Value>().await else {
+        return (None, None, None);
+    };
+    if v.get("success").and_then(Value::as_bool) != Some(true) {
+        return (None, None, None);
+    }
+    let pick = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .map(|t| t.trim().chars().take(80).collect::<String>())
+            .filter(|t| !t.is_empty())
+    };
+    (pick("country"), pick("region"), pick("city"))
+}
+fn valid_ip(ip: &str) -> Option<String> {
+    ip.parse::<std::net::IpAddr>().ok().map(|a| a.to_string())
+}
+/// Record IP/device/geo on register/login + device history entry.
+fn record_device(
+    db: &mut Db,
+    user_id: &str,
+    event: &str,
+    ip: Option<String>,
+    device: Option<DeviceInfo>,
+    geo: Geo,
+) {
+    let device = device.and_then(|d| d.sanitized());
+    if let Some(u) = db.users.iter_mut().find(|u| u.id == user_id) {
+        if event == "register" {
+            u.registration_ip = ip.clone();
+        }
+        u.last_login_ip = ip.clone();
+        u.last_seen_ip = ip.clone();
+        u.last_seen_at = Some(now());
+        if device.is_some() {
+            u.last_device = device.clone();
+            u.last_device_at = Some(now());
+        }
+        if geo.0.is_some() || geo.2.is_some() {
+            u.geo_country = geo.0;
+            u.geo_region = geo.1;
+            u.geo_city = geo.2;
+            u.geo_ip = ip.clone();
+        }
+    }
+    db.device_history.push(DeviceHistoryEntry {
+        id: new_id(),
+        user_id: user_id.to_string(),
+        event: event.to_string(),
+        ip,
+        device,
+        created_at: now(),
+    });
+}
+
 /// Rate-limit key fragment that does not retain the raw account identifier.
 fn account_key(email: &str) -> String {
     hash_opaque_token(&email.trim().to_lowercase())[..16].to_string()
@@ -769,6 +851,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             patch(admin_update_product).delete(admin_delete_product),
         )
         .route("/admin/users", get(admin_list_users))
+        .route("/admin/users/notify", post(admin_notify_users))
         .route(
             "/admin/users/{id}",
             get(admin_user_detail)
@@ -1020,6 +1103,8 @@ struct RegisterBody {
     email: String,
     password: String,
     client_type: Option<String>,
+    #[serde(default)]
+    device: Option<DeviceInfo>,
 }
 
 async fn register(
@@ -1064,6 +1149,9 @@ async fn register(
         )
     })?;
     let full_name = body.full_name.trim().to_string();
+    let device = body.device.clone();
+    let geo = ip_geo(&ip).await;
+    let ip_rec = valid_ip(&ip);
     let (user, issued) = transact(&state, |db| {
         if let Some(settings) = &db.settings {
             if !settings.feature_flags.registrations_open {
@@ -1092,6 +1180,16 @@ async fn register(
             is_demonstration_account: false,
             created_at: now(),
             last_login_at: Some(now()),
+            registration_ip: None,
+            last_login_ip: None,
+            last_seen_ip: None,
+            last_seen_at: None,
+            last_device: None,
+            last_device_at: None,
+            geo_country: None,
+            geo_region: None,
+            geo_city: None,
+            geo_ip: None,
         };
         let user_id = user.id.clone();
         db.users.push(user.clone());
@@ -1100,6 +1198,14 @@ async fn register(
             demo_credit_balance: 0,
             updated_at: now(),
         });
+        record_device(
+            db,
+            &user_id,
+            "register",
+            ip_rec.clone(),
+            device.clone(),
+            geo.clone(),
+        );
         // New accounts start empty: 0 credits, no notifications.
         db.audit(
             Some(&user),
@@ -1119,6 +1225,8 @@ struct LoginBody {
     email: String,
     password: String,
     client_type: Option<String>,
+    #[serde(default)]
+    device: Option<DeviceInfo>,
 }
 
 async fn login(
@@ -1178,6 +1286,19 @@ async fn login(
         return Err(forbidden("account suspended; contact support"));
     }
     let candidate = candidate.unwrap();
+    let device = body.device.clone();
+    let geo = if candidate.geo_ip.as_deref() == valid_ip(&ip).as_deref()
+        && candidate.geo_country.is_some()
+    {
+        (
+            candidate.geo_country.clone(),
+            candidate.geo_region.clone(),
+            candidate.geo_city.clone(),
+        )
+    } else {
+        ip_geo(&ip).await
+    };
+    let ip_rec = valid_ip(&ip);
     let expected_hash = candidate.password_hash.clone();
     let user_id = candidate.id.clone();
     let (user, issued) = transact(&state, |db| {
@@ -1192,6 +1313,14 @@ async fn login(
         }
         record.last_login_at = Some(now());
         let user = record.clone();
+        record_device(
+            db,
+            &user.id,
+            "login",
+            ip_rec.clone(),
+            device.clone(),
+            geo.clone(),
+        );
         db.audit(
             Some(&user),
             "auth.login",
@@ -1345,6 +1474,9 @@ async fn session_sync(
                     is_demonstration_account: false,
                     created_at: now(),
                     last_login_at: Some(now()),
+                    registration_ip: None, last_login_ip: None, last_seen_ip: None, last_seen_at: None,
+                    last_device: None, last_device_at: None, geo_country: None, geo_region: None,
+                    geo_city: None, geo_ip: None,
                 };
                 let user_id = user.id.clone();
                 db.users.push(user.clone());
@@ -3475,8 +3607,25 @@ async fn admin_list_users(
         .users
         .iter()
         .filter(|u| q.status.as_deref().map(|s| u.status == s).unwrap_or(true))
-        .filter(|u| q.matches(&format!("{} {} {}", u.full_name, u.email, u.role.as_str())))
-        .map(PublicUser::from)
+        .filter(|u| {
+            q.matches(&format!(
+                "{} {} {} {} {} {} {} {} {} {}",
+                u.full_name,
+                u.email,
+                u.role.as_str(),
+                u.registration_ip.as_deref().unwrap_or(""),
+                u.last_login_ip.as_deref().unwrap_or(""),
+                u.last_seen_ip.as_deref().unwrap_or(""),
+                u.geo_country.as_deref().unwrap_or(""),
+                u.geo_region.as_deref().unwrap_or(""),
+                u.geo_city.as_deref().unwrap_or(""),
+                u.last_device
+                    .as_ref()
+                    .and_then(|d| d.device_name.as_deref())
+                    .unwrap_or("")
+            ))
+        })
+        .map(PublicUser::admin_from)
         .collect();
     match q.sort.as_deref() {
         Some("name") => items.sort_by(|a, b| a.full_name.cmp(&b.full_name)),
@@ -3604,7 +3753,12 @@ async fn admin_user_detail(
     );
     let now = chrono::Utc::now();
     Ok(Json(json!({
-        "user": PublicUser::from(user),
+        "user": PublicUser::admin_from(user),
+        "device_history": recent20(db.device_history.iter().filter(|d| d.user_id == id).collect(), |d| d.created_at),
+        "sessions": db.sessions.iter().filter(|x| x.user_id == id).map(|x| json!({
+            "id": x.id, "client_type": x.client_type, "created_at": x.created_at,
+            "last_used_at": x.last_used_at, "expires_at": x.expires_at, "revoked_at": x.revoked_at,
+        })).collect::<Vec<_>>(),
         "demo_credit_balance": balance,
         "last_activity_at": last_activity,
         "counts": {
@@ -3693,6 +3847,7 @@ fn delete_user_db(
     db.password_resets.retain(|r| r.user_id != id);
     db.idempotency.retain(|r| r.user_id != id);
     db.sessions.retain(|s| s.user_id != id);
+    db.device_history.retain(|d| d.user_id != id);
     for a in db.audit_logs.iter_mut() {
         if a.actor_id.as_deref() == Some(id) {
             a.actor_id = None;
@@ -4361,6 +4516,61 @@ async fn admin_update_settings(
     Ok(Json(json!({ "settings": updated })))
 }
 
+#[derive(Deserialize)]
+struct NotifyUsersBody {
+    user_ids: Vec<String>,
+    title: String,
+    body: String,
+}
+fn notify_users_db(db: &mut Db, ids: &[String], title: &str, body: &str) -> Result<usize, ApiErr> {
+    if ids.is_empty() || ids.len() > 500 {
+        return Err(bad("user_ids must contain 1-500 ids"));
+    }
+    if title.trim().len() < 3 || title.len() > 200 {
+        return Err(bad("title must be 3-200 characters"));
+    }
+    if body.trim().len() < 3 || body.len() > 5000 {
+        return Err(bad("body must be 3-5000 characters"));
+    }
+    let mut uniq: Vec<String> = Vec::new();
+    for id in ids {
+        if !uniq.contains(id) {
+            uniq.push(id.clone());
+        }
+    }
+    for id in &uniq {
+        if !db.users.iter().any(|u| &u.id == id) {
+            return Err(bad("unknown user id"));
+        }
+    }
+    for id in &uniq {
+        db.notify(id, title.trim(), body.trim(), "admin");
+    }
+    Ok(uniq.len())
+}
+async fn admin_notify_users(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<NotifyUsersBody>,
+) -> ApiResult {
+    let admin = require_admin(&state, &headers).await?;
+    admin_rate_ok(&state, &admin)?;
+    let notified = transact(&state, |db| {
+        let admin = revalidate_actor(db, &admin, false)?;
+        let n = notify_users_db(db, &body.user_ids, &body.title, &body.body)?;
+        db.audit(
+            Some(&admin),
+            "admin.users_notify",
+            "user",
+            None,
+            format!("{} -> {} users", body.title.trim(), n),
+        );
+        Ok(n)
+    })?;
+    state.emit("announcement");
+    Ok(Json(json!({ "ok": true, "notified": notified })))
+}
+
 async fn admin_list_announcements(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -4716,6 +4926,16 @@ mod tests {
             is_demonstration_account: false,
             created_at: now(),
             last_login_at: None,
+            registration_ip: None,
+            last_login_ip: None,
+            last_seen_ip: None,
+            last_seen_at: None,
+            last_device: None,
+            last_device_at: None,
+            geo_country: None,
+            geo_region: None,
+            geo_city: None,
+            geo_ip: None,
         }
     }
 
@@ -5535,6 +5755,20 @@ mod tests {
         assert!(db.notifications.is_empty());
         insert_announcement(&mut db, &announcement(true));
         assert_eq!(db.notifications.len(), 2);
+    }
+
+    #[test]
+    fn bulk_notify_targeted_only() {
+        let mut db = Db::default();
+        db.users.push(actor("u1", Role::User));
+        db.users.push(actor("u2", Role::User));
+        assert_eq!(
+            notify_users_db(&mut db, &["u1".into(), "u1".into()], "Hello", "Targeted").unwrap(),
+            1
+        );
+        assert_eq!(db.notifications.len(), 1);
+        assert!(notify_users_db(&mut db, &["missing".into()], "Hello", "Targeted").is_err());
+        assert_eq!(db.notifications.len(), 1);
     }
 
     #[test]

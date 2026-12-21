@@ -1,12 +1,22 @@
 @import "@tetherlab/design-system/styles.css";
 @source "./**/*.{ts,tsx}";
 
-html,
-body,
-#root {
-  min-height: 100%;
-}
+html, body, #root { height: 100%; }
+body { margin: 0; overflow: hidden; }
 
-body {
-  margin: 0;
+/* Stable admin shell: page never scrolls; only lists/panels scroll. */
+.admin-main { min-height: 0; overflow: hidden; }
+.admin-main > div { height: 100%; padding-top: 1rem; padding-bottom: 1rem; }
+.admin-main > div > div { height: 100%; min-height: 0; }
+.admin-main aside { min-height: 0; overflow-y: auto; }
+.admin-main > div > div > div { min-height: 0; height: 100%; }
+
+/* Internal-scroll tables: sticky header, compact rows. */
+.admin-table-scroll { overflow: auto; min-height: 0; flex: 1 1 auto; }
+.admin-table-scroll thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface, #fff);
 }
+.admin-table-scroll tbody td { padding-top: 0.45rem; padding-bottom: 0.45rem; }
+.admin-scroll { overflow-y: auto; min-height: 0; }
+.admin-table-scroll td, .admin-table-scroll th { padding-left: 0.6rem; padding-right: 0.6rem; }

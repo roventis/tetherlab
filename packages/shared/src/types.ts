@@ -25,6 +25,15 @@ export type ClientType = "browser" | "admin-browser" | "tauri";
 /** Which app a client instance serves; sent as `x-tetherlab-app` on session endpoints. */
 export type TetherLabApp = "admin" | "desktop";
 
+export interface DeviceInfo {
+  os?: string; os_version?: string; device_name?: string; app_version?: string;
+  cpu?: string; arch?: string; ram_mb?: number; screen?: string;
+  timezone?: string; language?: string;
+}
+export interface DeviceHistoryEntry {
+  id: string; event: string; ip: string | null;
+  device: DeviceInfo | null; created_at: string;
+}
 export interface User {
   id: string;
   email: string;
@@ -37,11 +46,23 @@ export interface User {
   subscription_expires_at: string | null;
   created_at: string;
   last_login_at: string | null;
+  /** Admin-only fields; absent on self/public responses. */
+  registration_ip?: string | null;
+  last_login_ip?: string | null;
+  last_seen_ip?: string | null;
+  last_seen_at?: string | null;
+  last_device?: DeviceInfo | null;
+  last_device_at?: string | null;
+  geo_country?: string | null; geo_region?: string | null;
+  geo_city?: string | null; geo_ip?: string | null;
 }
 
 /** Admin user detail. No password/hash/token fields exist here — ever. */
 export interface AdminUserDetail {
   user: User;
+  device_history?: DeviceHistoryEntry[];
+  sessions?: Array<{ id: string; client_type: string; created_at: string;
+    last_used_at: string; expires_at: string; revoked_at: string | null }>;
   demo_credit_balance: number;
   last_activity_at: string | null;
   counts: {

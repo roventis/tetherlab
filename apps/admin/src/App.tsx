@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Lock, LogOut, ShieldAlert } from "lucide-react";
+import { Bell, Check, Lock, LogOut, Search, ShieldAlert } from "lucide-react";
 import {
   AdminLayout, AuthShell, Eyebrow, Feedback, Footer, FormCard,
   LoadingState, MobileNavigation, NotFoundState, SidebarNavigation, TopHeader,
   type NavigationItem,
 } from "@tetherlab/design-system";
-import { Badge, Button, Card, Field, Input, PasswordInput, useToast } from "./components/ui";
+import { Badge, Button, Card, Field, Input, Modal, PasswordInput, useToast } from "./components/ui";
 import { errorMessage, useAdmin } from "./lib/core";
 import {
   AdminAudit, AdminContent, AdminCredits, AdminDashboard, AdminPayments,
@@ -75,7 +75,7 @@ function LoginPage() {
   }
 
   return (
-    <div className="authx min-h-screen bg-background text-text-primary">
+    <div className="authx admin-scroll h-dvh bg-background text-text-primary">
       <TopHeader
         brand={<Brand />}
         actions={(
@@ -193,7 +193,13 @@ function LoginPage() {
 }
 
 export function App() {
-  const { user, booting, connected, logout } = useAdmin();
+  const { user, booting, connected, logout, api, refreshTick } = useAdmin();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchHits, setSearchHits] = useState<Array<{ label: string; sub: string; route: string }>>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifs, setNotifs] = useState<Array<{ label: string; sub: string; route: string }>>([]);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [route, setRoute] = useState(routeFromHash);
   const navigate = useCallback((next: string) => {
     window.location.hash = `/${next}`;
@@ -205,6 +211,60 @@ export function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearchOpen(true); }
+      else if (e.altKey && /^[1-8]$/.test(e.key)) { const r = ROUTES[Number(e.key) - 1]; if (r) navigate(r.id); }
+      else if (e.key === "?" && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) setHelpOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQ.trim().toLowerCase();
+    const routes = ROUTES.filter((r) => !q || r.label.toLowerCase().includes(q))
+      .map((r) => ({ label: r.label, sub: "Page", route: r.id }));
+    if (!q) { setSearchHits(routes); return; }
+    let live = true;
+    const t = window.setTimeout(() => {
+      void Promise.allSettled([
+        api.adminUsers({ search: q, page_size: 5 }),
+        api.adminCreditRequests({ page_size: 20 }),
+        api.adminAuditLogs({ search: q, page_size: 5 }),
+      ]).then(([u, c, a]) => {
+        if (!live) return;
+        const hits: Array<{ label: string; sub: string; route: string }> = [...routes];
+        if (u.status === "fulfilled") for (const x of u.value.items)
+          hits.push({ label: x.full_name, sub: `${x.email} · ${x.last_login_ip ?? x.geo_country ?? "user"}`, route: "users" });
+        if (c.status === "fulfilled") for (const x of c.value.items.filter((r) =>
+          `${r.user_email ?? ""} ${r.tx_hash ?? ""} ${r.status}`.toLowerCase().includes(q)).slice(0, 5))
+          hits.push({ label: `Credit request ${x.amount}`, sub: `${x.status} · ${x.user_email ?? ""}`, route: "credits" });
+        if (a.status === "fulfilled") for (const x of a.value.items)
+          hits.push({ label: x.action, sub: x.detail, route: "audit" });
+        setSearchHits(hits.slice(0, 12));
+      });
+    }, 250);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [searchOpen, searchQ, api]);
+  useEffect(() => {
+    if (!notifOpen) return;
+    void Promise.allSettled([
+      api.adminCreditRequests({ status: "pending", page_size: 10 }),
+      api.adminAuditLogs({ page_size: 8 }),
+      api.adminAnnouncements(),
+    ]).then(([c, a, ann]) => {
+      const out: Array<{ label: string; sub: string; route: string }> = [];
+      if (c.status === "fulfilled") for (const x of c.value.items)
+        out.push({ label: `Pending credit request: ${x.amount} credits`, sub: x.user_email ?? x.user_id, route: "credits" });
+      if (ann.status === "fulfilled") for (const x of ann.value.items.slice(0, 3))
+        out.push({ label: x.title, sub: "Announcement", route: "content" });
+      if (a.status === "fulfilled") for (const x of a.value.items)
+        out.push({ label: x.action, sub: x.detail, route: "audit" });
+      setNotifs(out);
+    });
+  }, [notifOpen, api, refreshTick]);
 
   if (booting) {
     return (
@@ -272,11 +332,13 @@ export function App() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-text-primary">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-text-primary">
       <TopHeader
         brand={<Brand />}
         actions={(
           <>
+            <Button variant="outline" className="px-2.5 py-1.5 text-xs" onClick={() => setSearchOpen(true)} aria-label="Global search (Ctrl+K)"><Search size={14} /> Search <span className="font-mono text-[10px]">Ctrl+K</span></Button>
+            <Button variant="outline" className="px-2.5 py-1.5 text-xs" onClick={() => setNotifOpen(true)} aria-label="Notifications center"><Bell size={14} /></Button>
             <span className="hidden items-center gap-2 text-sm text-text-secondary md:flex">
               <span className={`h-2 w-2 rounded-full ${connected ? "bg-success" : "bg-error"}`} aria-hidden />
               {connected ? "Connected to API" : "API offline"}
@@ -304,7 +366,7 @@ export function App() {
         )}
       />
 
-      <main key={route} className="flex-1">
+      <main key={route} className="admin-main flex-1">
         <AdminLayout
           navigation={(
             <div className="hidden lg:block">
@@ -319,7 +381,7 @@ export function App() {
             </div>
           )}
         >
-          <div className="min-w-0">
+          <div className="h-full min-w-0">
             {!active ? (
               <NotFoundState
                 message="The requested administration page could not be located."
@@ -341,23 +403,49 @@ export function App() {
         </AdminLayout>
       </main>
 
-      <Footer
-        brand={<Brand />}
-        description="F local testnet software administration. USDT and credits are fictional and nonredeemable."
-        columns={[
-          {
-            title: "Administration",
-            links: ROUTES.slice(0, 4).map((item) => ({ label: item.label, href: `#/${item.id}` })),
-          },
-          {
-            title: "Control",
-            links: ROUTES.slice(4).map((item) => ({ label: item.label, href: `#/${item.id}` })),
-          },
-        ]}
-        bottomLeft="TETHERLAB Admin"
-        bottomRight="SERVER-ENFORCED RBAC"
-        onNavigate={onNavigate}
-      />
+      {searchOpen && (
+        <Modal title="Global search" subtitle="Pages, users (name/email/IP/country), credit requests, audit" onClose={() => setSearchOpen(false)} wide>
+          <Input type="search" autoFocus aria-label="Global search" placeholder="Type to search…" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
+          <ul className="admin-scroll mt-3 max-h-[50vh] space-y-1">
+            {searchHits.map((h, i) => (
+              <li key={`${h.route}-${i}`}>
+                <button type="button" className="w-full rounded-md px-3 py-2 text-left hover:bg-surface-elevated"
+                  onClick={() => { setSearchOpen(false); navigate(h.route); }}>
+                  <span className="block text-sm font-medium">{h.label}</span>
+                  <span className="block truncate text-xs text-text-secondary">{h.sub}</span>
+                </button>
+              </li>
+            ))}
+            {searchHits.length === 0 && <li className="px-3 py-4 text-sm text-text-secondary">No matches.</li>}
+          </ul>
+        </Modal>
+      )}
+      {notifOpen && (
+        <Modal title="Notifications" subtitle="Pending credit requests, announcements, recent audit" onClose={() => setNotifOpen(false)} wide>
+          <ul className="admin-scroll max-h-[55vh] space-y-1">
+            {notifs.map((n, i) => (
+              <li key={i}>
+                <button type="button" className="w-full rounded-md px-3 py-2 text-left hover:bg-surface-elevated"
+                  onClick={() => { setNotifOpen(false); navigate(n.route); }}>
+                  <span className="block text-sm font-medium">{n.label}</span>
+                  <span className="block truncate text-xs text-text-secondary">{n.sub}</span>
+                </button>
+              </li>
+            ))}
+            {notifs.length === 0 && <li className="px-3 py-4 text-sm text-text-secondary">Nothing pending.</li>}
+          </ul>
+        </Modal>
+      )}
+      {helpOpen && (
+        <Modal title="Keyboard shortcuts" onClose={() => setHelpOpen(false)}>
+          <ul className="space-y-2 text-sm text-text-secondary">
+            <li><span className="font-mono text-text-primary">Ctrl+K</span> — global search</li>
+            <li><span className="font-mono text-text-primary">Alt+1…8</span> — Dashboard, Products, Users, Credits, Payments, Content, System, Audit</li>
+            <li><span className="font-mono text-text-primary">?</span> — this help</li>
+            <li><span className="font-mono text-text-primary">Esc</span> — close dialog/drawer</li>
+          </ul>
+        </Modal>
+      )}
     </div>
   );
 }

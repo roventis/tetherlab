@@ -304,7 +304,7 @@ export function Drawer({
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title}>
       <button aria-label="Close panel" className="absolute inset-0 bg-primary/50" onClick={onClose} />
-      <aside ref={panelRef} className="absolute top-0 right-0 flex h-full w-full max-w-md flex-col border-l border-border bg-surface shadow-lg">
+      <aside ref={panelRef} className="absolute top-0 right-0 flex h-full w-full max-w-xl flex-col border-l border-border bg-surface shadow-lg">
         <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
             <h3 className="font-display text-lg font-semibold text-text-primary">{title}</h3>
@@ -386,7 +386,7 @@ export function DataTable<T>({
 }) {
   if (rows.length === 0) return <EmptyState title={emptyTitle} body={emptyBody} />;
   return (
-    <TableWrapper className="rounded-none border-0">
+    <div className="admin-table-scroll"><TableWrapper className="rounded-none border-0">
       <Table className="min-w-[560px]">
         <TableHead>
           <tr>
@@ -428,7 +428,7 @@ export function DataTable<T>({
           ))}
         </TableBody>
       </Table>
-    </TableWrapper>
+    </TableWrapper></div>
   );
 }
 

@@ -76,6 +76,87 @@ pub struct UserRecord {
     pub is_demonstration_account: bool,
     pub created_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
+    /// Admin-only IP/device/geo (never in self/public responses).
+    #[serde(default)]
+    pub registration_ip: Option<String>,
+    #[serde(default)]
+    pub last_login_ip: Option<String>,
+    #[serde(default)]
+    pub last_seen_ip: Option<String>,
+    #[serde(default)]
+    pub last_seen_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_device: Option<DeviceInfo>,
+    #[serde(default)]
+    pub last_device_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub geo_country: Option<String>,
+    #[serde(default)]
+    pub geo_region: Option<String>,
+    #[serde(default)]
+    pub geo_city: Option<String>,
+    #[serde(default)]
+    pub geo_ip: Option<String>,
+}
+
+/// Allowlisted device info sent by software on register/login.
+/// No serials, MAC addresses or fingerprinting fields.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct DeviceInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_mb: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+impl DeviceInfo {
+    pub fn sanitized(self) -> Option<Self> {
+        fn clean(v: Option<String>) -> Option<String> {
+            v.map(|s| s.trim().chars().take(120).collect::<String>())
+                .filter(|s| !s.is_empty())
+        }
+        let out = Self {
+            os: clean(self.os),
+            os_version: clean(self.os_version),
+            device_name: clean(self.device_name),
+            app_version: clean(self.app_version),
+            cpu: clean(self.cpu),
+            arch: clean(self.arch),
+            ram_mb: self.ram_mb.filter(|r| *r > 0 && *r < 1_048_576),
+            screen: clean(self.screen),
+            timezone: clean(self.timezone),
+            language: clean(self.language),
+        };
+        if out == Self::default() {
+            None
+        } else {
+            Some(out)
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeviceHistoryEntry {
+    pub id: String,
+    pub user_id: String,
+    pub event: String,
+    pub ip: Option<String>,
+    pub device: Option<DeviceInfo>,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Server-side session. Only the SHA-256 hash of the opaque refresh token
@@ -128,6 +209,48 @@ pub struct PublicUser {
     pub subscription_expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_login_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_device: Option<DeviceInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_device_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geo_country: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geo_region: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geo_city: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geo_ip: Option<String>,
+}
+impl PublicUser {
+    /// Admin-only view including IP/device/geo (nulls serialized as absent;
+    /// admin UI shows — for unknown).
+    pub fn admin_from(u: &UserRecord) -> Self {
+        let mut out = Self::from(u);
+        out.registration_ip = u
+            .registration_ip
+            .clone()
+            .or_else(|| Some(String::new()))
+            .filter(|v| !v.is_empty());
+        out.last_login_ip = u.last_login_ip.clone();
+        out.last_seen_ip = u.last_seen_ip.clone();
+        out.last_seen_at = u.last_seen_at;
+        out.last_device = u.last_device.clone();
+        out.last_device_at = u.last_device_at;
+        out.geo_country = u.geo_country.clone();
+        out.geo_region = u.geo_region.clone();
+        out.geo_city = u.geo_city.clone();
+        out.geo_ip = u.geo_ip.clone();
+        out
+    }
 }
 impl From<&UserRecord> for PublicUser {
     fn from(u: &UserRecord) -> Self {
@@ -143,6 +266,16 @@ impl From<&UserRecord> for PublicUser {
             subscription_expires_at: u.subscription_expires_at,
             created_at: u.created_at,
             last_login_at: u.last_login_at,
+            registration_ip: None,
+            last_login_ip: None,
+            last_seen_ip: None,
+            last_seen_at: None,
+            last_device: None,
+            last_device_at: None,
+            geo_country: None,
+            geo_region: None,
+            geo_city: None,
+            geo_ip: None,
         }
     }
 }
@@ -453,6 +586,16 @@ mod tests {
             is_demonstration_account: false,
             created_at: now(),
             last_login_at: None,
+            registration_ip: None,
+            last_login_ip: None,
+            last_seen_ip: None,
+            last_seen_at: None,
+            last_device: None,
+            last_device_at: None,
+            geo_country: None,
+            geo_region: None,
+            geo_city: None,
+            geo_ip: None,
         }
     }
 

@@ -20,7 +20,11 @@ function tl_schema_statements(string $driver): array {
             role VARCHAR(20) NOT NULL, status VARCHAR(20) NOT NULL, email_verified $int NOT NULL DEFAULT 0,
             auth_provider VARCHAR(20) NOT NULL DEFAULT 'local', password_hash $str NULL,
             auth_version $int NOT NULL DEFAULT 0, subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free',
-            subscription_expires_at $int NULL, created_at $int NOT NULL, last_login_at $int NULL
+            subscription_expires_at $int NULL, created_at $int NOT NULL, last_login_at $int NULL,
+            registration_ip VARCHAR(45) NULL, last_login_ip VARCHAR(45) NULL,
+            last_seen_ip VARCHAR(45) NULL, last_seen_at $int NULL,
+            last_device_json $text NULL, last_device_at $int NULL,
+            geo_country VARCHAR(80) NULL, geo_region VARCHAR(80) NULL, geo_city VARCHAR(80) NULL, geo_ip VARCHAR(45) NULL
         )$engine",
         "CREATE TABLE IF NOT EXISTS sessions (
             id $id PRIMARY KEY, user_id VARCHAR(36) NOT NULL, refresh_hash CHAR(64) NOT NULL UNIQUE,
@@ -157,6 +161,7 @@ function tl_create_schema(PDO $pdo, string $driver): void {
         $pdo->exec($sql);
     }
     tl_ensure_credit_purchase_schema($pdo, $driver);
+    tl_ensure_user_device_schema($pdo, $driver);
 }
 
 /** Credit-purchase columns added after first release. Existing installs
@@ -243,4 +248,43 @@ function tl_ensure_tx_hash_unique_index(PDO $pdo, string $driver): void {
     } catch (Throwable $e) {
         error_log('tetherlab php-api: tx_hash unique index not created: ' . $e->getMessage());
     }
+}
+
+/** IP/device/geo columns + history/cache tables (idempotent migration). */
+function tl_ensure_user_device_schema(PDO $pdo, string $driver): void {
+    static $done = false;
+    if ($done) return;
+    $int = $driver === 'mysql' ? 'BIGINT' : 'INTEGER';
+    $cols = [
+        'registration_ip' => 'VARCHAR(45) NULL', 'last_login_ip' => 'VARCHAR(45) NULL',
+        'last_seen_ip' => 'VARCHAR(45) NULL', 'last_seen_at' => "$int NULL",
+        'last_device_json' => 'TEXT NULL', 'last_device_at' => "$int NULL",
+        'geo_country' => 'VARCHAR(80) NULL', 'geo_region' => 'VARCHAR(80) NULL',
+        'geo_city' => 'VARCHAR(80) NULL', 'geo_ip' => 'VARCHAR(45) NULL',
+    ];
+    if ($driver === 'sqlite') {
+        $existing = array_map(fn($r) => (string)$r['name'], qAll($pdo, 'PRAGMA table_info(users)'));
+    } else {
+        $existing = array_map(fn($r) => (string)$r['COLUMN_NAME'],
+            qAll($pdo, 'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', ['users']));
+    }
+    foreach ($cols as $name => $def) {
+        if (in_array($name, $existing, true)) continue;
+        try { $pdo->exec("ALTER TABLE users ADD COLUMN $name $def"); }
+        catch (Throwable $e) { /* concurrent race: re-check below */ 
+            $now = $driver === 'sqlite'
+                ? array_map(fn($r) => (string)$r['name'], qAll($pdo, 'PRAGMA table_info(users)'))
+                : array_map(fn($r) => (string)$r['COLUMN_NAME'], qAll($pdo, 'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', ['users']));
+            if (!in_array($name, $now, true)) throw $e;
+        }
+    }
+    $engine = $driver === 'mysql' ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS device_history (
+        id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
+        event VARCHAR(20) NOT NULL, ip VARCHAR(45) NULL, device_json TEXT NULL,
+        created_at $int NOT NULL)$engine");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS ip_geo_cache (
+        ip VARCHAR(45) NOT NULL PRIMARY KEY, country VARCHAR(80) NULL,
+        region VARCHAR(80) NULL, city VARCHAR(80) NULL, created_at $int NOT NULL)$engine");
+    $done = true;
 }

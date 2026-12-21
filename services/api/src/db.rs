@@ -119,6 +119,7 @@ const MIGRATION_2: &str = include_str!("../migrations/0002_coordination_and_paym
 pub const MIGRATION_3: &str = include_str!("../migrations/0003_append_only_payment_events.sql");
 
 const MIGRATION_5: &str = include_str!("../migrations/0005_credit_purchase.sql");
+const MIGRATION_6: &str = include_str!("../migrations/0006_user_ip_device_geo.sql");
 
 fn migrations() -> Vec<(i64, &'static str, &'static str)> {
     vec![
@@ -127,6 +128,7 @@ fn migrations() -> Vec<(i64, &'static str, &'static str)> {
         (3, "append_only_payment_events", MIGRATION_3),
         // 0004_external_identities.sql is present but not yet wired in.
         (5, "credit_purchase", MIGRATION_5),
+        (6, "user_ip_device_geo", MIGRATION_6),
     ]
 }
 
@@ -363,6 +365,7 @@ impl Database {
             "idempotency_records",
             "rate_limit_events",
             "sse_leases",
+            "device_history",
         ];
         let mut out = Vec::new();
         for table in tables {
@@ -501,7 +504,7 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
     let mut db = Db::default();
     {
         let mut stmt = conn
-            .prepare("SELECT id,email,full_name,role,status,email_verified,auth_provider,password_hash,firebase_subject,auth_version,subscription_tier,subscription_expires_at,is_demonstration_account,created_at,last_login_at FROM users ORDER BY rowid")
+            .prepare("SELECT id,email,full_name,role,status,email_verified,auth_provider,password_hash,firebase_subject,auth_version,subscription_tier,subscription_expires_at,is_demonstration_account,created_at,last_login_at,registration_ip,last_login_ip,last_seen_ip,last_seen_at,last_device_json,last_device_at,geo_country,geo_region,geo_city,geo_ip FROM users ORDER BY rowid")
             .map_err(e)?;
         let rows = stmt
             .query_map([], |row| {
@@ -521,6 +524,16 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                     row.get::<_, i64>(12)?,
                     row.get::<_, String>(13)?,
                     row.get::<_, Option<String>>(14)?,
+                    row.get::<_, Option<String>>(15)?,
+                    row.get::<_, Option<String>>(16)?,
+                    row.get::<_, Option<String>>(17)?,
+                    row.get::<_, Option<String>>(18)?,
+                    row.get::<_, Option<String>>(19)?,
+                    row.get::<_, Option<String>>(20)?,
+                    row.get::<_, Option<String>>(21)?,
+                    row.get::<_, Option<String>>(22)?,
+                    row.get::<_, Option<String>>(23)?,
+                    row.get::<_, Option<String>>(24)?,
                 ))
             })
             .map_err(e)?;
@@ -543,6 +556,16 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                 is_demonstration_account: bool_col(r.12),
                 created_at: parse_ts(&r.13)?,
                 last_login_at: parse_ts_opt(r.14)?,
+                registration_ip: r.15,
+                last_login_ip: r.16,
+                last_seen_ip: r.17,
+                last_seen_at: parse_ts_opt(r.18)?,
+                last_device: r.19.as_deref().and_then(|j| serde_json::from_str(j).ok()),
+                last_device_at: parse_ts_opt(r.20)?,
+                geo_country: r.21,
+                geo_region: r.22,
+                geo_city: r.23,
+                geo_ip: r.24,
             });
         }
     }
@@ -1015,6 +1038,32 @@ pub fn load_db(conn: &Connection) -> DbResult<Db> {
                 kind: r.4,
                 read: bool_col(r.5),
                 created_at: parse_ts(&r.6)?,
+            });
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT id,user_id,event,ip,device_json,created_at FROM device_history ORDER BY rowid").map_err(e)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })
+            .map_err(e)?;
+        for row in rows {
+            let r = row.map_err(e)?;
+            db.device_history.push(DeviceHistoryEntry {
+                id: r.0,
+                user_id: r.1,
+                event: r.2,
+                ip: r.3,
+                device: r.4.as_deref().and_then(|j| serde_json::from_str(j).ok()),
+                created_at: parse_ts(&r.5)?,
             });
         }
     }
@@ -1493,6 +1542,25 @@ pub fn sync_diff(conn: &Connection, before: &Db, after: &Db) -> DbResult<()> {
 
     sync_collection(
         conn,
+        "device_history",
+        &before.device_history,
+        &after.device_history,
+        |d| d.id.clone(),
+        false,
+        |conn, d| {
+            conn.execute("INSERT INTO device_history(id,user_id,event,ip,device_json,created_at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET user_id=?2,event=?3,ip=?4,device_json=?5,created_at=?6",
+            params![d.id,d.user_id,d.event,d.ip,d.device.as_ref().map(|x| serde_json::to_string(x).unwrap_or_default()),ts(d.created_at)]).map_err(e)?;
+            Ok(())
+        },
+        |conn, d| {
+            conn.execute("DELETE FROM device_history WHERE id=?1", params![d.id])
+                .map_err(e)?;
+            Ok(())
+        },
+    )?;
+
+    sync_collection(
+        conn,
         "announcements",
         &before.announcements,
         &after.announcements,
@@ -1747,8 +1815,8 @@ mod tests {
         let path = temp_db("migrate");
         let db = Database::open(&path).unwrap();
         let status = db.migration_status().unwrap();
-        assert_eq!(status.len(), 4);
-        assert_eq!(status[3].0, 5);
+        assert_eq!(status.len(), 5);
+        assert_eq!(status[4].0, 6);
         assert_eq!(status[0].0, 1);
         assert_eq!(status[1].0, 2);
         // Repeated migrate is a no-op.
@@ -1806,6 +1874,16 @@ mod tests {
                     is_demonstration_account: false,
                     created_at: now(),
                     last_login_at: None,
+                    registration_ip: None,
+                    last_login_ip: None,
+                    last_seen_ip: None,
+                    last_seen_at: None,
+                    last_device: None,
+                    last_device_at: None,
+                    geo_country: None,
+                    geo_region: None,
+                    geo_city: None,
+                    geo_ip: None,
                 });
                 db.credit_requests.push(CreditRequest {
                     id: "cr1".into(),
@@ -1995,6 +2073,16 @@ mod tests {
                     is_demonstration_account: false,
                     created_at: now(),
                     last_login_at: None,
+                    registration_ip: None,
+                    last_login_ip: None,
+                    last_seen_ip: None,
+                    last_seen_at: None,
+                    last_device: None,
+                    last_device_at: None,
+                    geo_country: None,
+                    geo_region: None,
+                    geo_city: None,
+                    geo_ip: None,
                 });
                 db.apply_credit_delta("u-backup", 500, "grant", "drill", None, None)
                     .unwrap();

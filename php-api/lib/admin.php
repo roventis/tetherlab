@@ -159,11 +159,12 @@ function h_admin_reorder_products(): void {
 function h_admin_users(): void {
     tl_require_admin();
     $pdo = tl_db();
+    tl_ensure_user_device_schema($pdo, tl_driver());
     $where = [];
     $params = [];
     if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
     $search = tl_search();
-    if ($search !== null) { $where[] = "(full_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR role LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    if ($search !== null) { $where[] = "(full_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR role LIKE ? ESCAPE '\\' OR registration_ip LIKE ? ESCAPE '\\' OR last_login_ip LIKE ? ESCAPE '\\' OR last_seen_ip LIKE ? ESCAPE '\\' OR geo_country LIKE ? ESCAPE '\\' OR geo_region LIKE ? ESCAPE '\\' OR geo_city LIKE ? ESCAPE '\\' OR last_device_json LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search, $search, $search, $search, $search, $search, $search, $search); }
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
     $dir = ($_GET['dir'] ?? '') === 'asc' ? 'ASC' : 'DESC';
     $order = match ($_GET['sort'] ?? '') {
@@ -172,7 +173,7 @@ function h_admin_users(): void {
     $total = qCount($pdo, "SELECT COUNT(*) FROM users$whereSql", $params);
     [$limit, $offset] = tl_page_params();
     $rows = qAll($pdo, "SELECT * FROM users$whereSql ORDER BY $order LIMIT ? OFFSET ?", [...$params, $limit, $offset]);
-    tl_json(tl_paginate(array_map('tl_public_user', $rows), $total));
+    tl_json(tl_paginate(array_map('tl_admin_user', $rows), $total));
 }
 function h_admin_update_user(string $id): void {
     $auth = tl_require_admin();
@@ -220,7 +221,7 @@ function h_admin_update_user(string $id): void {
         }
         return $target;
     });
-    tl_json(['user' => tl_public_user($updated)]);
+    tl_json(['user' => tl_admin_user($updated)]);
 }
 /* Full user info for admin detail view. NEVER returns password_hash,
    tokens or any secret — tl_public_user is an explicit allowlist. */
@@ -238,8 +239,23 @@ function h_admin_user_detail(string $id): void {
             $lastActivity = max($lastActivity ?? 0, (int)$row['m']);
         }
     }
+    tl_ensure_user_device_schema($pdo, tl_driver());
+    $deviceHistory = array_map(fn($r) => [
+        'id' => $r['id'], 'event' => $r['event'], 'ip' => $r['ip'],
+        'device' => $r['device_json'] ? json_decode((string)$r['device_json'], true) : null,
+        'created_at' => tl_iso((int)$r['created_at']),
+    ], qAll($pdo, 'SELECT * FROM device_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', [$id]));
+    $sessions = array_map(fn($r) => [
+        'id' => $r['id'], 'client_type' => $r['client_type'],
+        'created_at' => tl_iso((int)$r['created_at']),
+        'last_used_at' => tl_iso((int)$r['last_used_at']),
+        'expires_at' => tl_iso((int)$r['expires_at']),
+        'revoked_at' => $r['revoked_at'] === null ? null : tl_iso((int)$r['revoked_at']),
+    ], qAll($pdo, 'SELECT id, client_type, created_at, last_used_at, expires_at, revoked_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', [$id]));
     tl_json([
-        'user' => tl_public_user($user),
+        'user' => tl_admin_user($user),
+        'device_history' => $deviceHistory,
+        'sessions' => $sessions,
         'demo_credit_balance' => $wallet === null ? 0 : (int)$wallet['demo_credit_balance'],
         'last_activity_at' => $lastActivity === null ? null : tl_iso($lastActivity),
         'counts' => [
@@ -308,6 +324,7 @@ function h_admin_delete_user(string $id): void {
         $del('payment_events', 'DELETE FROM payment_events WHERE invoice_id IN (SELECT id FROM invoices WHERE user_id = ?)', [$id]);
         $del('invoices', 'DELETE FROM invoices WHERE user_id = ?', [$id]);
         $del('notifications', 'DELETE FROM notifications WHERE user_id = ?', [$id]);
+        try { $del('device_history', 'DELETE FROM device_history WHERE user_id = ?', [$id]); } catch (Throwable $e) {}
         if ($hasScreenshotCol) {
             $screenshotFiles = array_map(fn($r) => $r['screenshot_file'],
                 qAll($pdo, 'SELECT screenshot_file FROM credit_requests
@@ -579,6 +596,30 @@ function h_admin_update_settings(): void {
 function tl_validate_announcement(array $a): void {
     if (strlen(trim($a['title'])) < 3 || strlen($a['title']) > 200) throw errBad('announcement title must be 3-200 characters');
     if (strlen(trim($a['body'])) < 3 || strlen($a['body']) > 5000) throw errBad('announcement body must be 3-5000 characters');
+}
+function h_admin_notify_users(): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $ids = $body['user_ids'] ?? null;
+    $title = trim((string)($body['title'] ?? ''));
+    $text = trim((string)($body['body'] ?? ''));
+    if (!is_array($ids) || count($ids) < 1 || count($ids) > 500) throw errBad('user_ids must contain 1-500 ids');
+    if (strlen($title) < 3 || strlen($title) > 200) throw errBad('title must be 3-200 characters');
+    if (strlen($text) < 3 || strlen($text) > 5000) throw errBad('body must be 3-5000 characters');
+    $ids = array_values(array_unique(array_map(fn($v) => (string)$v, $ids)));
+    $notified = tl_tx(function (PDO $pdo) use ($auth, $ids, $title, $text) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $n = 0;
+        foreach ($ids as $id) {
+            if (q1($pdo, 'SELECT id FROM users WHERE id = ?', [$id]) === null) throw errBad('unknown user id');
+            tl_notify($pdo, $id, $title, $text, 'admin');
+            $n++;
+        }
+        tl_audit($pdo, $admin, 'admin.users_notify', 'user', null, $title . ' -> ' . $n . ' users');
+        return $n;
+    });
+    tl_json(['ok' => true, 'notified' => $notified]);
 }
 function h_admin_announcements(): void {
     tl_require_admin();

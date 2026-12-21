@@ -23,6 +23,27 @@ function tl_public_user(array $u): array {
         'last_login_at' => $u['last_login_at'] === null ? null : tl_iso((int)$u['last_login_at']),
     ];
 }
+/** Admin-only user view: IPs, approximate geo, last device. Never used
+    on self/public responses. Unknown values stay null (shown as —). */
+function tl_admin_user(array $u): array {
+    $out = tl_public_user($u);
+    $device = null;
+    if (!empty($u['last_device_json'])) {
+        $decoded = json_decode((string)$u['last_device_json'], true);
+        if (is_array($decoded)) $device = $decoded;
+    }
+    $out['registration_ip'] = $u['registration_ip'] ?? null;
+    $out['last_login_ip'] = $u['last_login_ip'] ?? null;
+    $out['last_seen_ip'] = $u['last_seen_ip'] ?? null;
+    $out['last_seen_at'] = empty($u['last_seen_at']) ? null : tl_iso((int)$u['last_seen_at']);
+    $out['last_device'] = $device;
+    $out['last_device_at'] = empty($u['last_device_at']) ? null : tl_iso((int)$u['last_device_at']);
+    $out['geo_country'] = $u['geo_country'] ?? null;
+    $out['geo_region'] = $u['geo_region'] ?? null;
+    $out['geo_city'] = $u['geo_city'] ?? null;
+    $out['geo_ip'] = $u['geo_ip'] ?? null;
+    return $out;
+}
 function tl_fmt_product(array $p): array {
     return [
         'id' => $p['id'], 'name' => $p['name'], 'network' => $p['network'],

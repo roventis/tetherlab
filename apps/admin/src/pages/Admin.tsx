@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDown, ArrowUp, Coins, Copy, CreditCard, ExternalLink, Eye, Megaphone,
+  ArrowDown, ArrowUp, Coins, Copy, CreditCard, Download, ExternalLink, Eye, Megaphone,
   Package, Plus, Search, Settings2, ShieldCheck, Trash2, Users,
 } from "lucide-react";
 import {
@@ -31,6 +31,57 @@ function StatusBadge({ status }: { status: string }) {
 function NetworkBadge({ network }: { network: string }) {
   const tone = network === "trc20" ? "accent" : network === "erc20" ? "violet" : "warning";
   return <Badge tone={tone as never}>{network.toUpperCase()}</Badge>;
+}
+
+/* ---- shared advanced-admin helpers ---- */
+export async function fetchAll<T>(fn: (page: number) => Promise<{ items: T[]; total: number }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const r = await fn(page);
+    out.push(...r.items);
+    if (out.length >= r.total || r.items.length === 0) break;
+  }
+  return out;
+}
+export function downloadCsv(name: string, rows: Array<Record<string, unknown>>) {
+  const keys = rows.length ? Object.keys(rows[0]!) : ["empty"];
+  const esc = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const csv = [keys.join(","), ...rows.map((r) => keys.map((k) => esc(r[k])).join(","))].join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  URL.revokeObjectURL(url);
+}
+export const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
+export function geoLabel(u: User): string {
+  const parts = [u.geo_city, u.geo_region, u.geo_country].filter(Boolean);
+  return parts.length ? `${parts.join(", ")} (approx.)` : "—";
+}
+export function deviceLabel(u: User): string {
+  const d = u.last_device;
+  if (!d) return "—";
+  return [d.device_name, d.os && `${d.os}${d.os_version ? ` ${d.os_version}` : ""}`, d.app_version && `app ${d.app_version}`]
+    .filter(Boolean).join(" · ") || "—";
+}
+function BarChart({ title, rows }: { title: string; rows: Array<[string, number]> }) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold">{title}</h4>
+      <div className="space-y-1.5">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex items-center gap-2 text-xs">
+            <span className="w-28 shrink-0 truncate text-text-secondary">{label}</span>
+            <span className="h-3 flex-1 overflow-hidden rounded bg-surface-elevated">
+              <span className="block h-full rounded bg-accent" style={{ width: `${Math.round((value / max) * 100)}%` }} />
+            </span>
+            <span className="w-10 text-right font-mono">{value}</span>
+          </div>
+        ))}
+        {rows.length === 0 && <p className="text-xs text-text-secondary">No data yet.</p>}
+      </div>
+    </div>
+  );
 }
 
 function PageTitle({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {
@@ -65,6 +116,20 @@ export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) 
   const { api, refreshTick } = useAdmin();
   const { data, error, loading, reload } = useAsync(() => api.adminStats(), [refreshTick]);
   const audit = useAsync(() => api.adminAuditLogs({ page_size: 8 }), [refreshTick]);
+  const allUsers = useAsync(() => fetchAll((page) => api.adminUsers({ page, page_size: 100 })), [refreshTick]);
+  const allCredits = useAsync(() => fetchAll((page) => api.adminCreditRequests({ page, page_size: 100 })), [refreshTick]);
+  const approved = (allCredits.data ?? []).filter((r) => r.status === "approved");
+  const creditsIssued = approved.reduce((n, r) => n + r.amount, 0);
+  const revenueUsdt = approved.reduce((n, r) => n + (r.usdt_amount ?? 0), 0);
+  const byDay = (dates: string[]) => {
+    const out: Array<[string, number]> = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const key = d.toISOString().slice(0, 10);
+      out.push([key.slice(5), dates.filter((x) => x.slice(0, 10) === key).length]);
+    }
+    return out;
+  };
 
   if (loading && !data) {
     return (
@@ -76,7 +141,7 @@ export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) 
   if (error || !data) return <Card><ErrorState message={error ?? "No data"} onRetry={reload} /></Card>;
 
   return (
-    <div className="space-y-5">
+    <div className="admin-scroll h-full space-y-5 pr-1">
       <PageTitle
         title="Admin dashboard"
         sub="Live server state. Catalogue, settings and announcements changes reach desktop clients over SSE without a rebuild."
@@ -100,6 +165,20 @@ export function AdminDashboard({ navigate }: { navigate: (r: string) => void }) 
         <Stat label="Suspended users" value={formatNumber(data.suspended_users)} sub="Blocked at the API" />
         <Stat label="Active users" value={formatNumber(data.active_users)} sub="Can sign in" />
         <Stat label="System health" value={data.system_health === "ok" ? "OK" : "Maintenance"} sub="Maintenance blocks non-admin mutations" icon={<ShieldCheck size={16} />} />
+        <Stat label="Credits issued (approved)" value={formatDemoCredits(creditsIssued)} sub="Fictional credits, approved requests" icon={<Coins size={16} />} />
+        <Stat label="Revenue USDT (approved)" value={`${revenueUsdt.toLocaleString()} USDT`} sub="1 USDT = 1 credit, manually verified" icon={<CreditCard size={16} />} />
+        <Stat label="Countries (approx.)" value={formatNumber(new Set((allUsers.data ?? []).map((u) => u.geo_country).filter(Boolean)).size)} sub="From IP geo, approximate" />
+        <Stat label="Devices seen" value={formatNumber((allUsers.data ?? []).filter((u) => u.last_device).length)} sub="Users with device info" />
+      </div>
+      <div className="grid gap-5 xl:grid-cols-3">
+        <Card className="p-5"><BarChart title="Users by status / plan" rows={[
+          ["Active", data.active_users], ["Suspended", data.suspended_users],
+          ["Pro", (allUsers.data ?? []).filter((u) => u.subscription_tier === "pro").length],
+          ["Free", (allUsers.data ?? []).filter((u) => u.subscription_tier !== "pro").length],
+        ]} /></Card>
+        <Card className="p-5"><BarChart title="Credit requests by status" rows={["pending", "approved", "rejected"].map((st) =>
+          [st, (allCredits.data ?? []).filter((r) => r.status === st).length] as [string, number])} /></Card>
+        <Card className="p-5"><BarChart title="New users, last 7 days" rows={byDay((allUsers.data ?? []).map((u) => u.created_at))} /></Card>
       </div>
 
       <div className="grid gap-5 xl:grid-cols-3">
@@ -220,7 +299,7 @@ export function AdminProducts() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="admin-scroll h-full space-y-5 pr-1">
       <PageTitle
         title="Product catalogue"
         sub="Six packages, fully remote-configurable. Amounts are fictional USDT; costs are fictional credits."
@@ -380,34 +459,66 @@ export function AdminUsers() {
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  const [role, setRole] = useState("");
+  const [plan, setPlan] = useState("");
+  const [country, setCountry] = useState("");
+  const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<User | null>(null);
+  const [tab, setTab] = useState("profile");
   const [adjustAmount, setAdjustAmount] = useState("500");
   const [adjustReason, setAdjustReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [notifyTitle, setNotifyTitle] = useState("");
+  const [notifyBody, setNotifyBody] = useState("");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
-  const { data, error, loading, reload } = useAsync(
-    () => api.adminUsers({ search, status: status || undefined, page, page_size: 15 }),
-    [search, status, page, refreshTick],
+  const { data: all, error, loading, reload } = useAsync(
+    () => fetchAll((p) => api.adminUsers({ page: p, page_size: 100 })),
+    [refreshTick],
   );
   const userDetail = useAsync(
     () => (selected ? api.adminUserDetail(selected.id) : Promise.resolve(null)),
     [selected?.id, refreshTick],
   );
+  const countries = useMemo(
+    () => [...new Set((all ?? []).map((u) => u.geo_country).filter(Boolean) as string[])].sort(),
+    [all],
+  );
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const rows = (all ?? []).filter((u) =>
+      (!status || u.status === status) && (!role || u.role === role) &&
+      (!plan || u.subscription_tier === plan) && (!country || u.geo_country === country) &&
+      (!q || [u.full_name, u.email, u.role, u.registration_ip, u.last_login_ip, u.last_seen_ip,
+        u.geo_country, u.geo_region, u.geo_city, u.last_device?.device_name, u.last_device?.os]
+        .filter(Boolean).join(" ").toLowerCase().includes(q)));
+    const by: Record<string, (a: User, b: User) => number> = {
+      newest: (a, b) => b.created_at.localeCompare(a.created_at),
+      oldest: (a, b) => a.created_at.localeCompare(b.created_at),
+      name: (a, b) => a.full_name.localeCompare(b.full_name),
+      email: (a, b) => a.email.localeCompare(b.email),
+      last_seen: (a, b) => (b.last_seen_at ?? b.last_login_at ?? "").localeCompare(a.last_seen_at ?? a.last_login_at ?? ""),
+    };
+    return rows.sort(by[sort] ?? by.newest);
+  }, [all, search, status, role, plan, country, sort]);
+  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const checkedUsers = filtered.filter((u) => checked.has(u.id));
+  const bulkDeletable = checkedUsers.filter((u) => u.role === "user" && u.id !== me?.id);
 
   async function update(user: User, body: { status?: string; role?: string }) {
     try {
       await api.adminUpdateUser(user.id, body);
       toast("success", "User updated", user.email);
       refresh();
-    } catch (e) {
-      toast("error", "Update failed", errorMessage(e));
-    }
+    } catch (e) { toast("error", "Update failed", errorMessage(e)); }
   }
-
   async function deleteUser() {
     if (!deleteTarget || deleteConfirm.trim().toLowerCase() !== deleteTarget.email.toLowerCase()) return;
     setDeleting(true);
@@ -415,55 +526,134 @@ export function AdminUsers() {
       await api.adminDeleteUser(deleteTarget.id);
       toast("success", "User deleted", deleteTarget.email);
       if (selected?.id === deleteTarget.id) setSelected(null);
-      setDeleteTarget(null);
-      setDeleteConfirm("");
-      refresh();
-      reload();
-    } catch (e) {
-      toast("error", "Delete failed", errorMessage(e));
-    } finally {
-      setDeleting(false);
-    }
+      setDeleteTarget(null); setDeleteConfirm("");
+      refresh(); reload();
+    } catch (e) { toast("error", "Delete failed", errorMessage(e)); }
+    finally { setDeleting(false); }
   }
-
+  async function bulkDelete() {
+    setBusy(true);
+    let done = 0;
+    try {
+      for (const u of bulkDeletable) { await api.adminDeleteUser(u.id); done++; }
+      toast("success", `${done} plain user(s) deleted`, "Admin accounts were never touched.");
+      setChecked(new Set()); setBulkDeleteOpen(false);
+      refresh(); reload();
+    } catch (e) { toast("error", `Deleted ${done}, then failed`, errorMessage(e)); refresh(); reload(); }
+    finally { setBusy(false); }
+  }
+  async function bulkNotify() {
+    if (notifyTitle.trim().length < 3 || notifyBody.trim().length < 3) {
+      toast("error", "Title and message required"); return;
+    }
+    setBusy(true);
+    try {
+      const r = await api.adminNotifyUsers([...checked], notifyTitle.trim(), notifyBody.trim());
+      toast("success", `Notification sent to ${r.notified} user(s)`);
+      setNotifyOpen(false); setNotifyTitle(""); setNotifyBody("");
+    } catch (e) { toast("error", "Notify failed", errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  function exportCsv(rows: User[]) {
+    downloadCsv("tetherlab-users.csv", rows.map((u) => ({
+      name: u.full_name, email: u.email, role: u.role, status: u.status,
+      plan: u.subscription_tier, created_at: u.created_at, last_login_at: u.last_login_at ?? "",
+      registration_ip: u.registration_ip ?? "", last_login_ip: u.last_login_ip ?? "",
+      last_seen_ip: u.last_seen_ip ?? "", last_seen_at: u.last_seen_at ?? "",
+      geo_country: u.geo_country ?? "", geo_region: u.geo_region ?? "", geo_city: u.geo_city ?? "",
+      device_name: u.last_device?.device_name ?? "", os: u.last_device?.os ?? "",
+      os_version: u.last_device?.os_version ?? "", app_version: u.last_device?.app_version ?? "",
+      cpu: u.last_device?.cpu ?? "", arch: u.last_device?.arch ?? "",
+      ram_mb: u.last_device?.ram_mb ?? "", screen: u.last_device?.screen ?? "",
+      timezone: u.last_device?.timezone ?? "", language: u.last_device?.language ?? "",
+    })));
+  }
   async function adjust() {
     if (!selected) return;
     const amount = Number.parseInt(adjustAmount, 10);
     if (!Number.isFinite(amount) || amount === 0) {
-      toast("error", "Invalid amount", "Use a non-zero signed amount, e.g. 500 or -200.");
-      return;
+      toast("error", "Invalid amount", "Use a non-zero signed amount, e.g. 500 or -200."); return;
     }
     setBusy(true);
     try {
       const res = await api.adminAdjustCredits(selected.id, amount, adjustReason.trim(), newIdempotencyKey());
-      toast("success", "Credits adjusted",
-        `New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)} (fictional).`);
-      setAdjustReason("");
-      refresh();
-    } catch (e) {
-      toast("error", "Adjustment failed", errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+      toast("success", "Credits adjusted", `New balance: ${formatDemoCredits(res.wallet.demo_credit_balance)} (fictional).`);
+      setAdjustReason(""); refresh();
+    } catch (e) { toast("error", "Adjustment failed", errorMessage(e)); }
+    finally { setBusy(false); }
   }
+  const toggleCheck = (id: string) => setChecked((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const sel = userDetail.data?.user ?? selected;
+  const d = userDetail.data;
+  const tabs = ["profile", "credits", "ip", "device", "sessions", "activity", "transfers", "payments", "requests", "notifications"] as const;
+  const kv = (rows: Array<[string, unknown]>) => (
+    <dl className="space-y-2 text-[13px]">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-4 border-b border-border pb-2">
+          <dt className="text-text-secondary">{k}</dt>
+          <dd className="font-mono text-right text-[12px] break-all">{dash(v)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 
   return (
-    <div className="space-y-5">
-      <PageTitle title="Users" sub="Search, suspend, reactivate, manage roles, or delete plain user accounts (admin accounts cannot be deleted). RBAC is enforced by the API, not by hiding buttons." />
-      <div className="flex flex-wrap gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="shrink-0">
+        <PageTitle title="Users" sub="Page stays fixed — only the list below scrolls. Search name, email, IP, country/state/city or device. Geo is approximate (from IP). Passwords are hashed and never shown."
+          action={<>
+            <Button onClick={() => exportCsv(filtered)}><Download size={14} /> Export CSV ({filtered.length})</Button>
+          </>} />
+      </div>
+      <div className="flex shrink-0 flex-wrap gap-2">
         <div className="relative min-w-56 flex-1">
           <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
-          <Input className="mt-0 pl-9" type="search" aria-label="Search users" placeholder="Search name, email or role…" value={search}
+          <Input className="mt-0 pl-9" type="search" aria-label="Search users" placeholder="Search name, email, IP, city, device…" value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
         </div>
-        <Select className="mt-0 w-44" aria-label="Filter users by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-          <option value="">All statuses</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
+        <Select className="mt-0 w-36" aria-label="Filter by role" value={role} onChange={(e) => { setRole(e.target.value); setPage(1); }}>
+          <option value="">All roles</option><option value="user">User</option>
+          <option value="admin">Admin</option><option value="super_admin">Super admin</option>
+        </Select>
+        <Select className="mt-0 w-36" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option>
+        </Select>
+        <Select className="mt-0 w-32" aria-label="Filter by plan" value={plan} onChange={(e) => { setPlan(e.target.value); setPage(1); }}>
+          <option value="">All plans</option><option value="free">Free</option><option value="pro">Pro</option>
+        </Select>
+        <Select className="mt-0 w-40" aria-label="Filter by country" value={country} onChange={(e) => { setCountry(e.target.value); setPage(1); }}>
+          <option value="">All countries</option>
+          {countries.map((c) => <option key={c} value={c}>{c}</option>)}
+        </Select>
+        <Select className="mt-0 w-40" aria-label="Sort users" value={sort} onChange={(e) => setSort(e.target.value)}>
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+          <option value="name">Name A–Z</option><option value="email">Email A–Z</option>
+          <option value="last_seen">Last seen</option>
+        </Select>
+        <Select className="mt-0 w-28" aria-label="Rows per page" value={String(pageSize)}
+          onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+          {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
         </Select>
       </div>
-      <Card>
-        {loading && !data ? (
+      {checked.size > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm">
+          <span className="font-medium">{checked.size} selected</span>
+          <Button className="px-2.5 py-1 text-xs" onClick={() => exportCsv(checkedUsers)}>Export selected</Button>
+          <Button className="px-2.5 py-1 text-xs" onClick={() => setNotifyOpen(true)}>Notify selected</Button>
+          <Button variant="danger" className="px-2.5 py-1 text-xs" disabled={bulkDeletable.length === 0}
+            onClick={() => setBulkDeleteOpen(true)}>
+            Delete plain users ({bulkDeletable.length})
+          </Button>
+          <Button variant="ghost" className="px-2.5 py-1 text-xs" onClick={() => setChecked(new Set())}>Clear</Button>
+          <span className="text-xs text-text-secondary">Admin/super-admin accounts can never be deleted.</span>
+        </div>
+      )}
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {loading && !all ? (
           <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
@@ -471,46 +661,42 @@ export function AdminUsers() {
           <>
             <DataTable
               columns={[
+                { key: "check", header: "", render: (u) => (
+                  <input type="checkbox" aria-label={`Select ${u.email}`} checked={checked.has(u.id)}
+                    onClick={(e) => e.stopPropagation()} onChange={() => toggleCheck(u.id)} />
+                ) },
                 { key: "user", header: "User", render: (u) => (
-                  <span>
-                    <span className="font-medium">{u.full_name}</span>
-                    <span className="block text-xs text-text-secondary">{u.email}</span>
-                  </span>
+                  <span><span className="font-medium">{u.full_name}</span>
+                    <span className="block text-xs text-text-secondary">{u.email}</span></span>
                 ) },
                 { key: "role", header: "Role", render: (u) => (
-                  <Select
-                    className="mt-0 w-36 py-1.5"
-                    value={u.role}
+                  <Select className="mt-0 w-28 py-1 text-xs" value={u.role}
                     disabled={u.id === me?.id || me?.role !== "super_admin"}
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => void update(u, { role: e.target.value })}
-                    aria-label={`Role for ${u.email}`}
-                  >
-                    <option value="user">User</option>
-                    <option value="admin">Admin</option>
+                    aria-label={`Role for ${u.email}`}>
+                    <option value="user">User</option><option value="admin">Admin</option>
                     <option value="super_admin">Super admin</option>
                   </Select>
                 ) },
-                { key: "tier", header: "Plan", render: (u) => <Badge tone={u.subscription_tier === "pro" ? "accent" : "neutral"}>{u.subscription_tier === "pro" ? "Pro" : "Free"}</Badge> },
+                { key: "plan", header: "Plan", render: (u) => <Badge tone={u.subscription_tier === "pro" ? "accent" : "neutral"}>{u.subscription_tier === "pro" ? "Pro" : "Free"}</Badge> },
                 { key: "status", header: "Status", render: (u) => <StatusBadge status={u.status} /> },
+                { key: "ip", header: "IP / Location", render: (u) => (
+                  <span className="font-mono text-[11px]">{dash(u.last_login_ip ?? u.last_seen_ip)}
+                    <span className="block font-sans text-xs text-text-secondary">{geoLabel(u)}</span></span>
+                ) },
+                { key: "device", header: "Device", render: (u) => <span className="block max-w-36 text-xs leading-snug">{deviceLabel(u)}</span> },
                 { key: "created", header: "Created", render: (u) => <span className="text-text-secondary">{formatDate(u.created_at)}</span> },
                 { key: "actions", header: "", render: (u) => (
-                  <span className="flex gap-1.5">
-                    <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`View details for ${u.email}`} onClick={() => setSelected(u)}>
-                      Detail
-                    </Button>
-                    {u.id !== me?.id && (
-                      u.status === "active" ? (
-                        <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Suspend ${u.email}`}
-                          onClick={() => void update(u, { status: "suspended" })}>Suspend</Button>
-                      ) : (
-                        <Button variant="outline" className="px-2.5 py-1 text-xs" aria-label={`Reactivate ${u.email}`}
-                          onClick={() => void update(u, { status: "active" })}>Reactivate</Button>
-                      )
-                    )}
-                    {/* Plain user accounts only — admin/super-admin rows
-                        never show Delete (API also rejects with 403). */}
+                  <span className="flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={() => { setSelected(u); setTab("profile"); }}>Detail</Button>
+                    {u.id !== me?.id && (u.status === "active" ? (
+                      <Button variant="danger" className="px-2.5 py-1 text-xs" onClick={() => void update(u, { status: "suspended" })}>Suspend</Button>
+                    ) : (
+                      <Button variant="outline" className="px-2.5 py-1 text-xs" onClick={() => void update(u, { status: "active" })}>Reactivate</Button>
+                    ))}
                     {u.role === "user" && u.id !== me?.id && (
-                      <Button variant="danger" className="px-2.5 py-1 text-xs" aria-label={`Delete user ${u.email}`}
+                      <Button variant="danger" className="px-2.5 py-1 text-xs"
                         onClick={() => { setDeleteTarget(u); setDeleteConfirm(""); }}>
                         <Trash2 size={13} /> Delete
                       </Button>
@@ -518,27 +704,54 @@ export function AdminUsers() {
                   </span>
                 ) },
               ]}
-              rows={data?.items ?? []}
+              rows={pageRows}
               rowKey={(u) => u.id}
+              onRowClick={(u) => { setSelected(u); setTab("profile"); }}
               emptyTitle="No users match"
-              emptyBody="Try a different search."
+              emptyBody="Try a different search or filter."
             />
-            {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} onPage={setPage} />}
+            <div className="shrink-0">
+              <Pagination page={page} pageSize={pageSize} total={filtered.length} onPage={setPage} />
+            </div>
           </>
         )}
       </Card>
 
+      {notifyOpen && (
+        <Modal title={`Notify ${checked.size} user(s)`} onClose={() => setNotifyOpen(false)}>
+          <div className="space-y-3">
+            <Field label="Title"><Input value={notifyTitle} onChange={(e) => setNotifyTitle(e.target.value)} aria-label="Notification title" /></Field>
+            <Field label="Message"><Textarea value={notifyBody} onChange={(e) => setNotifyBody(e.target.value)} aria-label="Notification message" /></Field>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setNotifyOpen(false)}>Cancel</Button>
+              <Button variant="primary" loading={busy} onClick={() => void bulkNotify()}>Send notification</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {bulkDeleteOpen && (
+        <Modal title={`Delete ${bulkDeletable.length} plain user(s)?`} onClose={() => setBulkDeleteOpen(false)}>
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary">Permanently deletes these plain user accounts and all their data. Admin accounts in the selection are skipped and can never be deleted.</p>
+            <ul className="admin-scroll max-h-40 space-y-1 text-sm">
+              {bulkDeletable.map((u) => <li key={u.id} className="font-mono text-xs">{u.email}</li>)}
+            </ul>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setBulkDeleteOpen(false)}>Cancel</Button>
+              <Button variant="danger" loading={busy} onClick={() => void bulkDelete()}><Trash2 size={14} /> Delete {bulkDeletable.length} user(s)</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {deleteTarget && (
         <Modal title="Delete user permanently?" subtitle={`${deleteTarget.full_name} · ${deleteTarget.email}`}
           onClose={() => { if (!deleting) { setDeleteTarget(null); setDeleteConfirm(""); } }}>
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-text-secondary">
-              This permanently deletes <strong className="text-text-primary">{deleteTarget.full_name}</strong> ({deleteTarget.email})
-              and all their data: sessions, wallet and fictional credits, ledger,
-              runs, credit requests, notifications and invoices. This cannot be undone.
-              Admin and super-admin accounts cannot be deleted.
+              Permanently deletes <strong className="text-text-primary">{deleteTarget.full_name}</strong> ({deleteTarget.email})
+              and all their data. Cannot be undone. Admin accounts cannot be deleted.
             </p>
-            <Field label={`Type the user's email to confirm`}>
+            <Field label="Type the user's email to confirm">
               <Input type="email" aria-label="Type the user's email to confirm deletion"
                 placeholder={deleteTarget.email} value={deleteConfirm} autoComplete="off"
                 onChange={(e) => setDeleteConfirm(e.target.value)} />
@@ -555,132 +768,152 @@ export function AdminUsers() {
         </Modal>
       )}
 
-      {selected && (
-        <Drawer title={selected.full_name} subtitle={selected.email} onClose={() => setSelected(null)}>
-          <div className="space-y-5">
+      {selected && sel && (
+        <Drawer title={sel.full_name} subtitle={sel.email} onClose={() => setSelected(null)}>
+          <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
-              <StatusBadge status={selected.status} />
-              <Badge tone="violet">{selected.role.replaceAll("_", " ")}</Badge>
-              <Badge tone={selected.subscription_tier === "pro" ? "accent" : "neutral"}>
-                {selected.subscription_tier === "pro" ? "Pro" : "Free"} plan
-              </Badge>
-              <Badge tone={selected.email_verified ? "accent" : "warning"}>
-                {selected.email_verified ? "Email verified" : "Email not verified"}
-              </Badge>
+              <StatusBadge status={sel.status} />
+              <Badge tone="violet">{sel.role.replaceAll("_", " ")}</Badge>
+              <Badge tone={sel.subscription_tier === "pro" ? "accent" : "neutral"}>{sel.subscription_tier === "pro" ? "Pro" : "Free"} plan</Badge>
+              <Badge tone={sel.email_verified ? "accent" : "warning"}>{sel.email_verified ? "Email verified" : "Email not verified"}</Badge>
             </div>
-            <dl className="space-y-2 text-[13px]">
-              {[
-                ["Name", selected.full_name],
-                ["Email", selected.email],
-                ["Role", selected.role.replaceAll("_", " ")],
-                ["Status", selected.status],
-                ["Plan", selected.subscription_tier === "pro"
-                  ? `Pro${selected.subscription_expires_at ? ` until ${formatDate(selected.subscription_expires_at)}` : ""}`
-                  : "Free"],
-                ["Credits balance (fictional)", userDetail.data ? formatDemoCredits(userDetail.data.demo_credit_balance) : "…"],
-                ["User ID", selected.id],
-                ["Auth provider", selected.auth_provider],
-                ["Email verified", selected.email_verified ? "Yes" : "No"],
-                ["Created", formatDate(selected.created_at)],
-                ["Last login", selected.last_login_at ? formatDate(selected.last_login_at) : "—"],
-                ["Last activity", userDetail.data?.last_activity_at ? formatDate(userDetail.data.last_activity_at) : "—"],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-4 border-b border-border pb-2">
-                  <dt className="text-text-secondary">{k}</dt>
-                  <dd className="font-mono text-right text-[12px] break-all">{v}</dd>
-                </div>
+            <div className="flex flex-wrap gap-1" role="tablist" aria-label="User detail sections">
+              {tabs.map((t) => (
+                <button key={t} type="button" role="tab" aria-selected={tab === t}
+                  onClick={() => setTab(t)}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium capitalize ${tab === t ? "bg-accent text-white" : "bg-surface-elevated text-text-secondary"}`}>
+                  {t === "ip" ? "IP & Geo" : t}
+                </button>
               ))}
-            </dl>
-
-            <div>
-              <h4 className="mb-2 text-sm font-semibold">Activity summary</h4>
-              {userDetail.error ? (
-                <p className="text-[13px] text-text-secondary">{userDetail.error}</p>
-              ) : (
-                <div className="grid grid-cols-2 gap-2 text-[13px]">
-                  {([
-                    ["Runs / transactions", userDetail.data?.counts.runs],
-                    ["Ledger entries", userDetail.data?.counts.ledger_entries],
-                    ["Credit requests", userDetail.data?.counts.credit_requests],
-                    ["Pending credit requests", userDetail.data?.counts.pending_credit_requests],
-                    ["Payment invoices", userDetail.data?.counts.invoices],
-                    ["Paid invoices", userDetail.data?.counts.paid_invoices],
-                    ["Notifications", userDetail.data?.counts.notifications],
-                    ["Unread notifications", userDetail.data?.counts.unread_notifications],
-                    ["Testnet records", userDetail.data?.counts.testnet_records],
-                    ["Active sessions", userDetail.data?.counts.active_sessions],
-                  ] as Array<[string, number | undefined]>).map(([label, value]) => (
-                    <div key={label} className="rounded-lg border border-border px-3 py-2">
-                      <span className="block text-text-secondary">{label}</span>
-                      <span className="font-mono font-semibold">{value ?? "…"}</span>
-                    </div>
-                  ))}
+            </div>
+            {userDetail.error && <p className="text-[13px] text-text-secondary">{userDetail.error}</p>}
+            {tab === "profile" && kv([
+              ["Name", sel.full_name], ["Email", sel.email], ["User ID", sel.id],
+              ["Role", sel.role.replaceAll("_", " ")], ["Status", sel.status],
+              ["Plan", sel.subscription_tier === "pro" ? `Pro${sel.subscription_expires_at ? ` until ${formatDate(sel.subscription_expires_at)}` : ""}` : "Free"],
+              ["Auth provider", sel.auth_provider], ["Email verified", sel.email_verified ? "Yes" : "No"],
+              ["Created", formatDate(sel.created_at)],
+              ["Last login", sel.last_login_at ? formatDate(sel.last_login_at) : "—"],
+              ["Last seen", sel.last_seen_at ? formatDate(sel.last_seen_at) : "—"],
+              ["Last activity", d?.last_activity_at ? formatDate(d.last_activity_at) : "—"],
+            ])}
+            {tab === "credits" && (
+              <div className="space-y-4">
+                {kv([["Credits balance (fictional)", d ? formatDemoCredits(d.demo_credit_balance) : "…"],
+                  ["Ledger entries", d?.counts.ledger_entries], ["Credit requests", d?.counts.credit_requests],
+                  ["Pending requests", d?.counts.pending_credit_requests]])}
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <h4 className="text-sm font-semibold">Adjust credits</h4>
+                  <p className="mt-0.5 text-[12px] text-text-secondary">Fictional credits only, reason required, ledger + audit written.</p>
+                  <div className="mt-3 space-y-3">
+                    <Field label="Signed amount (e.g. 500 or -200)">
+                      <Input type="number" aria-label="Signed credit adjustment amount" value={adjustAmount} onChange={(e) => setAdjustAmount(e.target.value)} />
+                    </Field>
+                    <Field label="Reason (audit log)">
+                      <Input type="text" aria-label="Credit adjustment reason" placeholder="Why?" value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} />
+                    </Field>
+                    <Button variant="primary" className="w-full" loading={busy} disabled={me?.role !== "super_admin"} onClick={() => void adjust()}>Apply adjustment</Button>
+                    {me?.role !== "super_admin" && <p className="text-[12px] text-text-secondary">Requires super_admin (API enforced).</p>}
+                  </div>
                 </div>
-              )}
-              <p className="mt-2 text-[12px] text-text-secondary">
-                Passwords are stored hashed and can never be shown.
-              </p>
-            </div>
-
-            <div className="rounded-lg border border-border bg-background p-4">
-              <h4 className="text-sm font-semibold">Adjust credits</h4>
-              <p className="mt-0.5 text-[12px] text-text-secondary">
-                Fictional credits only. Every adjustment needs a reason and is
-                written to the immutable ledger + audit log.
-              </p>
-              <div className="mt-3 space-y-3">
-                <Field label="Signed amount (e.g. 500 or -200)">
-                  <Input type="number" aria-label="Signed credit adjustment amount" value={adjustAmount}
-                    onChange={(e) => setAdjustAmount(e.target.value)} />
-                </Field>
-                <Field label="Reason (audit log)">
-                  <Input type="text" aria-label="Credit adjustment reason" placeholder="Why is this adjustment being made?" value={adjustReason}
-                    onChange={(e) => setAdjustReason(e.target.value)} />
-                </Field>
-                <Button variant="primary" className="w-full" loading={busy}
-                  disabled={me?.role !== "super_admin"}
-                  title={me?.role !== "super_admin" ? "Requires super_admin role" : undefined}
-                  onClick={() => void adjust()}>
-                  Apply adjustment
-                </Button>
-                {me?.role !== "super_admin" && (
-                  <p className="text-[12px] text-text-secondary">Credit adjustments require the super_admin role (enforced by the API).</p>
-                )}
+                <ActivityList title="Credits / ledger (latest 20)" rows={(d?.recent.ledger ?? []).map((e) => ({
+                  id: e.id,
+                  main: `${e.amount > 0 ? "+" : ""}${formatDemoCredits(e.amount)} credits · balance ${formatDemoCredits(e.balance_after)}`,
+                  sub: `${e.entry_type.replaceAll("_", " ")} · ${e.reason} · ${formatDate(e.created_at)}`,
+                }))} />
               </div>
-            </div>
-
-            <ActivityList title="Transfers / transactions (latest 20)" rows={(userDetail.data?.recent.runs ?? []).map((r) => ({
-              id: r.id,
-              main: `${r.reference} · ${r.product_name} · ${formatSimulatedUsdt(r.simulated_usdt_amount)} USDT (fictional)`,
-              sub: `${r.network.toUpperCase()} · ${r.status} · ${formatDemoCredits(r.demo_credits_spent)} credits spent · ${formatDate(r.created_at)}`,
-            }))} />
-            <ActivityList title="Credits / deposits history (latest 20)" rows={(userDetail.data?.recent.ledger ?? []).map((e) => ({
-              id: e.id,
-              main: `${e.amount > 0 ? "+" : ""}${formatDemoCredits(e.amount)} credits · balance ${formatDemoCredits(e.balance_after)}`,
-              sub: `${e.entry_type.replaceAll("_", " ")} · ${e.reason} · ${formatDate(e.created_at)}`,
-            }))} />
-            <ActivityList title="Payments / invoices (latest 20)" rows={(userDetail.data?.recent.invoices ?? []).map((i) => ({
-              id: i.id,
-              main: `${i.reference} · ${i.plan_name} · ${i.amount} ${i.currency}`,
-              sub: `${i.network.toUpperCase()} · ${i.status.replaceAll("_", " ")} · ${formatDate(i.created_at)}${i.paid_at ? ` · paid ${formatDate(i.paid_at)}` : ""}`,
-            }))} />
-            <ActivityList title="Credit requests (latest 20)" rows={(userDetail.data?.recent.credit_requests ?? []).map((r) => ({
-              id: r.id,
-              main: `${formatDemoCredits(r.amount)} credits · ${r.status}`,
-              sub: `${r.reason}${r.review_note ? ` · review: ${r.review_note}` : ""} · ${formatDate(r.created_at)}`,
-            }))} />
-            <ActivityList title="Notifications (latest 20)" rows={(userDetail.data?.recent.notifications ?? []).map((n) => ({
-              id: n.id,
-              main: `${n.title}${n.read ? "" : " (unread)"}`,
-              sub: `${n.body} · ${formatDate(n.created_at)}`,
-            }))} />
-            <ActivityList title="Testnet records (latest 20)" rows={(userDetail.data?.recent.testnet_records ?? []).map((r) => ({
-              id: r.id,
-              main: `${r.network.toUpperCase()} · ${r.status.replaceAll("_", " ")}`,
-              sub: `${r.note} · ${formatDate(r.created_at)}`,
-            }))} />
+            )}
+            {tab === "ip" && (
+              <div className="space-y-4">
+                {kv([
+                  ["Registration IP", sel.registration_ip], ["Last login IP", sel.last_login_ip],
+                  ["Last seen IP", sel.last_seen_ip],
+                  ["Last seen at", sel.last_seen_at ? formatDate(sel.last_seen_at) : "—"],
+                  ["Country (approx.)", sel.geo_country], ["State / region (approx.)", sel.geo_region],
+                  ["City (approx.)", sel.geo_city], ["Geo from IP", sel.geo_ip],
+                ])}
+                <p className="text-[12px] text-text-secondary">Location is approximate from IP lookup — never precise GPS. Unknown shows —.</p>
+                <ActivityList title="IP / login history" rows={(d?.device_history ?? []).map((h) => ({
+                  id: h.id, main: `${h.event} · ${dash(h.ip)}`,
+                  sub: `${h.device?.device_name ?? ""} ${formatDate(h.created_at)}`,
+                }))} />
+              </div>
+            )}
+            {tab === "device" && (
+              <div className="space-y-4">
+                {kv([
+                  ["Device name", sel.last_device?.device_name],
+                  ["OS", sel.last_device?.os], ["OS version", sel.last_device?.os_version],
+                  ["App version", sel.last_device?.app_version], ["CPU", sel.last_device?.cpu],
+                  ["Architecture", sel.last_device?.arch],
+                  ["RAM", sel.last_device?.ram_mb ? `${Math.round(sel.last_device.ram_mb / 1024)} GB` : "—"],
+                  ["Screen", sel.last_device?.screen], ["Timezone", sel.last_device?.timezone],
+                  ["Language", sel.last_device?.language],
+                  ["Device seen at", sel.last_device_at ? formatDate(sel.last_device_at) : "—"],
+                ])}
+                <ActivityList title="Device history" rows={(d?.device_history ?? []).map((h) => ({
+                  id: h.id,
+                  main: `${h.event} · ${h.device?.device_name ?? "unknown device"} · ${h.device?.os ?? ""} ${h.device?.os_version ?? ""}`,
+                  sub: `app ${h.device?.app_version ?? "—"} · ${dash(h.ip)} · ${formatDate(h.created_at)}`,
+                }))} />
+              </div>
+            )}
+            {tab === "sessions" && (
+              <ActivityList title={`Sessions (active: ${d?.counts.active_sessions ?? "…"})`} rows={(d?.sessions ?? []).map((x) => ({
+                id: x.id, main: `${x.client_type} · ${x.revoked_at ? "revoked" : "active/expired check by expiry"}`,
+                sub: `created ${formatDate(x.created_at)} · last used ${formatDate(x.last_used_at)} · expires ${formatDate(x.expires_at)}`,
+              }))} />
+            )}
+            {tab === "activity" && (
+              <div className="grid grid-cols-2 gap-2 text-[13px]">
+                {([
+                  ["Runs / transactions", d?.counts.runs], ["Ledger entries", d?.counts.ledger_entries],
+                  ["Credit requests", d?.counts.credit_requests], ["Pending requests", d?.counts.pending_credit_requests],
+                  ["Invoices", d?.counts.invoices], ["Paid invoices", d?.counts.paid_invoices],
+                  ["Notifications", d?.counts.notifications], ["Unread", d?.counts.unread_notifications],
+                  ["Testnet records", d?.counts.testnet_records], ["Active sessions", d?.counts.active_sessions],
+                ] as Array<[string, number | undefined]>).map(([label, value]) => (
+                  <div key={label} className="rounded-lg border border-border px-3 py-2">
+                    <span className="block text-text-secondary">{label}</span>
+                    <span className="font-mono font-semibold">{value ?? "…"}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {tab === "transfers" && (
+              <div className="space-y-4">
+                <ActivityList title="Transfers / transactions (latest 20)" rows={(d?.recent.runs ?? []).map((r) => ({
+                  id: r.id,
+                  main: `${r.reference} · ${r.product_name} · ${formatSimulatedUsdt(r.simulated_usdt_amount)} USDT (fictional)`,
+                  sub: `${r.network.toUpperCase()} · ${r.status} · ${formatDemoCredits(r.demo_credits_spent)} credits · ${formatDate(r.created_at)}`,
+                }))} />
+                <ActivityList title="Testnet records (latest 20)" rows={(d?.recent.testnet_records ?? []).map((r) => ({
+                  id: r.id, main: `${r.network.toUpperCase()} · ${r.status.replaceAll("_", " ")}`,
+                  sub: `${r.note} · ${formatDate(r.created_at)}`,
+                }))} />
+              </div>
+            )}
+            {tab === "payments" && (
+              <ActivityList title="Payments / invoices (latest 20)" rows={(d?.recent.invoices ?? []).map((i) => ({
+                id: i.id, main: `${i.reference} · ${i.plan_name} · ${i.amount} ${i.currency}`,
+                sub: `${i.network.toUpperCase()} · ${i.status.replaceAll("_", " ")} · ${formatDate(i.created_at)}${i.paid_at ? ` · paid ${formatDate(i.paid_at)}` : ""}`,
+              }))} />
+            )}
+            {tab === "requests" && (
+              <ActivityList title="Credit requests (latest 20)" rows={(d?.recent.credit_requests ?? []).map((r) => ({
+                id: r.id, main: `${formatDemoCredits(r.amount)} credits · ${r.status}`,
+                sub: `${r.reason}${r.tx_hash ? ` · tx ${r.tx_hash.slice(0, 12)}…` : ""}${r.review_note ? ` · review: ${r.review_note}` : ""} · ${formatDate(r.created_at)}`,
+              }))} />
+            )}
+            {tab === "notifications" && (
+              <ActivityList title="Notifications (latest 20)" rows={(d?.recent.notifications ?? []).map((n) => ({
+                id: n.id, main: `${n.title}${n.read ? "" : " (unread)"}`,
+                sub: `${n.body} · ${formatDate(n.created_at)}`,
+              }))} />
+            )}
             <p className="text-[12px] text-text-secondary">
-              Support/docs activity is not stored, so none is shown. Lists show the latest 20; totals are in Activity summary.
+              Everything stored is shown except password/hash/token/secrets — those can never be displayed.
+              Support/docs activity is not stored, so none is shown.
             </p>
           </div>
         </Drawer>
@@ -688,6 +921,7 @@ export function AdminUsers() {
     </div>
   );
 }
+
 
 /* ---------------- Credits ---------------- */
 
@@ -747,15 +981,30 @@ export function AdminCredits() {
   const { api, refreshTick, refresh } = useAdmin();
   const toast = useToast();
   const [status, setStatus] = useState("pending");
+  const [search, setSearch] = useState("");
+  const [network, setNetwork] = useState("");
+  const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<CreditRequest | null>(null);
   const [confirmApprove, setConfirmApprove] = useState<CreditRequest | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const { data, error, loading, reload } = useAsync(
-    () => api.adminCreditRequests({ status: status || undefined, page, page_size: 15 }),
-    [status, page, refreshTick],
+  const { data: allReq, error, loading, reload } = useAsync(
+    () => fetchAll((p) => api.adminCreditRequests({ page: p, page_size: 100 })),
+    [refreshTick],
   );
+  const filteredReq = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const rows = (allReq ?? []).filter((r) =>
+      (!status || r.status === status) &&
+      (!network || (r.payment_network ?? "").toUpperCase() === network) &&
+      (!q || [r.user_name, r.user_email, r.requester_name, r.requester_email, r.tx_hash, r.status, r.reason]
+        .filter(Boolean).join(" ").toLowerCase().includes(q)));
+    return rows.sort((a, b) => sort === "amount" ? b.amount - a.amount
+      : sort === "oldest" ? a.created_at.localeCompare(b.created_at)
+      : b.created_at.localeCompare(a.created_at));
+  }, [allReq, status, network, search, sort]);
+  const data = { items: filteredReq.slice((page - 1) * 25, page * 25), total: filteredReq.length, page, page_size: 25 };
 
   async function review(request: CreditRequest, approve: boolean) {
     const note = (notes[request.id] ?? "").trim();
@@ -791,19 +1040,37 @@ export function AdminCredits() {
   const detailExplorer = detail ? explorerTxUrl(detail.payment_network, detail.tx_hash) : null;
 
   return (
-    <div className="space-y-5">
+    <div className="flex h-full min-h-0 flex-col gap-3">
       <PageTitle title="Credit requests" sub="Credit purchases at 1 USDT = 1 credit. Approval writes an immutable ledger entry and grants the credits." />
       <p className="rounded-md border border-warning/50 bg-surface px-4 py-3 text-sm font-medium text-warning">
         {PAYMENT_WARNING}
       </p>
-      <Select className="mt-0 w-48" aria-label="Filter credit requests by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-        <option value="">All statuses</option>
-        <option value="pending">Pending</option>
-        <option value="approved">Approved</option>
-        <option value="rejected">Rejected</option>
-      </Select>
-      <Card>
-        {loading && !data ? (
+      <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="relative min-w-56 flex-1">
+          <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
+          <Input className="mt-0 pl-9" type="search" aria-label="Search credit requests" placeholder="Search user, email, tx hash…" value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        </div>
+        <Select className="mt-0 w-44" aria-label="Filter credit requests by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">All statuses</option><option value="pending">Pending</option>
+          <option value="approved">Approved</option><option value="rejected">Rejected</option>
+        </Select>
+        <Select className="mt-0 w-36" aria-label="Filter by network" value={network} onChange={(e) => { setNetwork(e.target.value); setPage(1); }}>
+          <option value="">All networks</option><option value="TRC20">TRC20</option>
+          <option value="ERC20">ERC20</option><option value="BEP20">BEP20</option>
+        </Select>
+        <Select className="mt-0 w-40" aria-label="Sort credit requests" value={sort} onChange={(e) => setSort(e.target.value)}>
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+          <option value="amount">Amount high–low</option>
+        </Select>
+        <Button onClick={() => downloadCsv("tetherlab-credit-requests.csv", filteredReq.map((r) => ({
+          id: r.id, user: r.user_name ?? r.requester_name ?? "", email: r.user_email ?? r.requester_email ?? "",
+          credits: r.amount, usdt: r.usdt_amount ?? "", network: r.payment_network ?? "",
+          tx_hash: r.tx_hash ?? "", status: r.status, created_at: r.created_at,
+        })))}><Download size={14} /> Export CSV ({filteredReq.length})</Button>
+      </div>
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {loading && !allReq ? (
           <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
@@ -1052,7 +1319,7 @@ export function AdminPayments() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="admin-scroll h-full space-y-5 pr-1">
       <PageTitle
         title="Payment management"
         sub="Manual review can only reject or mark refunded. Access is granted solely by independently verified payment webhooks — there is no approve button, by design."
@@ -1145,7 +1412,7 @@ export function AdminContent() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="admin-scroll h-full space-y-5 pr-1">
       <PageTitle title="Content management" sub="Announcements appear in the desktop app and notification centers without a rebuild." />
       <div className="grid gap-5 xl:grid-cols-5">
         <Card className="xl:col-span-2">
@@ -1305,11 +1572,11 @@ export function AdminSystem() {
   ];
 
   return (
-    <div className="space-y-5">
-      <PageTitle title="System configuration" sub="Remote control of the desktop application — no new release required." />
+    <div className="admin-scroll h-full space-y-5 pr-1">
+      <PageTitle title="System configuration" sub="Organized: Application · Credit purchase wallet · Feature flags · Networks · Plans. Remote control — no new release required." />
       {!isSuperAdmin && <SuperAdminNote />}
       <div className="grid gap-5 xl:grid-cols-2">
-        <div className="space-y-5">
+        <div className="admin-scroll h-full space-y-5 pr-1">
         <Card>
           <CardHeader title="Application" subtitle={`Version ${current.version} · updated ${formatDate(current.updated_at)}`} />
           <div className="space-y-4 px-5 py-4">
@@ -1382,7 +1649,7 @@ export function AdminSystem() {
           </Card>
         </div>
 
-        <div className="space-y-5">
+        <div className="admin-scroll h-full space-y-5 pr-1">
           <Card>
             <CardHeader title="Feature flags" subtitle="Enforced server-side on every request" />
             <div className="divide-y divide-border">
@@ -1509,21 +1776,46 @@ function PlanEditor({ planId }: { planId: string }) {
 export function AdminAudit() {
   const { api, refreshTick } = useAdmin();
   const [search, setSearch] = useState("");
+  const [actionFilter, setActionFilter] = useState("");
+  const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
-  const { data, error, loading, reload } = useAsync(
-    () => api.adminAuditLogs({ search, page, page_size: 20 }),
-    [search, page, refreshTick],
+  const { data: allAudit, error, loading, reload } = useAsync(
+    () => fetchAll((p) => api.adminAuditLogs({ page: p, page_size: 100 })),
+    [refreshTick],
   );
+  const actions = useMemo(() => [...new Set((allAudit ?? []).map((e) => e.action.split(".")[0]))].sort(), [allAudit]);
+  const filteredAudit = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const rows = (allAudit ?? []).filter((e) =>
+      (!actionFilter || e.action.startsWith(actionFilter)) &&
+      (!q || [e.action, e.actor_email, e.detail, e.target_type].filter(Boolean).join(" ").toLowerCase().includes(q)));
+    return rows.sort((a, b) => sort === "oldest"
+      ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at));
+  }, [allAudit, search, actionFilter, sort]);
+  const data = { items: filteredAudit.slice((page - 1) * 25, page * 25), total: filteredAudit.length, page, page_size: 25 };
   return (
-    <div className="space-y-5">
-      <PageTitle title="Audit log" sub="Immutable record of privileged operations, newest first." />
-      <div className="relative max-w-md">
-        <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
-        <Input className="mt-0 pl-9" type="search" aria-label="Search audit log" placeholder="Search action, actor or detail…" value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <PageTitle title="Audit log" sub="Immutable record of privileged operations. Only the list scrolls." />
+      <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="relative min-w-56 flex-1">
+          <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-text-secondary" />
+          <Input className="mt-0 pl-9" type="search" aria-label="Search audit log" placeholder="Search action, actor or detail…" value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        </div>
+        <Select className="mt-0 w-40" aria-label="Filter by action group" value={actionFilter} onChange={(e) => { setActionFilter(e.target.value); setPage(1); }}>
+          <option value="">All actions</option>
+          {actions.map((a) => <option key={a} value={a}>{a}.*</option>)}
+        </Select>
+        <Select className="mt-0 w-40" aria-label="Sort audit log" value={sort} onChange={(e) => setSort(e.target.value)}>
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+        </Select>
+        <Button onClick={() => downloadCsv("tetherlab-audit.csv", filteredAudit.map((e) => ({
+          action: e.action, actor: e.actor_email ?? "system", target_type: e.target_type,
+          target_id: e.target_id ?? "", detail: e.detail, created_at: e.created_at,
+        })))}><Download size={14} /> Export CSV ({filteredAudit.length})</Button>
       </div>
-      <Card>
-        {loading && !data ? (
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {loading && !allAudit ? (
           <div className="space-y-2 px-5 py-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-11" />)}</div>
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />

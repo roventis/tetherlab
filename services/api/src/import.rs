@@ -88,6 +88,7 @@ pub fn validate_source(bytes: &[u8]) -> (Option<Db>, ImportReport) {
         "sessions",
         "password_resets",
         "payment_events",
+        "device_history",
     ];
     if let Some(object) = value.as_object() {
         for key in object.keys() {
@@ -399,6 +400,16 @@ mod tests {
             is_demonstration_account: false,
             created_at: now(),
             last_login_at: None,
+            registration_ip: None,
+            last_login_ip: None,
+            last_seen_ip: None,
+            last_seen_at: None,
+            last_device: None,
+            last_device_at: None,
+            geo_country: None,
+            geo_region: None,
+            geo_city: None,
+            geo_ip: None,
         });
         db.apply_credit_delta("u-import", 250, "grant", "synthetic", None, None)
             .unwrap();

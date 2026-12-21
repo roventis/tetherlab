@@ -67,7 +67,8 @@ function h_register(): void {
     $issues = tl_password_issues($password);
     if ($issues) throw errBad('password needs ' . implode(', ', $issues));
     $hash = tl_hash_password($password);
-    [$user, $issued] = tl_tx(function (PDO $pdo) use ($email, $fullName, $hash, $clientType) {
+    $device = tl_sanitize_device($body['device'] ?? null);
+    [$user, $issued] = tl_tx(function (PDO $pdo) use ($email, $fullName, $hash, $clientType, $ip, $device) {
         $settings = tl_settings($pdo);
         if (empty($settings['feature_flags']['registrations_open'])) {
             throw errForbidden('registrations are currently closed by the administrator');
@@ -88,6 +89,7 @@ function h_register(): void {
             [$user['id'], $email, $fullName, 'user', 'active', 0, 'local', $hash, 0, 'free', null, $now, $now]);
         // New accounts start empty: 0 credits, no notifications.
         qExec($pdo, 'INSERT INTO wallets (user_id, demo_credit_balance, updated_at) VALUES (?, 0, ?)', [$user['id'], $now]);
+        tl_record_device($pdo, $user['id'], 'register', tl_valid_ip($ip), $device);
         tl_audit($pdo, $user, 'auth.register', 'user', $user['id'], 'local registration');
         return [$user, tl_create_session($pdo, $user, $clientType)];
     });
@@ -119,13 +121,15 @@ function h_login(): void {
     if (!$verified) throw errUnauth('invalid email or password');
     if ($candidate['status'] === 'suspended') throw errForbidden('account suspended; contact support');
     $expectedHash = $candidate['password_hash'];
-    [$user, $issued] = tl_tx(function (PDO $pdo) use ($candidate, $expectedHash, $clientType) {
+    $device = tl_sanitize_device($body['device'] ?? null);
+    [$user, $issued] = tl_tx(function (PDO $pdo) use ($candidate, $expectedHash, $clientType, $ip, $device) {
         $record = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$candidate['id']]);
         if ($record === null || $record['password_hash'] !== $expectedHash || $record['status'] === 'suspended') {
             throw errUnauth('invalid email or password');
         }
         qExec($pdo, 'UPDATE users SET last_login_at = ? WHERE id = ?', [tl_now(), $record['id']]);
         $record['last_login_at'] = tl_now();
+        tl_record_device($pdo, $record['id'], 'login', tl_valid_ip($ip), $device);
         tl_audit($pdo, $record, 'auth.login', 'user', $record['id'], 'local login');
         return [$record, tl_create_session($pdo, $record, $clientType)];
     });

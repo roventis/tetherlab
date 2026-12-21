@@ -9,7 +9,10 @@ CREATE TABLE IF NOT EXISTS users (
             role VARCHAR(20) NOT NULL, status VARCHAR(20) NOT NULL, email_verified BIGINT NOT NULL DEFAULT 0,
             auth_provider VARCHAR(20) NOT NULL DEFAULT 'local', password_hash VARCHAR(255) NULL,
             auth_version BIGINT NOT NULL DEFAULT 0, subscription_tier VARCHAR(10) NOT NULL DEFAULT 'free',
-            subscription_expires_at BIGINT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL
+            subscription_expires_at BIGINT NULL, created_at BIGINT NOT NULL, last_login_at BIGINT NULL,
+            registration_ip VARCHAR(45) NULL, last_login_ip VARCHAR(45) NULL, last_seen_ip VARCHAR(45) NULL,
+            last_seen_at BIGINT NULL, last_device_json TEXT NULL, last_device_at BIGINT NULL,
+            geo_country VARCHAR(80) NULL, geo_region VARCHAR(80) NULL, geo_city VARCHAR(80) NULL, geo_ip VARCHAR(45) NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -154,3 +157,12 @@ CREATE INDEX idx_invoices_user ON invoices (user_id, created_at);
 
 CREATE INDEX idx_audit_created ON audit_logs (created_at);
 
+
+CREATE TABLE IF NOT EXISTS device_history (
+  id VARCHAR(36) NOT NULL PRIMARY KEY, user_id VARCHAR(36) NOT NULL, event VARCHAR(20) NOT NULL,
+  ip VARCHAR(45) NULL, device_json TEXT NULL, created_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS ip_geo_cache (
+  ip VARCHAR(45) NOT NULL PRIMARY KEY, country VARCHAR(80) NULL, region VARCHAR(80) NULL,
+  city VARCHAR(80) NULL, created_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
