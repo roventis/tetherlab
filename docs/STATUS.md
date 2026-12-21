@@ -1,0 +1,169 @@
+# TETHERLAB — Status
+
+Updated: 2026-12-21 — **v0.1.21 website built (demo data removed), PARTIAL / not production-ready. Deploy v0.1.21 zips pending owner system browser.**
+> v0.1.21 (2026-12-21): ALL demo data removed from website — no seeded products/plans (PHP+Rust start empty, admin creates real ones; networks/settings config only), no demo users/announcements (never existed), landing staged overview/drawer screenshots removed (login screens only, no staged accounts/balances), mock admin screenshots removed from docs/README, Firestore seed script deleted. Live DB untouched: existing live products/plan/users remain until owner deletes in admin. Tests: PHP 294/294, Rust API 80/80, admin typecheck+build PASS.
+> v0.1.20 (2026-12-21): Networks removed from software panel + Ctrl+K (route internal). Subscription: software panel/page (current plan, server plans, buy/upgrade with credits, expiry, history), admin Subscriptions (create/edit/delete/disable plans, user subs search/filter/internal scroll/export, assign/extend/cancel), PHP+Rust parity, atomic credit deduction, expiry, audit, no fake payment. USDT page compact professional redesign (balance card, network chips, compact packages, recent activity), white+dark screenshots. Overview unchanged (Recent + Network breakdown kept). Header message icon near dark toggle + unread badge + chat panel with admin/support (history, 15s polling); admin Messages inbox (threads internal scroll, reply, unread, search, user IP/device/geo). Admin permanent dark only, no toggle (correction: admin was light-only before, earlier dark/white implication wrong). Delete user: simple Delete/Cancel confirm only, no type-email; bulk same; plain only. Tests: PHP 291/291, Rust API 80, admin typecheck+build, native first-click PASS. Deploy static+api v0.1.20 zips, never config/lock.
+> v0.1.19 (2026-12-21): advanced admin panel — stable fixed page, internal-scroll lists everywhere (users/credits/audit), dashboard stats/charts, Ctrl+K global search, notifications center, CSV exports, bulk select (export/notify/delete plain only), filters/sort/pagination, user detail A-to-Z tabs (profile/credits/IP & geo/device/sessions/activity/transfers/payments/requests/notifications; never password/hash/token). IP recording (registration/last login/last seen, proxy headers trusted only when configured), approximate country/state/city via cached free IP geo, device info from software (no serials/MAC) + history, PHP+Rust parity. Software: narrower side panel opens UNDER header (header always visible), all 9 options + Sign out visible no scroll at 1024x640, device info sent on register/login. Deploy: tetherlab-static-v0.1.19.zip to /htdocs, tetherlab-api-v0.1.19.zip (top-level files) to /htdocs/api, never touch config.php/install.lock, move zips to /DELETE_FILES. Payment wallet still not set — admin must set it in Settings.
+> v0.1.18 (2026-12-21): drawer 9 options with vector icons (Documentation + Crypto Payments removed from panel), keyboard-only focus ring (no click mark), simple Wallet/Transactions/Deposit History/Notifications pages, repeated footer block removed, small Request-credits popup. Credit purchase flow: 1 USDT = 1 credit, admin-set payment wallet+network in Settings (empty = unavailable), required tx hash + payment screenshot (private, admin-only, duplicate hash blocked), admin manual Approve/Reject/keep Pending with fake-screenshot warning; credits only after approval. Website+admin+API LIVE verified 2026-12-21 02:30 PST https://tetherlab.gt.tc — admin Connected, System ok, 6 users, /api/health database_ready:true, config.php/install.lock intact, update zips in /DELETE_FILES for owner manual deletion. Payment wallet not set yet — admin must set it in admin Settings before credit purchases work.
+> v0.1.17 (2026-12-21): software 3D/motion same-to-same as website landing (mouse tilt/parallax login, orbs+spotlight, coin flip, card hover lift/tilt/spotlight, button scale, staggered entrance, page transition, drawer slide; interaction/entrance only, idle zero, first-click preserved). Word "F" replaces the former E-word everywhere (website, admin, software, docs; grep zero).
+> F v0.1.17 website+API LIVE verified 2026-12-21 00:22 PST
+> https://tetherlab.gt.tc — title "F USDT", no former E-word, direct
+> download (latest exe asset, no GitHub page), copy protection on,
+> `/admin/` Connected to API, `/api/health` ok; update zips in
+> `/DELETE_FILES` for owner manual deletion.
+Repo cleanup 2026-12-20: removed 18 unwanted files (obsolete
+`prototypes/native-renderer/` 16 files, superseded
+`docs/screenshots/website-landing-v0.1.16.png`, unreferenced
+`apps/landing/assets/software-overview-light-v0.1.12.png`); .gitignore
+now blocks `*.zip`, `*.exe`, `DELETE_FILES/`, `prototypes/`, `*.tmp`.
+No dist/node_modules/target/zips were tracked. Kept ambiguous:
+`apps/desktop/` legacy Tauri (workspace + tests), `firebase/` inactive
+boundary (referenced), phase/security docs (referenced).
+Landing redesign v2 2026-12-20: premium 3D/motion landing
+(impeccable-led design skills; mouse-tilt hero screenshot, spinning CSS-3D
+coin, canvas network nodes, mouse spotlight, magnetic buttons, 3D card
+tilt, marquee, bento, dark/white, reduced-motion + touch fallback,
+external JS/CSS for live CSP). Screenshots verified desktop light/dark +
+mobile 375. LIVE verified 2026-12-20 23:42 PST https://tetherlab.gt.tc
+(23 files extracted via owner's system browser, landing.css/js load,
+admin Connected steady, health database_ready:true, api/ untouched).
+Admin update 2026-12-20 (LIVE deployed + verified 2026-12-20 23:29 PST
+via owner's system browser: api zip extracted 12 files, static
+landing+admin zip extracted 15 files, config.php + install.lock intact,
+installer never re-run, no admin sign-in/user deletion during deploy): delete plain `user` accounts only (admin/super-admin/
+self rejected 403, type-email confirmation, cascade + audit), full user
+detail/activity A-to-Z (no password/hash/token ever returned), API status
+flap fix (PHP /events ends immediately → SSE hysteresis: offline only after
+3 consecutive failures, 30s poll cadence for short streams, keep
+last-known connected). PHP tests 158/158, npm tests + typecheck PASS,
+Rust API 66 tests PASS. Live: 6 registered users reported by owner; target
+only the single super-admin remaining — NO live deletion done; parent
+confirms the 5 non-super-admin accounts before any live deletion.
+Live verified 2026-12-20: https://tetherlab.gt.tc root = public landing
+(features/download, no admin link, no user login/register), `/admin/` =
+admin sign-in with Connected to API steady (flap fix live),
+`/api/health` database_ready:true. Cleanup done 2026-12-20 23:48 PST:
+27 unwanted files moved to `/DELETE_FILES` at the InfinityFree account
+root, outside htdocs, for owner manual deletion (5 old zips, 16 old root
+assets, 6 old admin assets); site/admin/health verified after the move.
+Admin screenshot gap: no admin-panel screenshot in repo (capturing one
+needs admin credentials; landing + software screenshots are current).
+Landing copy protection + direct-download exe links LIVE verified
+2026-12-20 23:55 PST https://tetherlab.gt.tc (user-select/drag off,
+contextmenu/copy/cut/dragstart/selectstart prevented; all 3 download
+links exact direct exe asset releases/latest/download/
+tetherlab-native-windows-x86_64.exe; /admin/ Connected to API,
+/api/health ok; update zip moved to `/DELETE_FILES` for owner manual
+deletion).
+backend PHP/MySQL at `/api` linked to both admin panel and native software.
+Users register/sign in only in the software. Native: fixed 1024×640,
+rounded borderless frame, clean header (one menu button, logo, theme toggle, minimize/close only), first-click fix (FocusScope focus-on-click off; regression test tests/first_click.rs), navigation drawer all 11 options visible/scrollable at 640px, dark/white theme toggle (default white), login
+form only on open with register link, GitHub-release auto-update, unsigned
+exe. Windows launch + live connection owner-verified; WebView2-absent launch
+unproven. Firebase + real payments inactive. USDT/credits fictional,
+nonredeemable, F; not affiliated with Tether.
+
+History below is the phase log (older entries may be superseded by above).
+
+---
+
+Updated: 2026-12-15 (Phase 5B Slint native desktop migration; awaiting user acceptance)
+Mode: LOCAL DEVELOPMENT ONLY. No deployment, no Firebase project, no payment
+processor account, no spend (strict ₹0). F: all
+USDT / credits are fictional, labelled LOCAL. Testnet mode is
+read-only configuration/status; transaction broadcast is unavailable and never
+faked.
+
+| Phase | Scope | Status | Evidence |
+|---|---|---|---|
+| 1 | Research + architecture | PASS | `docs/phase-01-architecture.md` (official sources, contradictions resolved) |
+| 2 | Design system | PASS | Extracted `@tetherlab/design-system` light-first/OS-dark tokens, local Space Grotesk/Plus Jakarta Sans/JetBrains Mono; desktop migrated in design Phase 3, admin migrated in design Phase 4 |
+| 3 | Desktop shell + navigation | PASS (web) / PARTIAL (native) | Extracted top header/account sidebar/mobile drawer, Ctrl+K/1/2/3/,, toasts/drawers/modals; Tauri custom title bar coded, Windows launch unverified |
+| 4 | Authentication | PARTIAL | Local Argon2+JWT PASS (integration); Firebase Auth + JWKS verification coded, untested without project |
+| 5 | Dashboard | PASS | Server data, chart ranges, network breakdown, recent runs, announcements |
+| 6 | Product catalogue | PASS | API-fetched; no demo products seeded (v0.1.21), admin creates/edits, reflected without rebuild |
+| 7 | engine | PASS | Atomic debit, idempotent, F step log, no hash fabricated |
+| 8 | wallet + ledger | PASS | Atomic/idempotent, requests + admin review, immutable ledger |
+| 9 | Crypto subscription payments | PARTIAL | Adapter + HMAC webhook verification + labelled test double PASS; no real provider/address (not authorized) |
+| 10 | Rust Axum backend | PASS | fmt clean, clippy clean, 8 unit tests, 34 integration tests |
+| 11 | Firebase/Firestore | PARTIAL | Rules + emulator config + seed + rules tests written; rules tests NOT RUN (no Java); Firestore persistence adapter not activated (no project/credentials) |
+| 12 | Web admin platform | PASS | Extracted design system; dashboard/products/users/credits/payments/content/system/audit, RBAC server-side |
+| 13 | Realtime sync | PASS | SSE updates + 30s polling fallback; catalogue/settings propagate without rebuild |
+| 14 | Security | PARTIAL | `docs/security-review.md`; secret scan clean; npm audit policy-blocked (not clean); no independent audit |
+| 15 | Testing + optimization | PARTIAL | Typecheck 5/5, shared 4/4, design 6/6, adapter 8/8, desktop migration 8/8, admin migration 10/10, desktop functional 16/16, admin functional 43/43, Rust 8/8, integration 34/34; no load/perf test on Windows |
+| 16 | Windows packaging | PARTIAL | Portable PE32+ exe cross-built and hash-verified; NSIS installer BLOCKED (makensis absent); first Windows launch unverified |
+| 17 | Final QA + delivery | PASS (local scope) | A-to-Z report + source ZIP + portable exe in goal files/ |
+
+## Verification log (2026-12-15)
+- `npm run typecheck` — PASS (shared, ui, desktop, admin)
+- `npm test` — shared 4/4 PASS
+- `npm run build` — desktop + admin PASS (desktop JS ~285 kB / gzip ~86 kB)
+- `cargo test` (services/api) — 8/8 PASS (incl. x509 RSA extraction vs openssl)
+- `cargo fmt` + `cargo clippy --all-targets` — clean, 0 warnings
+- API integration (`scripts/integration_test.py`, fresh empty store) — 34/34 PASS
+  (auth, catalogue prices, idempotent, RBAC, remote catalogue edit,
+  credit request approval, invoice/test-webhook entitlement, manual-approve
+  impossibility, bad-signature rejection, suspension, audit log)
+- UI smoke (headless Chromium, real login flows) — 8 screenshots, desktop
+  overview/simulator/networks/payments + admin dashboard/products verified visually
+- Secret scan over tracked files — no matches
+- `npm audit` — BLOCKED by registry policy (`policy_denied`); not a clean result
+- Firestore rules tests — NOT RUN (Java absent for emulator)
+
+## Environment
+- Node v24.22.1, npm 10.9.4; cargo/rustc 1.100.1 in ~/.cargo/bin
+- Targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc; cargo-xwin present
+- makensis / mingw / Java absent at check time
+- Builds run at low concurrency; no other user job stopped or paused
+
+## Approval gates (not authorized yet)
+- Firebase project creation / credentials
+- Payment processor account / real receiving addresses
+- Any external deployment, DNS, publication, paid service
+- Updater signing keys, Windows code-signing certificate
+- Production launch, real subscriptions, mainnet anything (out of scope)
+
+## Design-system integration
+- Phase 1 extraction and Phase 2 Tauri adapters: complete.
+- Phase 3 desktop UI replacement: complete locally; all 11 routes preserved,
+  no manual theme switch, no marketplace content, admin untouched.
+- Phase 4 web-admin adaptation: complete locally; all 8 routes/actions,
+  auth/RBAC/API/audit/payment controls preserved, no manual theme switch,
+  no marketplace content, desktop untouched.
+- Windows desktop renderer dependency: UNRESOLVED. The existing Tauri
+  Windows executable depends on Microsoft WebView2 Runtime and is not
+  WebView2-free. Phase 4 did not modify the desktop renderer/packaging or
+  introduce WebView2 into the browser-based admin. A future separately
+  approved architecture phase is required to remove that dependency.
+- Windows runtime remains UNVERIFIED until first launch/WebView2/fonts/
+  navigation/clipboard/resizing/OS theme/API/auth/simulator/payment/
+  transaction checks run on actual Windows.
+
+## Phase 5B — Slint native desktop (2026-12-15)
+- `apps/desktop-native/`: Slint 1.19.1 + Rust, Winit, FemtoVG/OpenGL primary,
+  CPU software fallback, accessibility enabled, exact design tokens/fonts,
+  all 11 routes + auth against the unchanged Rust/Axum API, Windows Credential
+  Manager session storage via keyring, SSE + 30s health polling.
+- Tauri desktop retained isolated for rollback (`pre-phase5b-tauri-desktop`
+  branch at Phase 5A commit); web admin/design-system/pristine SWIPECHAIN
+  unchanged. No backend/API contract change.
+- Windows x64 exe cross-built (static CRT, inbox DLL imports only, zero
+  webview2/msedgewebview/WebView2Loader/webkit strings). Actual Windows launch
+  without WebView2, Narrator/NVDA, IME, DPI/multi-monitor, Snap Layouts and
+  performance remain UNVERIFIED / NOT MEASURED — no Windows machine available.
+- Evidence + 22-item report: goal `hidden_files/design-phase-5b/` and
+  `files/TETHERLAB-Phase-5B-Native-Desktop-Report.md`. Stop for user acceptance;
+  Phase 6/7, deployment, payment/Firebase activation, signing, release not started.
+
+## Google login removed (2026-12-17, owner request)
+- Phase 6E Google sign-in removed completely: web GIS buttons, native
+  system-browser PKCE flow, server Google endpoints/JWKS/config, shared
+  Google client code, GIS CSP origins. Local email/password auth, sessions,
+  RBAC, and payments test-double unchanged. Firebase adapter
+  boundary (pre-existing, inactive) is separate and untouched.
+- Migration `0004_external_identities.sql` file retained (applied migrations
+  are immutable); existing databases keep the now-unused
+  `external_identities` table harmlessly. No code reads or writes it.
+- InfinityFree static package + `.htaccess` retained without GIS origins.
+- Still PARTIAL / not production-ready: no verified zero-cost persistent API
+  host, cross-site cookie blocked, Windows runtime unverified.
