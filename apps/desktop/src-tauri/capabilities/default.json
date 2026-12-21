@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "description": "Least-privilege capability for the main window: custom title-bar window controls only. No filesystem, shell, or arbitrary network access from the webview.",
+  "identifier": "default",
+  "permissions": [
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "allow-get-app-info",
+    "allow-store-session-token",
+    "allow-get-session-token",
+    "allow-clear-session-token"
+  ],
+  "windows": [
+    "main"
+  ]
+}

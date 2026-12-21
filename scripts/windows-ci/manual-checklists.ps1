@@ -1,0 +1,7 @@
+Write-Output "DPI 100/125/150/175: NOT TESTED - requires interactive display control"
+Write-Output "Mixed-DPI/multi-monitor/Snap Layouts: NOT TESTED - requires suitable hardware/session"
+Write-Output "Narrator: NOT TESTED - accessibility metadata is not a screen-reader pass"
+Write-Output "NVDA: NOT TESTED - not installed by this workflow"
+Write-Output "Kannada/IME composition: NOT TESTED - requires interactive input method"
+Write-Output "Performance frame times: NOT MEASURED - CI ENVIRONMENT LIMITATION"
+Write-Output "Accent contrast: 3.74:1 documented; no WCAG compliance claim"

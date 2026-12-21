@@ -1,0 +1,5 @@
+config.php
+install.lock
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
