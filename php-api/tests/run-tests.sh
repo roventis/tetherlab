@@ -154,6 +154,12 @@ check "admin products search literal underscore" 0 "$(jget "d['total']")"
 req GET "/catalogue/products?search=FLASH" "" -H "authorization: Bearer $USER_TOKEN"
 check "catalogue search FLASH hits" 1 "$(jget "d['total']")"
 if grep -rn "ESCAPE '\\\\'" "$ROOT/lib" >/dev/null; then check "no MySQL-breaking LIKE escape" no yes; else check "no MySQL-breaking LIKE escape" no no; fi
+# MySQL DDL implicitly commits: schema ensures must never run inside the
+# login/register transaction (tl_record_device is called inside it).
+# SQLite DDL is transactional, so only this static guard + a MariaDB
+# login run can catch a regression (v0.1.19-v0.1.25 live login 500).
+if sed -n '/^function tl_record_device/,/^}/p' "$ROOT/lib/core.php" | grep -q "tl_ensure_"; then check "no schema DDL inside auth tx" no yes; else check "no schema DDL inside auth tx" no no; fi
+check "login/register ensure device schema pre-tx" 2 "$(grep -c 'tl_ensure_user_device_schema(tl_db()' "$ROOT/lib/handlers.php")"
 req POST /simulations "{\"product_id\":\"$PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN"
 check "run without idempotency key 400" 400 "$STATUS"
 req POST /simulations "{\"product_id\":\"$PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: run-1"

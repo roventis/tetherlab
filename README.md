@@ -13,6 +13,17 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.26 (2026-12-21, API only — deploy
+> tetherlab-api-v0.1.26.zip to /htdocs/api, no static/software change):**
+> live admin/software login 500 fixed. Root cause: device-schema DDL
+> (CREATE TABLE) ran inside the login/register transaction; MySQL
+> implicitly commits on DDL, so PDO commit threw "no active
+> transaction" after the password verified — correct passwords 500'd
+> ("could not be completed"), wrong ones still 401'd, since v0.1.19.
+> Schema ensure now runs before the transaction and tl_tx commit is
+> guarded. Reproduced + verified on local MariaDB (correct login 200 +
+> cookie, wrong 401, register 200, suspended 403); PHP 384/384.
+>
 > **v0.1.25 (2026-12-21, software+website/admin+backend; folds in the
 > v0.1.24 login error-message fix — deploy v0.1.25 only):** every product
 > has 90-day and 180-day options, each with its own credit price set per

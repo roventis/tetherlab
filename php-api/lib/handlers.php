@@ -68,6 +68,9 @@ function h_register(): void {
     if ($issues) throw errBad('password needs ' . implode(', ', $issues));
     $hash = tl_hash_password($password);
     $device = tl_sanitize_device($body['device'] ?? null);
+    // Before the transaction: MySQL DDL implicitly commits (see
+    // tl_record_device). Inside the tx this 500'd every MySQL register.
+    tl_ensure_user_device_schema(tl_db(), tl_driver());
     [$user, $issued] = tl_tx(function (PDO $pdo) use ($email, $fullName, $hash, $clientType, $ip, $device) {
         $settings = tl_settings($pdo);
         if (empty($settings['feature_flags']['registrations_open'])) {
@@ -122,6 +125,10 @@ function h_login(): void {
     if ($candidate['status'] === 'suspended') throw errForbidden('account suspended; contact support');
     $expectedHash = $candidate['password_hash'];
     $device = tl_sanitize_device($body['device'] ?? null);
+    // Before the transaction: MySQL DDL implicitly commits (see
+    // tl_record_device). Inside the tx this 500'd every successful
+    // MySQL login while wrong passwords still returned 401.
+    tl_ensure_user_device_schema(tl_db(), tl_driver());
     [$user, $issued] = tl_tx(function (PDO $pdo) use ($candidate, $expectedHash, $clientType, $ip, $device) {
         $record = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$candidate['id']]);
         if ($record === null || $record['password_hash'] !== $expectedHash || $record['status'] === 'suspended') {

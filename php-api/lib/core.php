@@ -84,7 +84,13 @@ function tl_tx(callable $fn): mixed {
     if ($sqlite) $pdo->exec('BEGIN IMMEDIATE'); else $pdo->beginTransaction();
     try {
         $out = $fn($pdo);
-        if ($sqlite) $pdo->exec('COMMIT'); else $pdo->commit();
+        // MySQL DDL (CREATE/ALTER TABLE) implicitly commits and ends the
+        // transaction; PDO::commit() then throws "There is no active
+        // transaction" and a successful request 500s. Callers must run
+        // schema ensures BEFORE tl_tx (see h_login), but never let a
+        // stray implicit commit mask success here either.
+        if ($sqlite) $pdo->exec('COMMIT');
+        elseif ($pdo->inTransaction()) $pdo->commit();
         return $out;
     } catch (Throwable $e) {
         try { if ($sqlite) $pdo->exec('ROLLBACK'); elseif ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable) {}
@@ -251,9 +257,12 @@ function tl_ip_geo(PDO $pdo, ?string $ip): array {
     } catch (Throwable $e) { return $none; }
 }
 /** Record register/login device+IP+geo and a device_history row.
-    Call inside the auth transaction. $event: register|login. */
+    Call inside the auth transaction. $event: register|login.
+    The caller MUST run tl_ensure_user_device_schema() BEFORE opening
+    that transaction: its CREATE/ALTER TABLE DDL implicitly commits on
+    MySQL, which ended the login transaction and made every successful
+    MySQL login/register 500 at commit (SQLite tests could not see it). */
 function tl_record_device(PDO $pdo, string $userId, string $event, ?string $ip, ?array $device): void {
-    tl_ensure_user_device_schema($pdo, tl_driver());
     $now = tl_now();
     $deviceJson = $device === null ? null : json_encode($device);
     if ($event === 'register') {
