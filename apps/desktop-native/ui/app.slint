@@ -1013,7 +1013,7 @@ export component AppWindow inherits Window {
     default-font-size: 14px;
 
     in-out property <string> route: "overview";
-    in property <bool> booting: false;
+    in property <bool> booting: true;
     in property <bool> signed-in: false;
     in property <bool> connected: false;
     in property <int> unread: 0;
@@ -1373,7 +1373,7 @@ export component AppWindow inherits Window {
                 TText { text: "TETHERLAB"; font-family: "Space Grotesk"; font-size: 26px; font-weight: 700; horizontal-alignment: center; }
                 Muted { text: "F USDT"; horizontal-alignment: center; }
                 HorizontalLayout { alignment: center; Skeleton { width: 240px; height: 10px; } }
-                Muted { text: "Loading your local workspace…"; horizontal-alignment: center; }
+                Muted { text: "Restoring your session…"; horizontal-alignment: center; }
             }
 
             if !root.booting && !root.signed-in: ScrollView {
@@ -1422,6 +1422,7 @@ export component AppWindow inherits Window {
                                 CardTitle { text: root.auth-view == "register" ? "Create your account" : root.auth-view == "forgot" ? "Reset your password" : root.auth-view == "reset" ? "Set a new password" : "Welcome back"; font-size: 27px; }
                                 Muted { text: root.auth-view == "register" ? "Start learning with a free account. No payment, no real assets." : root.auth-view == "forgot" ? "Enter your email and we will send reset instructions." : root.auth-view == "reset" ? "Choose a strong new password for your account." : "Sign in to access your fictional wallet and account history."; font-size: 13px; }
                                 if root.config-error != "": Banner { text: root.config-error + root.config-error-hint; tone: "error"; }
+                                if root.config-error != "": TButton { label: root.booting ? "Reloading…" : "Reload"; variant: "ghost"; loading: root.booting; clicked => { root.action("boot-retry", ""); } }
                                 if root.auth-notice != "": Banner { text: root.auth-notice; tone: "success"; }
                                 if root.auth-error != "": Banner { text: root.auth-error; tone: "error"; }
                                 if root.auth-view == "register": Field {

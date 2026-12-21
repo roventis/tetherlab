@@ -24,6 +24,19 @@ yet — admin must set it in admin Settings before credit purchases work).
 > guarded. Reproduced + verified on local MariaDB (correct login 200 +
 > cookie, wrong 401, register 200, suspended 403); PHP 384/384.
 >
+> **v0.1.27 (2026-12-21, software only):** login-page "Cannot reach
+> the TETHERLAB server" hardened — that banner is the boot
+> GET /config/public transport failure (parse/HTTP errors show
+> differently); boot now retries config 4x with backoff, GET transport
+> failures retry once with challenge cookie cleared, challenge
+> re-solves up to 3 attempts, error shows failure class
+> (timeout/connection failed/redirects/interrupted), duplicated
+> reload hint removed, and a real Reload button added (none existed).
+> Startup splash: booting defaults true, "Restoring your session…"
+> logo splash shows until config+session restore finish — no login
+> form flash on reopen. Native lib tests 34/34. Screenshots
+> software-splash-white/dark-v0.1.27.png.
+>
 > **v0.1.25 (2026-12-21, software+website/admin+backend; folds in the
 > v0.1.24 login error-message fix — deploy v0.1.25 only):** every product
 > has 90-day and 180-day options, each with its own credit price set per

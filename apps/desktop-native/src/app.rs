@@ -1825,10 +1825,26 @@ pub fn boot(app: &AppWindow) {
             let _ = weak.upgrade_in_event_loop(|app| check_for_updates(&app, false));
         });
     }
+    boot_config(app);
+}
+
+/// Fetch public config (retrying transient transport failures with
+/// backoff — one free-host hiccup must not strand the login page),
+/// then restore the stored session. Also the login banner's Reload.
+fn boot_config(app: &AppWindow) {
+    app.set_booting(true);
     let api = state().lock().unwrap().api.clone();
     let weak = app.as_weak();
     spawn(async move {
-        match api.public_config().await {
+        let mut config_result = api.public_config().await;
+        for delay_secs in [1u64, 2, 4] {
+            if config_result.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+            config_result = api.public_config().await;
+        }
+        match config_result {
             Ok(config) => {
                 state().lock().unwrap().config = Some(config);
                 // Phase 6C: the keyring entry now holds the rotating
@@ -1876,10 +1892,14 @@ pub fn boot(app: &AppWindow) {
                 });
             }
             Err(error) => {
+                // Network message already ends with the reload hint;
+                // strip it here because the banner appends the hint.
                 let message = if error.message.is_empty() {
                     "Cannot reach the TETHERLAB API".to_owned()
                 } else {
-                    error.message
+                    error
+                        .message
+                        .replace(". Check your internet connection, then reload.", ".")
                 };
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_connected(false);
@@ -2851,6 +2871,7 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
                 });
             });
         }
+        "boot-retry" => boot_config(app),
         "update-check" => check_for_updates(app, true),
         "update-install" => install_update(app),
         "update-restart" => {

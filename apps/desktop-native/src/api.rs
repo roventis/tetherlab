@@ -48,6 +48,29 @@ impl ApiError {
                     .into(),
         }
     }
+    /// Transport failure with the reqwest failure class kept in the
+    /// message (timeout/connect/redirect/body) so a login-page banner
+    /// is diagnosable instead of a bare "check your internet".
+    pub fn network_from(error: &reqwest::Error) -> Self {
+        let kind = if error.is_timeout() {
+            "timeout"
+        } else if error.is_connect() {
+            "connection failed"
+        } else if error.is_redirect() {
+            "too many redirects"
+        } else if error.is_body() || error.is_decode() {
+            "connection interrupted"
+        } else {
+            "network error"
+        };
+        Self {
+            status: 0,
+            code: "network_unreachable".into(),
+            message: format!(
+                "Cannot reach the TETHERLAB server ({kind}). Check your internet connection, then reload."
+            ),
+        }
+    }
     fn local(message: impl Into<String>) -> Self {
         Self {
             status: 0,
@@ -449,11 +472,14 @@ impl ApiClient {
         idempotency_key: Option<&str>,
         bearer: Option<&str>,
     ) -> ApiResult<T> {
-        // At most two attempts: the first may be answered by the host's
-        // anti-bot JS challenge (the request never reaches the API, so
-        // replaying it after solving the challenge is safe even for
-        // mutations); the second carries the solved cookie.
-        for attempt in 0..=1 {
+        // At most three attempts: an attempt may be answered by the
+        // host's anti-bot JS challenge (the request never reaches the
+        // API, so replaying it after solving the challenge is safe even
+        // for mutations); a transport failure on a GET is retried once
+        // with the challenge cookie cleared (stale cookie / transient
+        // free-host hiccup must not strand the login page).
+        let mut transport_retried = false;
+        for attempt in 0..=2 {
             let mut request = self
                 .http
                 .request(method.clone(), format!("{}{}", self.base_url, path))
@@ -479,10 +505,27 @@ impl ApiClient {
             if let Some(body) = body {
                 request = request.body(body.to_vec());
             }
-            let response = request.send().await.map_err(|_| ApiError::network())?;
+            let response = match request.send().await {
+                Ok(response) => response,
+                Err(error) => {
+                    if method == reqwest::Method::GET && !transport_retried && attempt < 2 {
+                        transport_retried = true;
+                        *self
+                            .challenge_cookie
+                            .write()
+                            .expect("challenge cookie lock") = None;
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                        continue;
+                    }
+                    return Err(ApiError::network_from(&error));
+                }
+            };
             let status = response.status().as_u16();
-            let text = response.text().await.map_err(|_| ApiError::network())?;
-            if attempt == 0 {
+            let text = response
+                .text()
+                .await
+                .map_err(|e| ApiError::network_from(&e))?;
+            if attempt < 2 {
                 if let Some(cookie) = solve_host_challenge(&text) {
                     *self
                         .challenge_cookie

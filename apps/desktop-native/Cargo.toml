@@ -1,6 +1,6 @@
 [package]
 name = "tetherlab-desktop-native"
-version = "0.1.25"
+version = "0.1.27"
 edition = "2021"
 description = "TETHERLAB native Windows desktop — Slint + Rust, no WebView2/browser engine"
 license = "MIT OR Apache-2.0"
