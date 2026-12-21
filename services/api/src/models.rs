@@ -1,0 +1,547 @@
+//! Strongly typed domain models. Field names mirror `@tetherlab/shared`
+//! TypeScript contracts exactly (snake_case on the wire).
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+pub fn now() -> DateTime<Utc> {
+    Utc::now()
+}
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+pub fn reference(prefix: &str) -> String {
+    // Internal reference only — explicitly NOT a blockchain transaction hash.
+    format!(
+        "{}-{}",
+        prefix,
+        uuid::Uuid::new_v4().simple().to_string()[..12].to_uppercase()
+    )
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    Admin,
+    SuperAdmin,
+}
+impl Role {
+    pub fn is_admin(&self) -> bool {
+        matches!(self, Role::Admin | Role::SuperAdmin)
+    }
+    pub fn is_super(&self) -> bool {
+        matches!(self, Role::SuperAdmin)
+    }
+    pub fn parse(value: &str) -> Option<Role> {
+        match value {
+            "user" => Some(Role::User),
+            "admin" => Some(Role::Admin),
+            "super_admin" => Some(Role::SuperAdmin),
+            _ => None,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Admin => "admin",
+            Role::SuperAdmin => "super_admin",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserRecord {
+    pub id: String,
+    pub email: String,
+    pub full_name: String,
+    pub role: Role,
+    pub status: String, // active | suspended
+    pub email_verified: bool,
+    pub auth_provider: String, // local | firebase
+    /// Argon2 PHC string for local auth. Persisted in the server-side store
+    /// only; API responses use `PublicUser`, which has no hash field.
+    #[serde(default)]
+    pub password_hash: Option<String>,
+    /// Immutable Firebase subject (`sub`) bound to this account, if any.
+    /// Email is never an identity key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firebase_subject: Option<String>,
+    /// Bumped on password change/reset and role/status change; access
+    /// tokens and sessions carrying an older version are rejected.
+    #[serde(default)]
+    pub auth_version: u64,
+    pub subscription_tier: String, // free | pro
+    pub subscription_expires_at: Option<DateTime<Utc>>,
+    pub is_demonstration_account: bool,
+    pub created_at: DateTime<Utc>,
+    pub last_login_at: Option<DateTime<Utc>>,
+}
+
+/// Server-side session. Only the SHA-256 hash of the opaque refresh token
+/// is stored; `previous_refresh_hashes` enables reuse detection (presenting
+/// a rotated-out token revokes the whole session).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionRecord {
+    pub id: String,
+    pub user_id: String,
+    pub refresh_hash: String,
+    #[serde(default)]
+    pub previous_refresh_hashes: Vec<String>,
+    pub auth_version: u64,
+    pub client_type: String, // browser | admin-browser | native | tauri
+    /// When the refresh token last rotated. Presenting the immediately
+    /// previous token within a short grace window after this instant is a
+    /// concurrent-refresh conflict (409), not reuse; after the grace it
+    /// revokes the session. `None` until the first rotation (and on
+    /// records written before this field existed).
+    #[serde(default)]
+    pub last_rotated_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    /// Absolute expiry (12h from creation); refresh never extends it.
+    pub expires_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// Password-reset token record; only the SHA-256 hash is stored.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PasswordResetRecord {
+    pub id: String,
+    pub user_id: String,
+    pub token_hash: String,
+    pub expires_at: DateTime<Utc>,
+    pub used_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PublicUser {
+    pub id: String,
+    pub email: String,
+    pub full_name: String,
+    pub role: Role,
+    pub status: String,
+    pub email_verified: bool,
+    pub auth_provider: String,
+    pub subscription_tier: String,
+    pub subscription_expires_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub last_login_at: Option<DateTime<Utc>>,
+}
+impl From<&UserRecord> for PublicUser {
+    fn from(u: &UserRecord) -> Self {
+        Self {
+            id: u.id.clone(),
+            email: u.email.clone(),
+            full_name: u.full_name.clone(),
+            role: u.role.clone(),
+            status: u.status.clone(),
+            email_verified: u.email_verified,
+            auth_provider: u.auth_provider.clone(),
+            subscription_tier: u.subscription_tier.clone(),
+            subscription_expires_at: u.subscription_expires_at,
+            created_at: u.created_at,
+            last_login_at: u.last_login_at,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Product {
+    pub id: String,
+    pub name: String,
+    pub network: String, // trc20 | erc20 | bep20
+    /// Fictional amount. Never redeemable, never real USDT.
+    pub simulated_usdt_amount: f64,
+    /// Fictional credits. No cash value.
+    pub demo_credit_cost: i64,
+    pub description: String,
+    pub icon: String,
+    pub active: bool,
+    pub sort_order: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    pub id: String,
+    pub label: String,
+    pub standard: String,
+    pub testnet_name: String,
+    pub chain_id: Option<i64>,
+    pub explorer_url: String,
+    pub faucet_url: Option<String>,
+    /// Only set when an official source publishes a test-token contract.
+    pub official_test_token_contract: Option<String>,
+    pub official_test_token_note: String,
+    /// Always false in this build: no signing/broadcast integration exists.
+    pub broadcast_available: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Wallet {
+    pub user_id: String,
+    /// Fictional credits. No cash value.
+    pub demo_credit_balance: i64,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    pub id: String,
+    pub user_id: String,
+    pub entry_type: String,
+    pub amount: i64,
+    pub balance_after: i64,
+    pub reason: String,
+    pub reference_id: Option<String>,
+    pub actor_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Credit purchase request (1 USDT = 1 credit). `screenshot_file` /
+/// `screenshot_mime` are server-side storage details: the manual Serialize
+/// impl below never emits them, only `has_screenshot`. Screenshots are
+/// served solely by the admin-authenticated endpoint.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CreditRequest {
+    pub id: String,
+    pub user_id: String,
+    pub amount: i64,
+    /// USDT the user was asked to pay; equals `amount`. None on rows
+    /// predating credit purchases (serialized as `amount`).
+    #[serde(default)]
+    pub usdt_amount: Option<f64>,
+    /// User-supplied payment transaction hash (normalized). Evidence only;
+    /// credits require admin approval after verifying payment.
+    #[serde(default)]
+    pub tx_hash: Option<String>,
+    /// Snapshot of the payment destination shown at submission time.
+    #[serde(default)]
+    pub wallet_address_shown: Option<String>,
+    #[serde(default)]
+    pub payment_network: Option<String>,
+    #[serde(default)]
+    pub screenshot_file: Option<String>,
+    #[serde(default)]
+    pub screenshot_mime: Option<String>,
+    pub reason: String,
+    pub status: String, // pending | approved | rejected
+    pub reviewed_by: Option<String>,
+    pub review_note: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+}
+
+impl Serialize for CreditRequest {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("CreditRequest", 15)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("user_id", &self.user_id)?;
+        out.serialize_field("amount", &self.amount)?;
+        out.serialize_field(
+            "usdt_amount",
+            &self.usdt_amount.unwrap_or(self.amount as f64),
+        )?;
+        out.serialize_field("tx_hash", &self.tx_hash)?;
+        out.serialize_field("wallet_address_shown", &self.wallet_address_shown)?;
+        out.serialize_field("payment_network", &self.payment_network)?;
+        out.serialize_field("has_screenshot", &self.screenshot_file.is_some())?;
+        // Admin listing overwrites this when legacy duplicate hashes exist.
+        out.serialize_field("tx_hash_duplicate", &false)?;
+        out.serialize_field("reason", &self.reason)?;
+        out.serialize_field("status", &self.status)?;
+        out.serialize_field("reviewed_by", &self.reviewed_by)?;
+        out.serialize_field("review_note", &self.review_note)?;
+        out.serialize_field("created_at", &self.created_at)?;
+        out.serialize_field("reviewed_at", &self.reviewed_at)?;
+        out.end()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SimulationStep {
+    pub label: String,
+    pub detail: String,
+    pub at_offset_ms: i64,
+}
+
+/// LOCAL record. Fictional values; no blockchain interaction.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SimulationRun {
+    pub id: String,
+    /// Internal reference, explicitly not a transaction hash.
+    pub reference: String,
+    pub user_id: String,
+    pub product_id: String,
+    pub product_name: String,
+    pub network: String,
+    pub mode: String, // always "local_simulation"
+    pub simulated_usdt_amount: f64,
+    pub demo_credits_spent: i64,
+    pub status: String, // completed | failed | refunded
+    pub steps: Vec<SimulationStep>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// TESTNET record — deliberately separate schema from SimulationRun.
+/// `tx_hash` stays null until a real independently-confirmed testnet
+/// transaction exists; this build never creates one.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TestnetRecord {
+    pub id: String,
+    pub user_id: String,
+    pub network: String,
+    pub mode: String, // always "testnet"
+    pub status: String,
+    pub tx_hash: Option<String>,
+    pub confirmations: Option<i64>,
+    pub note: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubscriptionPlan {
+    pub id: String,
+    pub name: String,
+    pub tier: String,
+    pub duration_days: i64,
+    pub price_amount: String,
+    pub price_currency: String,
+    pub description: String,
+    pub active: bool,
+}
+
+/// Crypto subscription invoice. Buys software access only — never tokens,
+/// never credits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PaymentInvoice {
+    pub id: String,
+    pub reference: String,
+    pub user_id: String,
+    pub plan_id: String,
+    pub plan_name: String,
+    pub network: String,
+    pub currency: String,
+    pub amount: String,
+    pub status: String,
+    pub provider: String,
+    pub provider_is_test_double: bool,
+    /// Only ever set from a verified provider response; null in local mode.
+    pub payment_address: Option<String>,
+    pub provider_invoice_id: Option<String>,
+    pub verification: String, // unverified | webhook_verified | provider_requeried
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub paid_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NotificationItem {
+    pub id: String,
+    pub user_id: String,
+    pub title: String,
+    pub body: String,
+    pub kind: String,
+    pub read: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Announcement {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeatureFlags {
+    pub simulator_enabled: bool,
+    pub testnet_mode_visible: bool,
+    pub crypto_payments_enabled: bool,
+    pub credit_requests_enabled: bool,
+    pub registrations_open: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SystemSettings {
+    pub app_name: String,
+    pub maintenance_mode: bool,
+    pub maintenance_message: String,
+    pub announcement_banner: String,
+    pub feature_flags: FeatureFlags,
+    /// Credit-purchase destination shown to users (public config).
+    /// Admin-configured only, empty until set — never hardcoded.
+    #[serde(default)]
+    pub payment_wallet_address: String,
+    #[serde(default)]
+    pub payment_wallet_network: String,
+    pub version: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuditLogEntry {
+    pub id: String,
+    pub actor_id: Option<String>,
+    pub actor_email: Option<String>,
+    pub action: String,
+    pub target_type: String,
+    pub target_id: Option<String>,
+    pub detail: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Verified payment event. Unique fingerprint prevents a duplicate or
+/// concurrent webhook from granting entitlement twice.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PaymentEventRecord {
+    pub id: String,
+    pub provider: String,
+    pub invoice_id: String,
+    pub invoice_reference: String,
+    pub event_fingerprint: String,
+    pub status: String,
+    pub amount: String,
+    pub currency: String,
+    pub verification: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Stored idempotency record: replaying the same key with the same
+/// canonical request fingerprint returns the same response instead of
+/// re-executing the mutation; the same key with a different request is
+/// rejected. Legacy records have an empty fingerprint.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IdempotencyRecord {
+    pub scope: String,
+    pub key: String,
+    pub user_id: String,
+    #[serde(default)]
+    pub request_fingerprint: String,
+    pub response_json: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user() -> UserRecord {
+        UserRecord {
+            id: "u1".into(),
+            email: "a@example.com".into(),
+            full_name: "A".into(),
+            role: Role::User,
+            status: "active".into(),
+            email_verified: false,
+            auth_provider: "local".into(),
+            password_hash: Some("$argon2id$test-hash".into()),
+            firebase_subject: None,
+            auth_version: 0,
+            subscription_tier: "free".into(),
+            subscription_expires_at: None,
+            is_demonstration_account: false,
+            created_at: now(),
+            last_login_at: None,
+        }
+    }
+
+    #[test]
+    fn password_hash_persists_in_store_serialization_but_not_public_user() {
+        let json = serde_json::to_string(&user()).unwrap();
+        assert!(json.contains("password_hash"));
+        let back: UserRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.password_hash.as_deref(), Some("$argon2id$test-hash"));
+        let public = serde_json::to_string(&PublicUser::from(&user())).unwrap();
+        assert!(!public.contains("password_hash"));
+        assert!(!public.contains("test-hash"));
+    }
+
+    #[test]
+    fn old_session_record_without_last_rotated_at_loads_as_none() {
+        let session = SessionRecord {
+            id: "s1".into(),
+            user_id: "u1".into(),
+            refresh_hash: "hash".into(),
+            previous_refresh_hashes: vec!["old-hash".into()],
+            auth_version: 0,
+            client_type: "admin-browser".into(),
+            last_rotated_at: Some(now()),
+            created_at: now(),
+            expires_at: now(),
+            last_used_at: now(),
+            revoked_at: None,
+        };
+        let mut value = serde_json::to_value(&session).unwrap();
+        value.as_object_mut().unwrap().remove("last_rotated_at");
+        let back: SessionRecord = serde_json::from_value(value).unwrap();
+        assert!(back.last_rotated_at.is_none());
+        assert_eq!(back.client_type, "admin-browser");
+        // Round-trip preserves a set rotation time.
+        let text = serde_json::to_string(&session).unwrap();
+        let back: SessionRecord = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.last_rotated_at, session.last_rotated_at);
+    }
+
+    #[test]
+    fn old_store_record_without_hash_or_subject_loads_as_none() {
+        // Pre-Phase-6B stores have no password_hash key (it was skipped on
+        // serialize) and no firebase_subject. They must load, fail password
+        // auth safely (None), and preserve unrelated fields.
+        let mut value = serde_json::to_value(user()).unwrap();
+        let obj = value.as_object_mut().unwrap();
+        obj.remove("password_hash");
+        obj.remove("firebase_subject");
+        obj.remove("auth_version");
+        let back: UserRecord = serde_json::from_value(value).unwrap();
+        assert!(back.password_hash.is_none());
+        assert!(back.firebase_subject.is_none());
+        assert_eq!(back.auth_version, 0);
+        assert_eq!(back.email, "a@example.com");
+    }
+
+    #[test]
+    fn credit_request_serialization_hides_screenshot_storage() {
+        let request = CreditRequest {
+            id: "cr1".into(),
+            user_id: "u1".into(),
+            amount: 10,
+            usdt_amount: None,
+            tx_hash: Some("a".repeat(64)),
+            wallet_address_shown: Some("TTestWallet123".into()),
+            payment_network: Some("TRC20".into()),
+            screenshot_file: Some("0123456789abcdef0123456789abcdef.png".into()),
+            screenshot_mime: Some("image/png".into()),
+            reason: "purchase".into(),
+            status: "pending".into(),
+            reviewed_by: None,
+            review_note: None,
+            created_at: now(),
+            reviewed_at: None,
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(!json.contains("screenshot_file"));
+        assert!(!json.contains("screenshot_mime"));
+        assert!(!json.contains("0123456789abcdef"));
+        assert!(json.contains("\"has_screenshot\":true"));
+        // usdt_amount falls back to amount on pre-purchase rows.
+        assert!(json.contains("\"usdt_amount\":10.0"));
+        // Old stored JSON without purchase fields still loads.
+        let old = r#"{"id":"cr0","user_id":"u1","amount":5,"reason":"old",
+            "status":"pending","reviewed_by":null,"review_note":null,
+            "created_at":"2026-01-01T00:00:00Z","reviewed_at":null}"#;
+        let back: CreditRequest = serde_json::from_str(old).unwrap();
+        assert!(back.tx_hash.is_none());
+        assert!(back.screenshot_file.is_none());
+    }
+}

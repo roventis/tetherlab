@@ -1,0 +1,116 @@
+@import "./fonts.css";
+@import "tailwindcss";
+
+/* Build-only source directive so Tailwind v4 scans this shared package when
+   consumed by Vite/Tauri apps. It has no visual value of its own. */
+@source "../src/**/*.{ts,tsx}";
+@source "../catalogue/**/*.{ts,tsx}";
+
+/* Everything below preserves original src/app/globals.css values and order,
+   apart from the local font import/source directives above. */
+
+:root {
+  --primary: #0f172a;
+  --secondary: #1e293b;
+  --accent: #0d9488;
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --surface-elevated: #f1f5f9;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --border: #e2e8f0;
+  --success: #059669;
+  --warning: #d97706;
+  --error: #dc2626;
+  --info: #0284c7;
+}
+
+/* Light-first always (owner 2026-12-19): no black/dark surrounding. */
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-secondary: var(--secondary);
+  --color-accent: var(--accent);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-border: var(--border);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --color-info: var(--info);
+  --font-display: var(--font-space-grotesk);
+  --font-sans: var(--font-plus-jakarta-sans);
+  --font-mono: var(--font-jetbrains-mono);
+}
+
+body {
+  background-color: var(--background);
+  color: var(--text-primary);
+  font-family: var(--font-plus-jakarta-sans), system-ui, sans-serif;
+}
+
+/* ===== TETHERLAB auth motion (v0.1.12) =====
+   Premium/corporate motion: transform+opacity only, ease-out entrances,
+   100-450ms micro-interactions, ambient gradient drift, reduced-motion safe.
+   Brand side is LIGHT teal glass — no black/dark side block. */
+@keyframes authx-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes authx-slide-l { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes authx-slide-r { from { opacity: 0; transform: translateX(22px) scale(.985); } to { opacity: 1; transform: translateX(0) scale(1); } }
+@keyframes authx-pop { 0% { opacity: 0; transform: scale(.8); } 60% { opacity: 1; transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes authx-orb { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(46px,30px) scale(1.14); } }
+@keyframes authx-orb2 { 0%,100% { transform: translate(0,0) scale(1.1); } 50% { transform: translate(-38px,-24px) scale(.94); } }
+@keyframes authx-grad { 0%,100% { background-position: 0% 40%; } 50% { background-position: 100% 60%; } }
+@keyframes authx-shake { 10%,90% { transform: translateX(-1px); } 20%,80% { transform: translateX(2px); } 30%,50%,70% { transform: translateX(-4px); } 40%,60% { transform: translateX(4px); } }
+@keyframes authx-ring { 0% { box-shadow: 0 0 0 0 rgba(13,148,136,.35); } 100% { box-shadow: 0 0 0 14px rgba(13,148,136,0); } }
+@keyframes authx-shine { from { transform: translateX(-130%) skewX(-18deg); } to { transform: translateX(240%) skewX(-18deg); } }
+
+.authx-brand {
+  position: relative; isolation: isolate; overflow: hidden;
+  background: linear-gradient(135deg, #ecfdf5 0%, #ccfbf1 34%, #e0f2fe 68%, #f0fdfa 100%);
+  background-size: 220% 220%;
+  animation: authx-slide-l .55s cubic-bezier(.16,1,.3,1) both, authx-grad 14s ease-in-out infinite;
+  border: 1px solid rgba(13,148,136,.22);
+  box-shadow: 0 24px 60px -24px rgba(13,148,136,.35), inset 0 1px 0 rgba(255,255,255,.85);
+}
+.authx-brand::before, .authx-brand::after {
+  content: ""; position: absolute; border-radius: 9999px; pointer-events: none; z-index: 0;
+  filter: blur(2px);
+}
+.authx-brand::before {
+  width: 340px; height: 340px; right: -110px; top: -130px;
+  background: radial-gradient(circle, rgba(45,212,191,.5), rgba(45,212,191,0) 68%);
+  animation: authx-orb 9s ease-in-out infinite;
+}
+.authx-brand::after {
+  width: 280px; height: 280px; left: -90px; bottom: -110px;
+  background: radial-gradient(circle, rgba(56,189,248,.38), rgba(56,189,248,0) 68%);
+  animation: authx-orb2 11s ease-in-out infinite;
+}
+.authx-brand > * { position: relative; z-index: 1; }
+.authx-card {
+  animation: authx-slide-r .55s cubic-bezier(.16,1,.3,1) .08s both;
+  box-shadow: 0 24px 60px -28px rgba(15,23,42,.22), inset 0 1px 0 rgba(255,255,255,.7);
+}
+.authx-rise { animation: authx-rise .5s cubic-bezier(.16,1,.3,1) both; animation-delay: var(--d, 0ms); }
+.authx-logo { animation: authx-pop .55s cubic-bezier(.16,1,.3,1) both, authx-ring 2.6s ease-out 1s infinite; }
+.authx-view { animation: authx-rise .34s cubic-bezier(.16,1,.3,1) both; }
+.authx-shake { animation: authx-shake .42s cubic-bezier(.36,.07,.19,.97) both; }
+.authx input, .authx button { transition: border-color .18s ease, box-shadow .22s ease, background-color .18s ease, transform .14s cubic-bezier(.16,1,.3,1), opacity .18s ease; }
+.authx input:focus { box-shadow: 0 0 0 4px rgba(13,148,136,.16), 0 6px 18px -10px rgba(13,148,136,.45); }
+.authx button[type="submit"] { position: relative; overflow: hidden; }
+.authx button[type="submit"]:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 12px 26px -12px rgba(13,148,136,.65); }
+.authx button[type="submit"]:active:not(:disabled) { transform: translateY(0) scale(.985); }
+.authx button[type="submit"]::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent);
+  transform: translateX(-130%) skewX(-18deg); pointer-events: none;
+}
+.authx button[type="submit"]:hover:not(:disabled)::after { animation: authx-shine .8s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .authx-brand, .authx-card, .authx-rise, .authx-logo, .authx-view, .authx-shake,
+  .authx-brand::before, .authx-brand::after { animation: none !important; }
+  .authx input, .authx button { transition-duration: .01ms !important; }
+}

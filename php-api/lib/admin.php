@@ -1,0 +1,732 @@
+<?php
+declare(strict_types=1);
+/* Admin handlers. RBAC matrix (same as Rust routes.rs):
+   - admin + super_admin: stats, products CRUD/reorder, announcements,
+     users list/simulations, credit-request list/review (not own),
+     payments list/review-reject (not own), audit logs, settings/networks/
+     plans read.
+   - super_admin only: settings/networks/plans PATCH, credit adjust (never
+     own), payment mark_refunded, admin password reset, role changes and
+     status changes touching admin/super_admin accounts.
+   - Nobody demotes/suspends themselves; last super_admin is protected.
+   - User deletion (admin + super_admin): plain `user` accounts only;
+     admin/super_admin targets and self-delete are always rejected.
+   Manual payment review can NEVER approve/grant: reject + mark_refunded
+   only; access requires a verified webhook (handlers.php). */
+
+function h_admin_stats(): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    $settings = tl_settings($pdo);
+    tl_json([
+        'total_users' => qCount($pdo, 'SELECT COUNT(*) FROM users'),
+        'active_users' => qCount($pdo, "SELECT COUNT(*) FROM users WHERE status = 'active'"),
+        'suspended_users' => qCount($pdo, "SELECT COUNT(*) FROM users WHERE status = 'suspended'"),
+        'total_simulation_runs' => qCount($pdo, 'SELECT COUNT(*) FROM runs'),
+        'total_invoices' => qCount($pdo, 'SELECT COUNT(*) FROM invoices'),
+        'pending_payment_reviews' => qCount($pdo, "SELECT COUNT(*) FROM invoices WHERE status = 'confirming'"),
+        'pending_credit_requests' => qCount($pdo, "SELECT COUNT(*) FROM credit_requests WHERE status = 'pending'"),
+        'product_count' => qCount($pdo, 'SELECT COUNT(*) FROM products'),
+        'active_product_count' => qCount($pdo, 'SELECT COUNT(*) FROM products WHERE active = 1'),
+        'system_health' => !empty($settings['maintenance_mode']) ? 'maintenance' : 'ok',
+        'auth_mode' => 'local',
+        'store_backend' => tl_driver() === 'sqlite' ? 'sqlite' : 'mysql',
+        'database_ready' => true,
+        'payment_provider' => (string)tl_cfg('payment_provider', 'local_test_double'),
+        'payment_provider_is_test_double' => true,
+        'test_payments_enabled' => false,
+    ]);
+}
+
+/* ---------------- products ---------------- */
+function tl_validate_product(array $p): void {
+    if (strlen(trim($p['name'])) < 3 || strlen($p['name']) > 120) throw errBad('product name must be 3-120 characters');
+    if (!in_array($p['network'], ['trc20', 'erc20', 'bep20'], true)) throw errBad('network must be trc20, erc20 or bep20');
+    if (!is_finite((float)$p['simulated_usdt_amount']) || (float)$p['simulated_usdt_amount'] <= 0 || (float)$p['simulated_usdt_amount'] > 1000000000) {
+        throw errBad('simulated amount must be between 0 and 1,000,000,000');
+    }
+    if ((int)$p['demo_credit_cost'] < 1 || (int)$p['demo_credit_cost'] > 1000000) throw errBad('credit cost must be between 1 and 1,000,000');
+    if (strlen($p['description']) > 2000) throw errBad('description is too long');
+    if ($p['icon'] === '' || strlen($p['icon']) > 64) throw errBad('icon must be 1-64 characters');
+    if ((int)$p['sort_order'] < -100000 || (int)$p['sort_order'] > 100000) throw errBad('sort_order out of range');
+}
+function h_admin_products(): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    $where = [];
+    $params = [];
+    if (!empty($_GET['network'])) { $where[] = 'network = ?'; $params[] = (string)$_GET['network']; }
+    $search = tl_search();
+    if ($search !== null) { $where[] = "(name LIKE ? ESCAPE '\\' OR network LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+    $total = qCount($pdo, "SELECT COUNT(*) FROM products$whereSql", $params);
+    [$limit, $offset] = tl_page_params();
+    $rows = qAll($pdo, "SELECT * FROM products$whereSql ORDER BY " . tl_product_order_sql() . ' LIMIT ? OFFSET ?', [...$params, $limit, $offset]);
+    tl_json(tl_paginate(array_map('tl_fmt_product', $rows), $total));
+}
+function h_admin_create_product(): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $product = tl_tx(function (PDO $pdo) use ($auth, $body) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $maxSort = q1($pdo, 'SELECT MAX(sort_order) AS m FROM products');
+        $now = tl_now();
+        $candidate = [
+            'id' => tl_uuid(),
+            'name' => trim((string)($body['name'] ?? '')),
+            'network' => (string)($body['network'] ?? 'trc20'),
+            'simulated_usdt_amount' => (float)($body['simulated_usdt_amount'] ?? 1000),
+            'demo_credit_cost' => (int)($body['demo_credit_cost'] ?? 60),
+            'description' => (string)($body['description'] ?? ''),
+            'icon' => (string)($body['icon'] ?? 'zap'),
+            'active' => !isset($body['active']) || $body['active'] ? 1 : 0,
+            'sort_order' => isset($body['sort_order']) ? (int)$body['sort_order'] : (int)($maxSort['m'] ?? 0) + 1,
+            'created_at' => $now, 'updated_at' => $now,
+        ];
+        tl_validate_product($candidate);
+        qExec($pdo, 'INSERT INTO products (id, name, network, simulated_usdt_amount, demo_credit_cost, description, icon, active, sort_order, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$candidate['id'], $candidate['name'], $candidate['network'], $candidate['simulated_usdt_amount'],
+             $candidate['demo_credit_cost'], $candidate['description'], $candidate['icon'], $candidate['active'],
+             $candidate['sort_order'], $now, $now]);
+        tl_audit($pdo, $admin, 'admin.product_create', 'product', $candidate['id'], $candidate['name']);
+        return $candidate;
+    });
+    tl_json(['product' => tl_fmt_product($product)]);
+}
+function h_admin_update_product(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $candidate = q1($pdo, 'SELECT * FROM products WHERE id = ?', [$id]);
+        if ($candidate === null) throw errNotFound('product');
+        if (isset($body['name'])) $candidate['name'] = trim((string)$body['name']);
+        if (isset($body['network'])) $candidate['network'] = (string)$body['network'];
+        if (isset($body['simulated_usdt_amount'])) $candidate['simulated_usdt_amount'] = (float)$body['simulated_usdt_amount'];
+        if (isset($body['demo_credit_cost'])) $candidate['demo_credit_cost'] = (int)$body['demo_credit_cost'];
+        if (isset($body['description'])) $candidate['description'] = (string)$body['description'];
+        if (isset($body['icon'])) $candidate['icon'] = (string)$body['icon'];
+        if (isset($body['active'])) $candidate['active'] = $body['active'] ? 1 : 0;
+        if (isset($body['sort_order'])) $candidate['sort_order'] = (int)$body['sort_order'];
+        tl_validate_product($candidate);
+        $candidate['updated_at'] = tl_now();
+        qExec($pdo, 'UPDATE products SET name = ?, network = ?, simulated_usdt_amount = ?, demo_credit_cost = ?, description = ?, icon = ?, active = ?, sort_order = ?, updated_at = ? WHERE id = ?',
+            [$candidate['name'], $candidate['network'], $candidate['simulated_usdt_amount'], $candidate['demo_credit_cost'],
+             $candidate['description'], $candidate['icon'], $candidate['active'], $candidate['sort_order'],
+             $candidate['updated_at'], $id]);
+        tl_audit($pdo, $admin, 'admin.product_update', 'product', $id,
+            "{$candidate['name']} active=" . ($candidate['active'] ? 'true' : 'false') . " cost={$candidate['demo_credit_cost']}");
+        return $candidate;
+    });
+    tl_json(['product' => tl_fmt_product($updated)]);
+}
+function h_admin_delete_product(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    tl_tx(function (PDO $pdo) use ($auth, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        if (qExec($pdo, 'DELETE FROM products WHERE id = ?', [$id]) === 0) throw errNotFound('product');
+        tl_audit($pdo, $admin, 'admin.product_delete', 'product', $id, 'product removed from catalogue');
+    });
+    tl_json(['ok' => true]);
+}
+function h_admin_reorder_products(): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $ids = $body['ids'] ?? null;
+    if (!is_array($ids)) throw errBad('invalid request body');
+    if (count($ids) > 1000) throw errBad('too many ids');
+    tl_tx(function (PDO $pdo) use ($auth, $ids) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        foreach ($ids as $id) {
+            if (q1($pdo, 'SELECT id FROM products WHERE id = ?', [(string)$id]) === null) {
+                throw errBad("unknown product id: $id");
+            }
+        }
+        foreach ($ids as $i => $id) {
+            qExec($pdo, 'UPDATE products SET sort_order = ?, updated_at = ? WHERE id = ?', [$i + 1, tl_now(), (string)$id]);
+        }
+        tl_audit($pdo, $admin, 'admin.product_reorder', 'product', null, count($ids) . ' products reordered');
+    });
+    tl_json(['ok' => true]);
+}
+
+/* ---------------- users ---------------- */
+function h_admin_users(): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    $where = [];
+    $params = [];
+    if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
+    $search = tl_search();
+    if ($search !== null) { $where[] = "(full_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR role LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+    $dir = ($_GET['dir'] ?? '') === 'asc' ? 'ASC' : 'DESC';
+    $order = match ($_GET['sort'] ?? '') {
+        'name' => "full_name $dir", 'email' => "email $dir", default => "created_at $dir",
+    };
+    $total = qCount($pdo, "SELECT COUNT(*) FROM users$whereSql", $params);
+    [$limit, $offset] = tl_page_params();
+    $rows = qAll($pdo, "SELECT * FROM users$whereSql ORDER BY $order LIMIT ? OFFSET ?", [...$params, $limit, $offset]);
+    tl_json(tl_paginate(array_map('tl_public_user', $rows), $total));
+}
+function h_admin_update_user(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $newRole = null;
+    if (isset($body['role'])) {
+        if (!in_array($body['role'], ['user', 'admin', 'super_admin'], true)) throw errBad('role must be user, admin or super_admin');
+        $newRole = (string)$body['role'];
+    }
+    $newStatus = null;
+    if (isset($body['status'])) {
+        if (!in_array($body['status'], ['active', 'suspended'], true)) throw errBad('status must be active or suspended');
+        $newStatus = (string)$body['status'];
+    }
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $id, $newRole, $newStatus) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $target = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$id]);
+        if ($target === null) throw errNotFound('user');
+        $roleChange = $newRole !== null && $newRole !== $target['role'];
+        $statusChange = $newStatus !== null && $newStatus !== $target['status'];
+        if ($admin['id'] === $target['id'] && ($roleChange || $statusChange)) {
+            throw errForbidden('you cannot change your own role or status');
+        }
+        if ($admin['role'] !== 'super_admin') {
+            if ($roleChange) throw errForbidden('only a super administrator can change roles');
+            if ($statusChange && $target['role'] !== 'user') {
+                throw errForbidden("only a super administrator can change an administrator's status");
+            }
+        }
+        if ($target['role'] === 'super_admin') {
+            $superCount = qCount($pdo, "SELECT COUNT(*) FROM users WHERE role = 'super_admin'");
+            if ($superCount <= 1 && (($roleChange && $newRole !== 'super_admin')
+                || ($statusChange && $newStatus === 'suspended'))) {
+                throw errBad('the last super administrator cannot be demoted or suspended');
+            }
+        }
+        if ($roleChange || $statusChange) {
+            qExec($pdo, 'UPDATE users SET role = ?, status = ?, auth_version = auth_version + 1 WHERE id = ?',
+                [$newRole ?? $target['role'], $newStatus ?? $target['status'], $id]);
+            tl_revoke_user_sessions($pdo, $id);
+            $target['role'] = $newRole ?? $target['role'];
+            $target['status'] = $newStatus ?? $target['status'];
+            tl_audit($pdo, $admin, 'admin.user_update', 'user', $id, "status={$target['status']} role={$target['role']}");
+        }
+        return $target;
+    });
+    tl_json(['user' => tl_public_user($updated)]);
+}
+/* Full user info for admin detail view. NEVER returns password_hash,
+   tokens or any secret — tl_public_user is an explicit allowlist. */
+function h_admin_user_detail(string $id): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    $user = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
+    if ($user === null) throw errNotFound('user');
+    $wallet = q1($pdo, 'SELECT demo_credit_balance FROM wallets WHERE user_id = ?', [$id]);
+    $count = fn(string $sql): int => qCount($pdo, $sql, [$id]);
+    $lastActivity = $user['last_login_at'] === null ? null : (int)$user['last_login_at'];
+    foreach (['runs', 'ledger', 'notifications', 'invoices', 'credit_requests'] as $table) {
+        $row = q1($pdo, "SELECT MAX(created_at) AS m FROM $table WHERE user_id = ?", [$id]);
+        if ($row !== null && $row['m'] !== null) {
+            $lastActivity = max($lastActivity ?? 0, (int)$row['m']);
+        }
+    }
+    tl_json([
+        'user' => tl_public_user($user),
+        'demo_credit_balance' => $wallet === null ? 0 : (int)$wallet['demo_credit_balance'],
+        'last_activity_at' => $lastActivity === null ? null : tl_iso($lastActivity),
+        'counts' => [
+            'runs' => $count('SELECT COUNT(*) FROM runs WHERE user_id = ?'),
+            'ledger_entries' => $count('SELECT COUNT(*) FROM ledger WHERE user_id = ?'),
+            'credit_requests' => $count('SELECT COUNT(*) FROM credit_requests WHERE user_id = ?'),
+            'pending_credit_requests' => $count("SELECT COUNT(*) FROM credit_requests WHERE user_id = ? AND status = 'pending'"),
+            'invoices' => $count('SELECT COUNT(*) FROM invoices WHERE user_id = ?'),
+            'paid_invoices' => $count("SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'verified_paid'"),
+            'notifications' => $count('SELECT COUNT(*) FROM notifications WHERE user_id = ?'),
+            'unread_notifications' => $count('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0'),
+            'testnet_records' => $count('SELECT COUNT(*) FROM testnet_records WHERE user_id = ?'),
+            'active_sessions' => qCount($pdo,
+                'SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?',
+                [$id, tl_now()]),
+        ],
+        // Comprehensive activity (stored data only; no support/docs
+        // activity is stored anywhere). Each list capped at 20, newest
+        // first; counts above give totals.
+        'recent' => [
+            'runs' => array_map('tl_fmt_run', qAll($pdo,
+                'SELECT * FROM runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+            'ledger' => array_map('tl_fmt_ledger', qAll($pdo,
+                'SELECT * FROM ledger WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+            'invoices' => array_map('tl_fmt_invoice', qAll($pdo,
+                'SELECT * FROM invoices WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+            'credit_requests' => array_map(fn($r) => tl_fmt_credit_request($r), qAll($pdo,
+                'SELECT * FROM credit_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+            'notifications' => array_map('tl_fmt_notification', qAll($pdo,
+                'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+            'testnet_records' => array_map('tl_fmt_testnet', qAll($pdo,
+                'SELECT * FROM testnet_records WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', [$id])),
+        ],
+    ]);
+}
+/* Delete a plain user account only (owner rule 2026-12-20): admin and
+   super_admin accounts can NEVER be deleted here, and nobody can delete
+   themselves. Hard delete, transaction-wrapped: all user-owned rows go
+   (sessions + previous hashes, password resets, wallet, ledger, runs,
+   testnet records, credit requests, notifications, invoices + payment
+   events, idempotency keys); references from other users' rows are
+   nullified (credit_requests.reviewed_by, ledger.actor_id,
+   audit_logs.actor_id — actor_email kept). The audit entry survives with
+   the deleted email + row counts. Bearer-token auth (not cookie), so no
+   ambient-credential CSRF surface; rate-limited like other admin writes. */
+function h_admin_delete_user(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $hasScreenshotCol = in_array('screenshot_file',
+        tl_credit_request_column_names(tl_db(), tl_driver()), true);
+    $screenshotFiles = [];
+    $deleted = tl_tx(function (PDO $pdo) use ($auth, $id, $hasScreenshotCol, &$screenshotFiles) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $target = q1($pdo, 'SELECT * FROM users WHERE id = ?' . tl_for_update(), [$id]);
+        if ($target === null) throw errNotFound('user');
+        if ($admin['id'] === $target['id']) {
+            throw errForbidden('you cannot delete your own account');
+        }
+        if ($target['role'] !== 'user') {
+            throw errForbidden('only plain user accounts can be deleted; admin and super-admin accounts cannot be deleted');
+        }
+        $counts = [];
+        $del = function (string $label, string $sql, array $params) use ($pdo, &$counts): void {
+            $counts[$label] = qExec($pdo, $sql, $params);
+        };
+        $del('payment_events', 'DELETE FROM payment_events WHERE invoice_id IN (SELECT id FROM invoices WHERE user_id = ?)', [$id]);
+        $del('invoices', 'DELETE FROM invoices WHERE user_id = ?', [$id]);
+        $del('notifications', 'DELETE FROM notifications WHERE user_id = ?', [$id]);
+        if ($hasScreenshotCol) {
+            $screenshotFiles = array_map(fn($r) => $r['screenshot_file'],
+                qAll($pdo, 'SELECT screenshot_file FROM credit_requests
+                            WHERE user_id = ? AND screenshot_file IS NOT NULL', [$id]));
+        }
+        $del('credit_requests', 'DELETE FROM credit_requests WHERE user_id = ?', [$id]);
+        $del('testnet_records', 'DELETE FROM testnet_records WHERE user_id = ?', [$id]);
+        $del('runs', 'DELETE FROM runs WHERE user_id = ?', [$id]);
+        $del('ledger', 'DELETE FROM ledger WHERE user_id = ?', [$id]);
+        $del('wallets', 'DELETE FROM wallets WHERE user_id = ?', [$id]);
+        $del('password_resets', 'DELETE FROM password_resets WHERE user_id = ?', [$id]);
+        $del('idempotency_keys', 'DELETE FROM idempotency_keys WHERE user_id = ?', [$id]);
+        $del('session_previous_hashes', 'DELETE FROM session_previous_hashes WHERE session_id IN (SELECT id FROM sessions WHERE user_id = ?)', [$id]);
+        $del('sessions', 'DELETE FROM sessions WHERE user_id = ?', [$id]);
+        qExec($pdo, 'UPDATE credit_requests SET reviewed_by = NULL WHERE reviewed_by = ?', [$id]);
+        qExec($pdo, 'UPDATE ledger SET actor_id = NULL WHERE actor_id = ?', [$id]);
+        qExec($pdo, 'UPDATE audit_logs SET actor_id = NULL WHERE actor_id = ?', [$id]);
+        if (qExec($pdo, 'DELETE FROM users WHERE id = ?', [$id]) === 0) throw errNotFound('user');
+        $summary = implode(' ', array_map(fn($k, $v) => "$k=$v", array_keys($counts), $counts));
+        tl_audit($pdo, $admin, 'admin.user_delete', 'user', $id,
+            "deleted plain user {$target['email']} ({$target['full_name']}); rows removed: $summary");
+        return ['id' => $id, 'email' => $target['email'], 'full_name' => $target['full_name']];
+    });
+    foreach ($screenshotFiles as $file) tl_delete_screenshot($file);
+    tl_json(['ok' => true, 'deleted_user' => $deleted]);
+}
+function h_admin_reset_user_password(string $id): void {
+    $auth = tl_require_super();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $newPassword = (string)($body['new_password'] ?? '');
+    $issues = tl_password_issues($newPassword);
+    if ($issues) throw errBad('password needs ' . implode(', ', $issues));
+    $newHash = tl_hash_password($newPassword);
+    tl_tx(function (PDO $pdo) use ($auth, $id, $newHash) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'super');
+        $target = q1($pdo, 'SELECT * FROM users WHERE id = ?', [$id]);
+        if ($target === null) throw errNotFound('user');
+        if ($target['auth_provider'] !== 'local') throw errBad('password reset applies to local accounts only');
+        qExec($pdo, 'UPDATE users SET password_hash = ?, auth_version = auth_version + 1 WHERE id = ?', [$newHash, $id]);
+        tl_revoke_user_sessions($pdo, $id);
+        tl_audit($pdo, $admin, 'admin.password_reset', 'user', $id, 'password reset by super administrator; all sessions revoked');
+    });
+    tl_json(['ok' => true]);
+}
+function h_admin_user_simulations(string $id): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    if (q1($pdo, 'SELECT id FROM users WHERE id = ?', [$id]) === null) throw errNotFound('user');
+    tl_json(tl_runs_query($pdo, $id));
+}
+
+/* ---------------- credits ---------------- */
+function h_admin_adjust_credits(): void {
+    $auth = tl_require_super();
+    $admin = $auth['user'];
+    tl_admin_rate($admin);
+    $body = tl_body();
+    $userId = (string)($body['user_id'] ?? '');
+    $amount = (int)($body['amount'] ?? 0);
+    $reason = trim((string)($body['reason'] ?? ''));
+    if ($userId === $admin['id']) throw errForbidden('you cannot adjust your own credits');
+    $key = tl_idempotency_key_required();
+    if ($amount === 0 || abs($amount) > 1000000) throw errBad('amount must be non-zero and within ±1,000,000 credits');
+    if (strlen($reason) < 4 || strlen($reason) > 500) throw errBad('an adjustment reason is required for the audit log');
+    $fingerprint = hash('sha256', "admin_credit_adjust:$userId:$amount:$reason");
+    $response = tl_tx(function (PDO $pdo) use ($auth, $key, $userId, $amount, $reason, $fingerprint) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'super');
+        $replay = tl_idempotent_replay($pdo, 'admin_credit_adjust', $key, $admin['id'], $fingerprint);
+        if ($replay !== null) return $replay;
+        if (q1($pdo, 'SELECT id FROM users WHERE id = ?', [$userId]) === null) throw errNotFound('user');
+        $entry = tl_apply_credit_delta($pdo, $userId, $amount,
+            $amount > 0 ? 'admin_grant' : 'admin_deduct', $reason, null, $admin['id']);
+        tl_notify($pdo, $userId, 'Credits adjusted',
+            'An administrator ' . ($amount > 0 ? 'granted' : 'deducted') . ' ' . abs($amount) . " fictional credits. Reason: $reason", 'info');
+        tl_audit($pdo, $admin, 'admin.credit_adjust', 'demo_wallet', $userId, "$amount credits: $reason");
+        $response = ['wallet' => tl_wallet($pdo, $userId), 'entry' => tl_fmt_ledger($entry)];
+        tl_record_idempotency($pdo, 'admin_credit_adjust', $key, $admin['id'], $fingerprint, $response);
+        return $response;
+    });
+    tl_json($response);
+}
+function h_admin_credit_requests(): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    $where = [];
+    $params = [];
+    if (!empty($_GET['status'])) { $where[] = 'r.status = ?'; $params[] = (string)$_GET['status']; }
+    $search = tl_search();
+    if ($search !== null) { $where[] = "(r.reason LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+    $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+    $from = "FROM credit_requests r LEFT JOIN users u ON u.id = r.user_id$whereSql";
+    $total = qCount($pdo, "SELECT COUNT(*) $from", $params);
+    [$limit, $offset] = tl_page_params();
+    // tx_dup_count flags legacy duplicate hashes (new duplicates are
+    // blocked at submit). Guarded for pre-migration databases.
+    $dupSelect = in_array('tx_hash', tl_credit_request_column_names($pdo, tl_driver()), true)
+        ? ", (SELECT COUNT(*) FROM credit_requests d
+              WHERE d.tx_hash IS NOT NULL AND r.tx_hash IS NOT NULL
+                AND LOWER(d.tx_hash) = LOWER(r.tx_hash)) AS tx_dup_count"
+        : ', 0 AS tx_dup_count';
+    $rows = qAll($pdo, "SELECT r.*, u.full_name AS req_name, u.email AS req_email$dupSelect $from ORDER BY r.created_at DESC LIMIT ? OFFSET ?",
+        [...$params, $limit, $offset]);
+    $items = array_map(fn($r) => tl_fmt_credit_request($r, ['full_name' => $r['req_name'], 'email' => $r['req_email']]), $rows);
+    tl_json(tl_paginate($items, $total));
+}
+function h_admin_review_credit_request(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $approve = !empty($body['approve']);
+    $note = isset($body['note']) ? trim((string)$body['note']) : null;
+    if ($note === '') $note = null;
+    if ($note !== null && strlen($note) > 500) throw errBad('review note is too long');
+    if (!$approve && $note === null) {
+        throw errBad('give a reason when rejecting a credit request');
+    }
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $id, $approve, $note) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $request = q1($pdo, 'SELECT * FROM credit_requests WHERE id = ?' . tl_for_update(), [$id]);
+        if ($request === null) throw errNotFound('credit request');
+        if ($request['user_id'] === $admin['id']) throw errForbidden('you cannot review your own credit request');
+        if ($request['status'] !== 'pending') throw errConflict('already_reviewed', 'this request was already reviewed');
+        if ($approve) {
+            try {
+                tl_apply_credit_delta($pdo, $request['user_id'], (int)$request['amount'], 'credit_request_approved',
+                    "Approved credit request: {$request['reason']}", $request['id'], $admin['id']);
+            } catch (ApiError $e) {
+                throw errBad($e->getMessage());
+            }
+        }
+        $status = $approve ? 'approved' : 'rejected';
+        qExec($pdo, 'UPDATE credit_requests SET status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ? WHERE id = ?',
+            [$status, $admin['id'], $note, tl_now(), $id]);
+        $request = q1($pdo, 'SELECT * FROM credit_requests WHERE id = ?', [$id]);
+        tl_notify($pdo, $request['user_id'],
+            $approve ? 'Credit request approved' : 'Credit request rejected',
+            "{$request['amount']} fictional credits — " . ($note ?? 'reviewed by administrator'),
+            $approve ? 'success' : 'warning');
+        tl_audit($pdo, $admin, 'admin.credit_request_review', 'credit_request', $id, "$status {$request['amount']} credits");
+        return $request;
+    });
+    tl_json(['request' => tl_fmt_credit_request($updated)]);
+}
+/** Serve a credit-request payment screenshot to admins only. There is no
+    public URL for screenshots; the stored random filename is never sent. */
+function h_admin_credit_request_screenshot(string $id): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    tl_ensure_credit_purchase_schema($pdo, tl_driver());
+    $request = q1($pdo, 'SELECT screenshot_file, screenshot_mime FROM credit_requests WHERE id = ?', [$id]);
+    if ($request === null) throw errNotFound('credit request');
+    $mime = (string)($request['screenshot_mime'] ?? '');
+    $path = tl_screenshot_path($request['screenshot_file'] ?? null);
+    if ($path === null || !isset(tl_screenshot_mime_ext()[$mime])) {
+        throw errNotFound('screenshot');
+    }
+    $ext = tl_screenshot_mime_ext()[$mime];
+    http_response_code(200);
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . filesize($path));
+    header('Content-Disposition: inline; filename="payment-screenshot.' . $ext . '"');
+    header('Cache-Control: private, no-store');
+    readfile($path);
+}
+
+/* ---------------- payments ---------------- */
+function h_admin_payments(): void {
+    tl_require_admin();
+    $result = tl_tx(function (PDO $pdo) {
+        tl_expire_invoices($pdo);
+        $where = [];
+        $params = [];
+        if (!empty($_GET['status'])) { $where[] = 'status = ?'; $params[] = (string)$_GET['status']; }
+        $search = tl_search();
+        if ($search !== null) { $where[] = "(reference LIKE ? ESCAPE '\\' OR plan_name LIKE ? ESCAPE '\\' OR user_id LIKE ? ESCAPE '\\')"; array_push($params, $search, $search, $search); }
+        $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+        $total = qCount($pdo, "SELECT COUNT(*) FROM invoices$whereSql", $params);
+        [$limit, $offset] = tl_page_params();
+        $rows = qAll($pdo, "SELECT * FROM invoices$whereSql ORDER BY created_at DESC LIMIT ? OFFSET ?", [...$params, $limit, $offset]);
+        return tl_paginate(array_map('tl_fmt_invoice', $rows), $total);
+    });
+    tl_json($result);
+}
+function h_admin_review_payment(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $action = (string)($body['action'] ?? '');
+    $note = isset($body['note']) ? (string)$body['note'] : null;
+    if (!in_array($action, ['reject', 'mark_refunded'], true)) {
+        throw errBad('manual review cannot approve payments or grant access; only reject / mark_refunded are allowed. Access requires independently verified payment.');
+    }
+    if ($action === 'mark_refunded' && $auth['user']['role'] !== 'super_admin') {
+        throw errForbidden('only a super administrator can mark an invoice refunded');
+    }
+    if ($note !== null && strlen($note) > 500) throw errBad('review note is too long');
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $id, $action, $note) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], $action === 'mark_refunded' ? 'super' : 'admin');
+        tl_expire_invoices($pdo);
+        $invoice = q1($pdo, 'SELECT * FROM invoices WHERE id = ?' . tl_for_update(), [$id]);
+        if ($invoice === null) throw errNotFound('invoice');
+        if ($invoice['user_id'] === $admin['id']) throw errForbidden('you cannot review your own payment');
+        if ($action === 'reject') {
+            if ($invoice['status'] !== 'awaiting_payment') {
+                throw errConflict('invoice_state_conflict', "cannot reject an invoice in status {$invoice['status']}");
+            }
+            qExec($pdo, "UPDATE invoices SET status = 'rejected' WHERE id = ?", [$id]);
+            $invoice['status'] = 'rejected';
+        } else { // mark_refunded: verified_paid only; refunded is closed
+            if ($invoice['status'] !== 'verified_paid') {
+                throw errConflict('invoice_state_conflict', "cannot mark refunded an invoice in status {$invoice['status']}");
+            }
+            $invoice = tl_refund_paid_invoice($pdo, $invoice);
+        }
+        tl_audit($pdo, $admin, 'admin.payment_review', 'payment_invoice', $id, "$action: " . ($note ?? ''));
+        return $invoice;
+    });
+    tl_json(['invoice' => tl_fmt_invoice($updated)]);
+}
+
+/* ---------------- settings / announcements / networks / plans / audit ---------------- */
+function h_admin_settings(): void {
+    tl_require_admin();
+    tl_json(['settings' => tl_fmt_settings(tl_settings(tl_db()))]);
+}
+function h_admin_update_settings(): void {
+    $auth = tl_require_super();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $body) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'super');
+        $candidate = tl_settings($pdo);
+        if (isset($body['app_name'])) $candidate['app_name'] = (string)$body['app_name'];
+        if (isset($body['maintenance_mode'])) $candidate['maintenance_mode'] = (bool)$body['maintenance_mode'];
+        if (isset($body['maintenance_message'])) $candidate['maintenance_message'] = (string)$body['maintenance_message'];
+        if (isset($body['announcement_banner'])) $candidate['announcement_banner'] = (string)$body['announcement_banner'];
+        if (isset($body['feature_flags']) && is_array($body['feature_flags'])) {
+            foreach (['simulator_enabled', 'testnet_mode_visible', 'crypto_payments_enabled', 'credit_requests_enabled', 'registrations_open'] as $flag) {
+                if (isset($body['feature_flags'][$flag])) $candidate['feature_flags'][$flag] = (bool)$body['feature_flags'][$flag];
+            }
+        }
+        if (array_key_exists('payment_wallet_address', $body) || array_key_exists('payment_wallet_network', $body)) {
+            $address = array_key_exists('payment_wallet_address', $body)
+                ? $body['payment_wallet_address'] : ($candidate['payment_wallet_address'] ?? '');
+            $network = array_key_exists('payment_wallet_network', $body)
+                ? $body['payment_wallet_network'] : ($candidate['payment_wallet_network'] ?? '');
+            if (!is_string($address) || !is_string($network)) {
+                throw errBad('payment wallet address and network must be strings');
+            }
+            [$candidate['payment_wallet_address'], $candidate['payment_wallet_network']]
+                = tl_validate_payment_wallet($address, $network);
+        }
+        if (trim($candidate['app_name']) === '' || strlen($candidate['app_name']) > 80) throw errBad('app name must be 1-80 characters');
+        if (strlen($candidate['maintenance_message']) > 500) throw errBad('maintenance message is too long');
+        if (strlen($candidate['announcement_banner']) > 500) throw errBad('announcement banner is too long');
+        $candidate['updated_at'] = tl_now();
+        qExec($pdo, 'UPDATE settings SET data = ? WHERE id = 1', [json_encode($candidate)]);
+        tl_audit($pdo, $admin, 'admin.settings_update', 'settings', null,
+            'maintenance=' . ($candidate['maintenance_mode'] ? 'true' : 'false')
+            . ' payment_wallet=' . (($candidate['payment_wallet_network'] ?? '') !== ''
+                ? $candidate['payment_wallet_network'] . ' '
+                    . ((($candidate['payment_wallet_address'] ?? '') !== '') ? 'set' : 'cleared')
+                : 'unset'));
+        return $candidate;
+    });
+    tl_json(['settings' => tl_fmt_settings($updated)]);
+}
+function tl_validate_announcement(array $a): void {
+    if (strlen(trim($a['title'])) < 3 || strlen($a['title']) > 200) throw errBad('announcement title must be 3-200 characters');
+    if (strlen(trim($a['body'])) < 3 || strlen($a['body']) > 5000) throw errBad('announcement body must be 3-5000 characters');
+}
+function h_admin_announcements(): void {
+    tl_require_admin();
+    $rows = qAll(tl_db(), 'SELECT * FROM announcements ORDER BY created_at DESC');
+    tl_json(['items' => array_map('tl_fmt_announcement', $rows)]);
+}
+function h_admin_create_announcement(): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $announcement = tl_tx(function (PDO $pdo) use ($auth, $body) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $now = tl_now();
+        $candidate = [
+            'id' => tl_uuid(), 'title' => trim((string)($body['title'] ?? '')),
+            'body' => trim((string)($body['body'] ?? '')),
+            'active' => !isset($body['active']) || $body['active'] ? 1 : 0,
+            'created_at' => $now, 'updated_at' => $now,
+        ];
+        tl_validate_announcement($candidate);
+        qExec($pdo, 'INSERT INTO announcements (id, title, body, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [$candidate['id'], $candidate['title'], $candidate['body'], $candidate['active'], $now, $now]);
+        if ($candidate['active']) {
+            foreach (qAll($pdo, 'SELECT id FROM users') as $u) {
+                tl_notify($pdo, $u['id'], $candidate['title'], $candidate['body'], 'announcement');
+            }
+        }
+        tl_audit($pdo, $admin, 'admin.announcement_create', 'announcement', $candidate['id'], $candidate['title']);
+        return $candidate;
+    });
+    tl_json(['announcement' => tl_fmt_announcement($announcement)]);
+}
+function h_admin_update_announcement(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        $candidate = q1($pdo, 'SELECT * FROM announcements WHERE id = ?', [$id]);
+        if ($candidate === null) throw errNotFound('announcement');
+        if (isset($body['title'])) $candidate['title'] = trim((string)$body['title']);
+        if (isset($body['body'])) $candidate['body'] = trim((string)$body['body']);
+        if (isset($body['active'])) $candidate['active'] = $body['active'] ? 1 : 0;
+        tl_validate_announcement($candidate);
+        $candidate['updated_at'] = tl_now();
+        qExec($pdo, 'UPDATE announcements SET title = ?, body = ?, active = ?, updated_at = ? WHERE id = ?',
+            [$candidate['title'], $candidate['body'], $candidate['active'], $candidate['updated_at'], $id]);
+        tl_audit($pdo, $admin, 'admin.announcement_update', 'announcement', $id, $candidate['title']);
+        return $candidate;
+    });
+    tl_json(['announcement' => tl_fmt_announcement($updated)]);
+}
+function h_admin_delete_announcement(string $id): void {
+    $auth = tl_require_admin();
+    tl_admin_rate($auth['user']);
+    tl_tx(function (PDO $pdo) use ($auth, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'admin');
+        if (qExec($pdo, 'DELETE FROM announcements WHERE id = ?', [$id]) === 0) throw errNotFound('announcement');
+        tl_audit($pdo, $admin, 'admin.announcement_delete', 'announcement', $id, 'announcement deleted');
+    });
+    tl_json(['ok' => true]);
+}
+function h_admin_networks(): void {
+    tl_require_admin();
+    h_networks_body();
+}
+function h_networks_body(): void {
+    $rows = qAll(tl_db(), 'SELECT * FROM networks');
+    $order = ['trc20' => 0, 'erc20' => 1, 'bep20' => 2];
+    usort($rows, fn($a, $b) => ($order[$a['id']] ?? 9) <=> ($order[$b['id']] ?? 9));
+    tl_json(['items' => array_map('tl_fmt_network', $rows)]);
+}
+function h_admin_update_network(string $id): void {
+    $auth = tl_require_super();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    // Only `enabled` may be patched; unknown fields rejected, as Rust.
+    foreach (array_keys($body) as $field) {
+        if ($field !== 'enabled') throw errBad("unknown field '$field'");
+    }
+    if (!isset($body['enabled']) || !is_bool($body['enabled'])) throw errBad('enabled must be a boolean');
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $id, $body) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'super');
+        $network = q1($pdo, 'SELECT * FROM networks WHERE id = ?', [$id]);
+        if ($network === null) throw errNotFound('network');
+        qExec($pdo, 'UPDATE networks SET enabled = ? WHERE id = ?', [$body['enabled'] ? 1 : 0, $id]);
+        $network['enabled'] = $body['enabled'] ? 1 : 0;
+        tl_audit($pdo, $admin, 'admin.network_update', 'network', $id, 'enabled=' . ($body['enabled'] ? 'true' : 'false'));
+        return $network;
+    });
+    tl_json(['network' => tl_fmt_network($updated)]);
+}
+function h_admin_plans(): void {
+    tl_require_admin();
+    $rows = qAll(tl_db(), 'SELECT * FROM plans ORDER BY duration_days');
+    tl_json(['items' => array_map('tl_fmt_plan', $rows)]);
+}
+function h_admin_update_plan(string $id): void {
+    $auth = tl_require_super();
+    tl_admin_rate($auth['user']);
+    $body = tl_body();
+    if (isset($body['features'])) {
+        $features = $body['features'];
+        if (!is_array($features) || count($features) > 20
+            || array_filter($features, fn($f) => !is_string($f) || $f === '' || strlen($f) > 100)) {
+            throw errBad('features must be at most 20 items of 1-100 characters');
+        }
+        throw errBad('plan features are not supported by this schema');
+    }
+    $updated = tl_tx(function (PDO $pdo) use ($auth, $body, $id) {
+        $admin = tl_revalidate($pdo, $auth['user'], (string)$auth['claims']['sid'], 'super');
+        $candidate = q1($pdo, 'SELECT * FROM plans WHERE id = ?', [$id]);
+        if ($candidate === null) throw errNotFound('plan');
+        if (isset($body['name'])) $candidate['name'] = trim((string)$body['name']);
+        if (isset($body['price_amount'])) $candidate['price_amount'] = (string)$body['price_amount'];
+        if (isset($body['price_currency'])) $candidate['price_currency'] = (string)$body['price_currency'];
+        if (isset($body['duration_days'])) $candidate['duration_days'] = (int)$body['duration_days'];
+        if (isset($body['description'])) $candidate['description'] = (string)$body['description'];
+        if (isset($body['active'])) $candidate['active'] = $body['active'] ? 1 : 0;
+        if (trim($candidate['name']) === '' || strlen($candidate['name']) > 120) throw errBad('plan name must be 1-120 characters');
+        if (!is_numeric($candidate['price_amount'])) throw errBad('price amount must be a number');
+        $price = (float)$candidate['price_amount'];
+        if (!is_finite($price) || $price <= 0 || $price > 1000000) throw errBad('price amount must be between 0 and 1,000,000');
+        if (strlen($candidate['price_currency']) < 3 || strlen($candidate['price_currency']) > 5) throw errBad('price currency must be a 3-5 letter code');
+        if ((int)$candidate['duration_days'] < 1 || (int)$candidate['duration_days'] > 3650) throw errBad('duration must be 1-3650 days');
+        if (strlen($candidate['description']) > 2000) throw errBad('description is too long');
+        qExec($pdo, 'UPDATE plans SET name = ?, price_amount = ?, price_currency = ?, duration_days = ?, description = ?, active = ? WHERE id = ?',
+            [$candidate['name'], $candidate['price_amount'], $candidate['price_currency'],
+             $candidate['duration_days'], $candidate['description'], $candidate['active'], $id]);
+        tl_audit($pdo, $admin, 'admin.plan_update', 'plan', $id,
+            "{$candidate['name']} {$candidate['price_amount']} {$candidate['price_currency']}");
+        return $candidate;
+    });
+    tl_json(['plan' => tl_fmt_plan($updated)]);
+}
+function h_admin_audit_logs(): void {
+    tl_require_admin();
+    $pdo = tl_db();
+    $where = [];
+    $params = [];
+    $search = tl_search();
+    if ($search !== null) {
+        $where[] = "(action LIKE ? ESCAPE '\\' OR target_type LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR actor_email LIKE ? ESCAPE '\\')";
+        array_push($params, $search, $search, $search, $search);
+    }
+    $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+    $total = qCount($pdo, "SELECT COUNT(*) FROM audit_logs$whereSql", $params);
+    [$limit, $offset] = tl_page_params();
+    $rows = qAll($pdo, "SELECT * FROM audit_logs$whereSql ORDER BY created_at DESC LIMIT ? OFFSET ?", [...$params, $limit, $offset]);
+    tl_json(tl_paginate(array_map('tl_fmt_audit', $rows), $total));
+}
