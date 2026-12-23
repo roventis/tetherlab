@@ -1,0 +1,417 @@
+<div align="center">
+
+# TETHERLAB
+
+### Learn how USDT transfers work — without risking a cent.
+
+F USDT testnet software: a native Windows desktop app for users,
+a public landing website showing the software, an admin panel, and one shared backend linked to both — with fictional
+local values, read-only testnet configuration, and security treated as a
+feature. Live: https://tetherlab.gt.tc (software v0.1.18; website+admin+API
+LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
+`/api/health` database_ready:true, config.php/install.lock intact, update
+zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
+yet — admin must set it in admin Settings before credit purchases work).
+
+> **v0.1.31 (2026-12-23, Android package fix + centered login):**
+> v0.1.29/v0.1.30 still gave "App not installed as package appears to
+> be invalid" on the owner's Android 16 iQOO. Root defect found in the
+> APK bytes: hand-rolled packaging shipped **no classes.dex** and no
+> `android:hasCode="false"`, with the framework `NativeActivity` as
+> the launcher. v0.1.31 packages the standard way: real
+> `MainActivity extends NativeActivity` compiled to classes.dex
+> (javac + d8 + aapt2 + zipalign + apksigner; Gradle project in
+> `apps/android/gradle-project` mirrors it), targetSdk 35,
+> compileSdk 35, minSdk 21, 16KB-page-aligned native libs. Login and
+> register redesigned professional: form card centered in the middle
+> of the screen, labelled fields, dark only. Delete old APK download,
+> install v0.1.31 fresh. Phone install verify pending.
+>
+> **v0.1.30 (2026-12-23, Android dark-only + install fix):** Android
+> app is now **dark theme only** (no toggle; splash/login/all pages
+> dark, dark window background; desktop keeps dark/white). Owner phone
+> (iQOO Z3) reported "App not installed as package appears to be
+> invalid" for v0.1.29: the v0.1.29 APK bytes verify clean here
+> (resources.arsc STORED + 4-byte aligned, native .so STORED +
+> page-aligned, zipalign -c PASS, apksigner v1+v2+v3 PASS, GitHub
+> asset digest = local SHA) — no structural defect found; the 36MB
+> stored-lib APK most likely downloaded truncated/corrupt on the
+> phone. v0.1.30 hardens packaging: native libs compressed with
+> `extractNativeLibs=true` (APK ~17MB, half the download), ELF
+> 16KB-page alignment, explicit extractNativeLibs, adaptive icon,
+> dark AppTheme. Delete the old download, download v0.1.30 fresh,
+> confirm ~17MB complete, then Install. Desktop exe bumped in same
+> release for auto-update.
+>
+> **v0.1.29 (2026-12-22, Android app + software):** TETHERLAB Android
+> app in Rust + Slint (`apps/android`), same theme/style/design tokens,
+> fonts and icons as the desktop software, layout adapted to phone
+> portrait with bottom navigation. Pages: splash/restoring, login +
+> register + Remember me, overview, USDT 90/180 cards + Buy confirm
+> (Pending, no wallet address), wallet/credit request, transactions
+> (Deposit/USDT same-to-same tabs), subscription, notifications,
+> support messages, settings. Connected to the live website API
+> https://tetherlab.gt.tc/api (same ApiClient incl. InfinityFree AES
+> challenge solve + refresh rotation). ONE universal APK
+> `TETHERLAB-Android-v0.1.29.apk` (arm64-v8a + x86_64, minSdk 21 =
+> Android 5.0+, dev-signed for sideload install; armeabi-v7a not
+> included — no Skia prebuilt for armv7). Desktop exe in the same
+> release so auto-update keeps working. Screenshot-upload picker is
+> not in the Android app yet (credit request tells the user to use
+> desktop/support). Emulator/device test NOT done (no KVM in build VM);
+> rendered UI evidence screenshots in docs/screenshots/android-*.
+>
+> **v0.1.28 (2026-12-22, software only):** "Remember me" checkbox on the
+> login page (and register), default ON. Checked: email is remembered on
+> this PC and prefilled next open, and the session stays signed in across
+> close/reopen. Unchecked: saved email is cleared and the session is not
+> persisted — sign in again next open. Password is never stored anywhere;
+> email lives in a local pref file, the refresh token stays in Windows
+> Credential Manager. Sign out keeps the remembered email prefilled.
+> GitHub gallery refreshed to current UI (login/splash/overview/USDT/
+> rail/transactions/settings/admin), stale screenshots removed from the
+> README. Tests native lib 35/35 + first-click PASS.
+>
+> **v0.1.26 (2026-12-21, API only — deploy
+> tetherlab-api-v0.1.26.zip to /htdocs/api, no static/software change):**
+> live admin/software login 500 fixed. Root cause: device-schema DDL
+> (CREATE TABLE) ran inside the login/register transaction; MySQL
+> implicitly commits on DDL, so PDO commit threw "no active
+> transaction" after the password verified — correct passwords 500'd
+> ("could not be completed"), wrong ones still 401'd, since v0.1.19.
+> Schema ensure now runs before the transaction and tl_tx commit is
+> guarded. Reproduced + verified on local MariaDB (correct login 200 +
+> cookie, wrong 401, register 200, suspended 403); PHP 384/384.
+>
+> **v0.1.27 (2026-12-21, software only):** login-page "Cannot reach
+> the TETHERLAB server" hardened — that banner is the boot
+> GET /config/public transport failure (parse/HTTP errors show
+> differently); boot now retries config 4x with backoff, GET transport
+> failures retry once with challenge cookie cleared, challenge
+> re-solves up to 3 attempts, error shows failure class
+> (timeout/connection failed/redirects/interrupted), duplicated
+> reload hint removed, and a real Reload button added (none existed).
+> Startup splash: booting defaults true, "Restoring your session…"
+> logo splash shows until config+session restore finish — no login
+> form flash on reopen. Native lib tests 34/34. Screenshots
+> software-splash-white/dark-v0.1.27.png.
+>
+> **v0.1.25 (2026-12-21, software+website/admin+backend; folds in the
+> v0.1.24 login error-message fix — deploy v0.1.25 only):** every product
+> has 90-day and 180-day options, each with its own credit price set per
+> product in admin Add/Edit Product (existing products: current price
+> becomes 90-day, 180-day starts equal until admin edits); software cards
+> have a 90/180 selector, Buy confirm shows duration+price+balance after,
+> order/history/admin Orders show duration, server picks the price.
+> Admin (and desktop web) login fixed for browser-saved password autofill:
+> real form, stable name/id, autocomplete username/current-password,
+> submit reads FormData so autofilled values are never lost. Software
+> header: single-letter F removed, Messages icon aligned with
+> theme/minimize/close; expanding side panel overlays content instead of
+> pushing/clipping it; Transactions top-right blue "LOCAL · fictional"
+> chip removed. Tests PHP 382/382, Rust API 92/92, native + first-click,
+> admin/desktop typecheck+build. Deploy static+api v0.1.25 zips via owner
+> browser, never config/lock.
+>
+> **v0.1.24 (2026-12-21, website/admin only, software stays v0.1.23):** admin sign-in errors fixed — rate-limit (429) and server errors no longer show as "check your credentials"; only a real 401 does. Deploy tetherlab-static-v0.1.24.zip to /htdocs via owner browser (api zip unchanged code). Admin login itself verified locally (PHP 346/346 incl. super-admin login).
+>
+> **v0.1.23 (2026-12-21):** Deposit/USDT history same-to-same shared layout; Overview Activity removed, Volume→USDT; products small cards grid with USDT + Tron/Ethereum/BNB icons, Start→Buy confirm (price/credits/balance, in-app only, no external wallet), Pending order in history + admin user Orders (Complete/Reject-refund); box grids for Settings (fits 1024×640), Subscription, Notifications, Wallet, Networks, Payments, Support; header Messages icon redesigned; admin typing focus-jump fixed (dialog mount-only focus, verified multi-digit typing stays put). Tests PHP 346/346, Rust API 86/86.
+>
+> **v0.1.22 (2026-12-21):** Software: permanent left icon-only rail
+> (symbols only), bottom arrow expands/slides to show names, collapse
+> back; hamburger removed from header; Deposit History removed from
+> rail; Overview Network breakdown + Recent runs removed; Transactions
+> page only two options (left Deposit history, right USDT history);
+> live announcements polling banner/toast. Admin/website: live
+> announcements create/edit/enable/disable/schedule (start/end),
+> public endpoint, landing banner when active. Admin Products search
+> internal error fixed (portable `ESCAPE '!'`). Tests: PHP 327/327,
+> Rust API 83/83, native first-click PASS.
+
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
+[![Slint](https://img.shields.io/badge/Slint-1.19.1-blue)](https://slint.dev/)
+[![React](https://img.shields.io/badge/React-19-61dafb?logo=react)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript)](https://www.typescriptlang.org/)
+[![Axum](https://img.shields.io/badge/Axum-0.8-black)](https://github.com/tokio-rs/axum)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-003b57?logo=sqlite)](https://www.sqlite.org/)
+[![Status](https://img.shields.io/badge/status-PARTIAL-yellow)](#status)
+[![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)](#license)
+
+</div>
+
+> **Truth rules.** USDT and credits in TETHERLAB are fictional, have no cash
+> value, and are never redeemable. Testnet mode is separate and read-only in
+> this build: no broadcast, and no fabricated hashes, confirmations,
+> balances, contracts, or payment addresses. Subscription payments buy
+> software access only, granted solely after independent webhook
+> verification. No seed phrases or private keys are ever requested.
+> TETHERLAB is not affiliated with Tether and does not issue, sell, custody,
+> or redeem USDT.
+
+## Screenshots
+
+All software screenshots are the current UI at 1024×640, white and dark.
+
+| Login — Remember me (white) | Login — Remember me (dark) |
+| --- | --- |
+| ![Login with Remember me, white](docs/screenshots/software-login-white-v0.1.28.png) | ![Login with Remember me, dark](docs/screenshots/software-login-dark-v0.1.28.png) |
+
+| Restoring-session splash (white) | Restoring-session splash (dark) |
+| --- | --- |
+| ![Splash, white](docs/screenshots/software-splash-white-v0.1.27.png) | ![Splash, dark](docs/screenshots/software-splash-dark-v0.1.27.png) |
+
+| Overview (white) | Overview (dark) |
+| --- | --- |
+| ![Overview, white](docs/screenshots/software-overview-white-v0.1.28.png) | ![Overview, dark](docs/screenshots/software-overview-dark-v0.1.28.png) |
+
+| USDT — 90/180-day prices (white) | USDT — 90/180-day prices (dark) |
+| --- | --- |
+| ![USDT duration prices, white](docs/screenshots/software-usdt-duration-white-v0.1.25.png) | ![USDT duration prices, dark](docs/screenshots/software-usdt-duration-dark-v0.1.25.png) |
+| ![Buy confirm, 180 days](docs/screenshots/software-buy-confirm-duration-v0.1.25.png) | ![Admin — Add product, 90/180-day prices](docs/screenshots/admin-add-product-duration-v0.1.25.png) |
+
+| Side rail expanded, overlay (white) | Side rail expanded, overlay (dark) |
+| --- | --- |
+| ![Rail expanded overlay, white](docs/screenshots/software-rail-expanded-white-v0.1.28.png) | ![Rail expanded overlay, dark](docs/screenshots/software-rail-expanded-dark-v0.1.28.png) |
+
+| Transactions (white) | Transactions (dark) |
+| --- | --- |
+| ![Transactions, white](docs/screenshots/software-transactions-white-v0.1.25.png) | ![Transactions, dark](docs/screenshots/software-transactions-dark-v0.1.25.png) |
+
+| Settings — compact boxes (white) | Settings — compact boxes (dark) |
+| --- | --- |
+| ![Settings boxes, white](docs/screenshots/software-settings-white-v0.1.23.png) | ![Settings boxes, dark](docs/screenshots/software-settings-dark-v0.1.23.png) |
+
+| Android login (dark only) | Android splash (dark only) |
+| --- | --- |
+| ![Android login, dark](docs/screenshots/android-login-dark-v0.1.31.png) | ![Android splash, dark](docs/screenshots/android-splash-dark-v0.1.31.png) |
+
+| Android overview (dark only) | Android USDT 90/180 + Buy (dark only) |
+| --- | --- |
+| ![Android overview, dark](docs/screenshots/android-overview-dark-v0.1.31.png) | ![Android USDT, dark](docs/screenshots/android-usdt-dark-v0.1.31.png) |
+
+| Website — public landing (features / download, no admin, no user login) |
+| --- |
+| ![Website landing page](docs/screenshots/website-landing-v0.1.21.png) |
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Native desktop** | Slint 1.19.1 + Rust, Winit, FemtoVG/OpenGL with CPU software fallback. No WebView2, Chromium, Electron, or WebKit. 9 panel options (Overview, USDT, Wallet, Subscription, Transactions, Deposit History, Notifications, Settings, Help and Support; Networks removed from panel/palette v0.1.20, route internal only) with vector icons, no Documentation/Crypto Payments in panel, no repeated footer block, keyboard-only focus ring (no click mark), fixed 1024×640 mini window, rounded borderless frame, dark/white theme toggle (default white, saved locally), login-form-only opening page with register link, bundled fonts. Premium 3D/motion same-to-same as website: mouse-follow tilt/parallax login card, parallax glow orbs + pointer spotlight, animated coin flip-in, stat-card hover lift/tilt/spotlight, button hover/press scale, staggered card entrance, page fade/scale transition, drawer slide-in — interaction/entrance only, no perpetual animation, idle redraw zero. |
+| **Website (public landing)** | https://tetherlab.gt.tc root shows the software — features, screenshots, download. Premium 3D/motion redesign (mouse-tilt hero, spinning 3D coin, canvas network, magnetic buttons, bento cards). v0.1.18 website+admin+API LIVE verified 2026-12-21 02:30 PST: title "F USDT", no former E-word anywhere, Download buttons direct-download the latest exe (no GitHub page), copy protection on, `/admin/` Connected to API, System ok, 6 users, `/api/health` database_ready:true, config.php/install.lock intact, update zips in `/DELETE_FILES`. Payment wallet not set yet — admin must set it in Settings. No admin panel and no user register/login on the public page; admin is at `/admin/` only, users register and sign in only in the native software. |
+| **Admin platform** | 10 routes: dashboard, products, users, credits, payments, subscriptions, messages, content, system, audit log. Permanent dark theme only (no toggle; admin was light-only before v0.1.20). Subscriptions: create/edit/delete/disable plans (price USDT/credits, duration, features, credits included, popular, active), user subscriptions search/filter/export, assign/extend/cancel. Messages inbox: threads, reply, unread, user IP/device/geo. Software: Subscription page (current plan/expiry, plans from server, buy/upgrade with credits atomically, history; no fake payment — credits only from balance/admin-approved purchase), header message icon + chat panel with support (polling, unread badge), compact professional USDT page. Overview unchanged (Recent + Network breakdown kept). Advanced panel (v0.1.19): page stays fixed, only lists scroll internally (sticky headers, compact rows); dashboard stats/charts (users, credits issued, pending requests, approved USDT revenue, 7-day signups); global search Ctrl+K, notifications center, keyboard shortcuts (Alt+1…8, ?), CSV export (users/credit requests/audit), bulk select users (export/notify/delete plain only), filters/sort/pagination on users/credits/audit. Admin sees user registration/last-login/last-seen IP, approximate country/state/city from IP geo (cached, unknown = —, no GPS), and device info sent by software on register/login (OS/version, device name, app version, CPU/arch, RAM, screen, timezone/language — no serials/MAC/fingerprinting) with IP/device history. User detail A-to-Z tabs: profile, credits, IP & geo, device/system, sessions, activity, transfers, payments, credit requests, notifications — everything stored except password/hash/token/secrets. Remote catalogue, pricing, announcements, feature flags — no desktop release needed. Plain `user` accounts can be deleted (simple Delete/Cancel confirm, audit-logged); admin/super-admin accounts can never be deleted. Credit purchases (v0.1.18): 1 USDT = 1 credit; admin sets payment wallet address + network in Settings (empty = purchases unavailable, never hardcoded); software popup shows wallet + copy, user pays externally and submits required tx hash + payment screenshot (private storage, admin-only view, duplicate tx hash blocked); admin sees user/credits/USDT/wallet/network/tx hash + explorer link/screenshot/date/status and manually Approves (atomic credits + ledger + notification), Rejects with reason, or keeps Pending. Warning in admin: verify payment received in wallet before approving — screenshots can be faked. |
+| **Rust API** | Axum 0.8 authoritative backend. Every balance change is server-side, atomic, and idempotent. |
+| **Database** | Relational SQLite (WAL) with versioned migrations, constraints, append-only ledger/audit, backup/restore, and a checksum-gated legacy importer. |
+| **Auth & sessions** | Argon2id passwords, 15-minute access tokens, opaque rotating refresh tokens with reuse detection, logout/logout-all, password reset tokens, server-side RBAC. |
+| **Networks** | TRC20 (TRON), ERC20 (Ethereum), BEP20 (BNB Smart Chain) — six configurable packages, fetched live from the server catalogue. |
+| **Auto-update** | Desktop app checks GitHub releases on startup with visible status on the login page (Check for updates) and from Settings → Software update. Install is one click, user-approved only: asset + `SHA256SUMS.txt` downloaded over HTTPS from GitHub hosts, SHA-256 verified fail-closed, exe self-replaced with rollback, restart to finish. |
+| **Payments** | Provider-adapter architecture with HMAC webhook verification and a labelled local test double. Paid access requires independent verification; manual approval cannot grant it. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        N["Native desktop<br/>Slint + Rust"]
+        A["Admin panel (website)<br/>React + TypeScript"]
+    end
+    API["Shared backend<br/>PHP/MySQL live · Rust/Axum local"]
+    DB[("MySQL live · SQLite local")]
+    N -->|HTTPS JSON + SSE| API
+    A -->|HTTPS JSON + SSE| API
+    API --> DB
+```
+
+User accounts live in the native software; the website root is a public
+landing page and administrator access is at `/admin/` only. Both attach to the same backend on the website server. Clients
+never modify balances directly; the API validates, transacts, and audits
+every credit and run operation.
+
+## Tech stack
+
+- **Native:** Rust, Slint 1.19.1, Winit, FemtoVG/OpenGL + CPU fallback, OS credential store
+- **Web/Admin:** React 19, TypeScript 5.9, Tailwind CSS 4, Vite 8
+- **API:** Rust, Axum 0.8, Tokio, Argon2id, JWT access tokens
+- **Data:** SQLite (bundled, WAL) via rusqlite; integer micro-unit amounts, no float money
+- **Design:** shared `@tetherlab/design-system` package — tokens, typography, primitives
+
+## Quickstart
+
+Prerequisites: Node ≥ 20, Rust stable.
+
+```bash
+npm install
+npm run dev            # API :8787 + web interface :5173 + admin :5174
+```
+
+Or run pieces individually:
+
+```bash
+npm run dev:api        # Rust API on http://127.0.0.1:8787
+npm run dev:desktop    # web interface on http://127.0.0.1:5173
+npm run dev:admin      # admin on http://127.0.0.1:5174
+npm run dev:native     # native Slint desktop (release build)
+```
+
+There is no demo data: a fresh store contains only product configuration
+(3 networks and settings only; products/plans start empty, admin creates them) — no accounts, balances,
+runs or announcements. Every new user starts at 0 credits with empty
+history. The first admin is created offline, once, via
+`TETHERLAB_BOOTSTRAP_ADMIN_EMAIL` +
+`TETHERLAB_BOOTSTRAP_ADMIN_PASSWORD_FILE` (see `.env.example`). Existing
+databases are never wiped automatically; for a clean start, stop the API,
+move the old data directory aside, and start again with a fresh one.
+
+## Verify
+
+```bash
+npm run typecheck      # 5 workspaces
+npm test               # shared / design-system / adapter / migration tests
+npm run build          # web interface + admin production builds
+npm run test:api       # Rust API tests
+npm run test:native    # native desktop tests
+```
+
+## Project structure
+
+```
+apps/desktop-native/   Slint + Rust native desktop (no browser engine, logo icon embedded in exe)
+apps/android/          Slint + Rust Android app (single universal APK, build-apk.sh)
+php-api/               PHP backend for InfinityFree hosting (same-domain /api)
+apps/desktop/          Web interface (also retained Tauri shell, rollback only)
+apps/admin/            Web administration platform
+packages/shared/       Typed contracts + API client
+packages/design-system/ Design tokens, fonts, primitives
+services/api/          Rust Axum API — authoritative backend
+firebase/              Firestore rules + emulator config (inactive boundary)
+docs/                  Architecture, status, operations, security, screenshots
+scripts/               Dev runners and integration/security tests
+```
+
+## InfinityFree hosting (live)
+
+- Website: https://tetherlab.gt.tc — public landing page (software
+  features, screenshots, download; no admin, no user register/login on
+  the web — users register and sign in only in the native software).
+  Landing v2 3D + admin delete-users/detail + API-status flap fix
+  deployed and LIVE-verified 2026-12-20 23:42 PST (root = landing v2,
+  landing.css/js load, /admin/ = Connected to API steady, /api/health
+  database_ready:true; api/ untouched). Cleanup done 2026-12-20
+  23:48 PST: 27 unwanted files (5 old zips, 16 old root assets, 6 old
+  admin assets) moved to `/DELETE_FILES` at the account root, outside
+  htdocs, for owner manual deletion; site/admin/health verified after.
+  Landing copy protection (no text selection/image drag, context menu /
+  copy / cut blocked) + Download buttons direct-download the latest exe
+  asset (no GitHub page) LIVE verified 2026-12-20 23:55 PST
+  https://tetherlab.gt.tc — all 3 download links point to the exact
+  direct exe asset, /admin/ Connected to API, /api/health ok; update zip
+  moved to `/DELETE_FILES` for owner manual deletion.
+  F v0.1.17 website+API LIVE verified 2026-12-21 00:22 PST
+  https://tetherlab.gt.tc — title "F USDT", no former E-word, direct
+  download, copy protection, /admin/ Connected to API, /api/health ok;
+  update zips in `/DELETE_FILES` for owner manual deletion.
+  v0.1.18 website+admin+API LIVE verified 2026-12-21 02:30 PST
+  https://tetherlab.gt.tc — admin Connected, System ok, 6 users,
+  /api/health database_ready:true, config.php/install.lock intact,
+  update zips in `/DELETE_FILES` for owner manual deletion. Payment
+  wallet not set yet — admin must set it in admin Settings.
+- Admin panel: https://tetherlab.gt.tc/admin/ (direct URL only)
+- Backend API: https://tetherlab.gt.tc/api/ (PHP + MySQL, same domain, so
+  refresh cookies stay first-party)
+
+InfinityFree runs PHP/MySQL only, so the hosted backend is `php-api/`
+(59 endpoints, same contract as the Rust API). One upload package contains
+admin panel at `/` and `/admin/`, backend at `/api/` (shared by the admin
+panel and the native software):
+
+```bash
+bash scripts/package-infinityfree.sh   # dist-hosting/tetherlab-infinityfree.zip
+```
+
+Upload/unzip the zip contents into `htdocs/`, then open
+`https://tetherlab.gt.tc/api/install.php` once and enter the MySQL details
+from the InfinityFree panel plus your chosen super-admin name/email/password.
+The installer creates tables, creates network/settings configuration only (3 networks,
+settings — no demo data, products/plans empty), writes protected `config.php`,
+and locks itself. Delete `api/install.php` after installing. DNS/SSL for a
+new free subdomain can take some hours to propagate.
+
+
+## Security model
+
+- Fail-closed configuration: unset environment means production; missing
+  secrets refuse startup instead of falling back.
+- Sessions are durable and revocable; refresh-token reuse revokes the
+  session. Browser access tokens live in memory only; refresh uses an
+  HttpOnly cookie with CSRF and origin checks. Native refresh tokens live in
+  the OS credential store.
+- Server-side RBAC on every privileged route; hiding admin UI is never
+  treated as access control.
+- Rate limiting, generic auth errors, dummy-hash login timing, and bounded
+  SSE connections.
+- Append-only ledger, audit, and payment-event records enforced in the
+  database.
+- No seed phrases, private keys, or wallet credentials are ever requested,
+  stored, or handled.
+
+## Status
+
+**PARTIAL — live at https://tetherlab.gt.tc, not production-ready. v0.1.18.**
+
+Working: native software connected to the live server (register/login
+verified on real Windows), admin at /admin/, PHP/MySQL backend linked to
+both; v0.1.18 website+admin+API LIVE verified 2026-12-21 02:30 PST
+(admin Connected, System ok, 6 users, /api/health database_ready:true,
+config.php/install.lock intact, zips in `/DELETE_FILES`; payment wallet
+not set yet — admin must set it in Settings), dark/white toggle,
+auto-update via GitHub releases, Rust API + SQLite for local development.
+
+Open blockers, stated plainly:
+
+- Hosted on InfinityFree free subdomain (PHP/MySQL backend); free-hosting
+  limits apply (shared hosting, no long-running processes, mail disabled).
+- Windows launch + live-server connection verified by owner; exe is unsigned (SmartScreen prompt expected); WebView2-absent launch still unproven.
+- Firebase and real payment providers are inactive adapter boundaries, not
+  live integrations.
+- PostgreSQL / multi-instance operation is not implemented or tested.
+
+See [`docs/STATUS.md`](docs/STATUS.md) for per-phase PASS / PARTIAL / BLOCKED.
+
+## Roadmap
+
+- [x] InfinityFree hosting: website + admin + PHP backend, same domain
+- [ ] Owned domain (optional upgrade from free subdomain)
+- [x] Windows launch + live connection verified by owner (unsigned exe; WebView2-absent unproven)
+- [ ] PostgreSQL backend with migration and concurrency verification
+- [ ] Independent security review before any production launch
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep changes scoped, run the
+verify commands above, and never commit secrets, real credentials, or
+production data. Security reports: open a private report via GitHub if
+available, otherwise an issue without exploit details.
+
+## FAQ
+
+**Is this real USDT?**
+No. All USDT and credit values are fictional, F, and never
+redeemable. Run references (`TL-…`) are internal IDs, not transaction
+hashes.
+
+**Does it touch a blockchain?**
+Local mode never does. Testnet mode in this build is read-only configuration
+education; broadcast is unavailable.
+
+**Why a native desktop app instead of a web wrapper?**
+The Slint app renders natively with no browser engine, so it does not depend
+on WebView2 or Chromium being installed.
+
+**Can I deploy this today?**
+Not as a production service — see the blockers under [Status](#status).
+
+## License
+
+All rights reserved. No license is granted for use, copying, modification,
+or distribution without written permission from the owner. Bundled fonts and
+third-party libraries remain under their own licenses (see package notices).
