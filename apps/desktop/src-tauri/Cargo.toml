@@ -1,0 +1,28 @@
+[package]
+name = "tetherlab-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "TETHERLAB — F USDT testnet/local desktop software (Tauri 2)"
+
+[lib]
+name = "tetherlab_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "tetherlab-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keyring = { version = "3", features = ["windows-native"] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = true
