@@ -1,0 +1,33 @@
+@import "@tetherlab/design-system/styles.css";
+@source "./**/*.{ts,tsx}";
+@source "../adapter-harness/**/*.{ts,tsx}";
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+/* Phase 3 shell adaptation: keep extracted header/sidebar states legible
+   with TetherLab's longer labels and account actions. No new tokens. */
+@media (min-width: 1024px) {
+  header nav[aria-label="Primary navigation"] {
+    gap: 1rem;
+  }
+  header nav[aria-label="Primary navigation"] a {
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1280px) {
+  header nav[aria-label="Primary navigation"] {
+    gap: 1.5rem;
+  }
+}
+aside nav[aria-label="TetherLab sections"] a[aria-current="page"] {
+  background: var(--surface-elevated);
+  color: var(--accent);
+}
