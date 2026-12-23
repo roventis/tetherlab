@@ -1,0 +1,41 @@
+[package]
+name = "tetherlab-android"
+version = "0.1.35"
+edition = "2021"
+description = "TETHERLAB Android — Rust + Slint, same design as desktop, live API"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "tetherlab_android"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tetherlab-android-evidence"
+path = "src/main.rs"
+
+[dependencies]
+tetherlab-desktop-native = { path = "../desktop-native" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+futures-util = "0.3"
+png = "0.18"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-android-activity-06", "renderer-software", "accessibility"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "accessibility"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true
