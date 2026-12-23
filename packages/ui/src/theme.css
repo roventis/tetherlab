@@ -1,0 +1,144 @@
+/* TETHERLAB design system — premium institutional dark terminal.
+   Palette is contractual (product brief §3); light theme is a derived
+   counterpart, dark remains the default. */
+
+:root,
+:root[data-theme="dark"] {
+  --tl-bg: #090d12;
+  --tl-bg-2: #0e141c;
+  --tl-sidebar: #0b1118;
+  --tl-card: #111923;
+  --tl-elevated: #17212c;
+  --tl-text: #f3f6fa;
+  --tl-text-2: #8c9aaa;
+  --tl-border: #24313e;
+  --tl-accent: #16c79a;
+  --tl-accent-2: #9a7bff;
+  --tl-warning: #e8ad55;
+  --tl-danger: #ef6464;
+  --tl-accent-ink: #04241b;
+  --tl-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="light"] {
+  --tl-bg: #eef1f5;
+  --tl-bg-2: #e6ebf1;
+  --tl-sidebar: #f7f9fb;
+  --tl-card: #ffffff;
+  --tl-elevated: #f0f4f8;
+  --tl-text: #101820;
+  --tl-text-2: #5b6b7c;
+  --tl-border: #d3dde6;
+  --tl-accent: #0a9d79;
+  --tl-accent-2: #7a5ce0;
+  --tl-warning: #b97e1e;
+  --tl-danger: #d64545;
+  --tl-accent-ink: #ffffff;
+  --tl-shadow: 0 12px 32px rgba(16, 24, 32, 0.14);
+}
+
+@theme inline {
+  --color-tl-bg: var(--tl-bg);
+  --color-tl-bg2: var(--tl-bg-2);
+  --color-tl-sidebar: var(--tl-sidebar);
+  --color-tl-card: var(--tl-card);
+  --color-tl-elevated: var(--tl-elevated);
+  --color-tl-text: var(--tl-text);
+  --color-tl-muted: var(--tl-text-2);
+  --color-tl-border: var(--tl-border);
+  --color-tl-accent: var(--tl-accent);
+  --color-tl-accent2: var(--tl-accent-2);
+  --color-tl-warning: var(--tl-warning);
+  --color-tl-danger: var(--tl-danger);
+  --color-tl-accent-ink: var(--tl-accent-ink);
+  --font-sans: "Inter", "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+  --radius-tl: 10px;
+  --shadow-tl: var(--tl-shadow);
+}
+
+html,
+body {
+  background: var(--tl-bg);
+  color: var(--tl-text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--tl-accent) 35%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--tl-border) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--tl-border);
+  border-radius: 8px;
+}
+
+@keyframes tl-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tl-scale-in {
+  from { opacity: 0; transform: scale(0.97) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes tl-slide-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes tl-toast-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes tl-pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes tl-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.tl-page-enter { animation: tl-fade-up 0.28s ease both; }
+.tl-modal-enter { animation: tl-scale-in 0.18s ease both; }
+.tl-drawer-enter { animation: tl-slide-in 0.22s ease both; }
+.tl-toast-enter { animation: tl-toast-in 0.22s ease both; }
+.tl-live-dot { animation: tl-pulse-dot 1.8s ease-in-out infinite; }
+
+.tl-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--tl-elevated) 25%,
+    color-mix(in srgb, var(--tl-elevated) 55%, var(--tl-border)) 50%,
+    var(--tl-elevated) 75%
+  );
+  background-size: 200% 100%;
+  animation: tl-shimmer 1.4s linear infinite;
+  border-radius: 6px;
+}
+
+.tl-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.tl-focus:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--tl-accent) 70%, transparent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-page-enter, .tl-modal-enter, .tl-drawer-enter, .tl-toast-enter, .tl-live-dot {
+    animation: none;
+  }
+}
