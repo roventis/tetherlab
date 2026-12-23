@@ -54,6 +54,62 @@ pub fn clear_session_entries(store: &dyn SecretStore) {
     let _ = store.clear(REFRESH_USER);
 }
 
+/// "Remember me" preference (v0.1.28). Stored in a small local pref file
+/// next to theme.txt — email only, NEVER a password. The refresh token
+/// itself stays in the OS keyring; remember-off simply means it is not
+/// persisted there, so the next launch asks for sign-in again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RememberPref {
+    /// No pref file yet (fresh install / upgrade): checkbox defaults ON,
+    /// existing stored session still restores as before.
+    Default,
+    /// Remember this email (prefilled) + keep the session signed in.
+    Remember(String),
+    /// Explicitly off: no saved email, session not persisted.
+    Off,
+}
+
+pub fn parse_remember_pref(contents: Option<&str>) -> RememberPref {
+    match contents {
+        None => RememberPref::Default,
+        Some(raw) => {
+            let mut lines = raw.lines();
+            match lines.next().map(str::trim) {
+                Some("off") => RememberPref::Off,
+                Some("on") => {
+                    let email = lines.next().unwrap_or("").trim().to_owned();
+                    RememberPref::Remember(email)
+                }
+                _ => RememberPref::Default,
+            }
+        }
+    }
+}
+
+pub fn format_remember_pref(remember: bool, email: &str) -> String {
+    if remember {
+        format!("on\n{}\n", email.trim())
+    } else {
+        "off\n".to_owned()
+    }
+}
+
+impl RememberPref {
+    pub fn checked(&self) -> bool {
+        !matches!(self, RememberPref::Off)
+    }
+    pub fn email(&self) -> &str {
+        match self {
+            RememberPref::Remember(email) => email,
+            _ => "",
+        }
+    }
+    /// Whether the refresh token may be persisted to the keyring.
+    pub fn persist_session(&self) -> bool {
+        self.checked()
+    }
+}
+
 pub struct KeyringStore;
 
 impl SecretStore for KeyringStore {
@@ -144,5 +200,32 @@ mod tests {
         clear_session_entries(&store);
         assert_eq!(store.get(SESSION_USER).unwrap(), None);
         assert_eq!(store.get(REFRESH_USER).unwrap(), None);
+    }
+
+    #[test]
+    fn remember_pref_default_on_off_and_email_roundtrip() {
+        // Fresh install / upgrade: default checked, session persists.
+        let pref = parse_remember_pref(None);
+        assert_eq!(pref, RememberPref::Default);
+        assert!(pref.checked() && pref.persist_session());
+        assert_eq!(pref.email(), "");
+
+        // Checked: email saved + prefilled, session persists.
+        let saved = format_remember_pref(true, "  user@example.com ");
+        let pref = parse_remember_pref(Some(&saved));
+        assert_eq!(pref, RememberPref::Remember("user@example.com".into()));
+        assert!(pref.checked() && pref.persist_session());
+        assert_eq!(pref.email(), "user@example.com");
+
+        // Unchecked: email cleared, session not persisted.
+        let saved = format_remember_pref(false, "user@example.com");
+        assert!(!saved.contains("user@example.com"));
+        let pref = parse_remember_pref(Some(&saved));
+        assert_eq!(pref, RememberPref::Off);
+        assert!(!pref.checked() && !pref.persist_session());
+        assert_eq!(pref.email(), "");
+
+        // Corrupt pref never locks the user out of remember.
+        assert_eq!(parse_remember_pref(Some("garbage")), RememberPref::Default);
     }
 }

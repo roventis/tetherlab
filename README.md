@@ -13,6 +13,17 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.28 (2026-12-22, software only):** "Remember me" checkbox on the
+> login page (and register), default ON. Checked: email is remembered on
+> this PC and prefilled next open, and the session stays signed in across
+> close/reopen. Unchecked: saved email is cleared and the session is not
+> persisted — sign in again next open. Password is never stored anywhere;
+> email lives in a local pref file, the refresh token stays in Windows
+> Credential Manager. Sign out keeps the remembered email prefilled.
+> GitHub gallery refreshed to current UI (login/splash/overview/USDT/
+> rail/transactions/settings/admin), stale screenshots removed from the
+> README. Tests native lib 35/35 + first-click PASS.
+>
 > **v0.1.26 (2026-12-21, API only — deploy
 > tetherlab-api-v0.1.26.zip to /htdocs/api, no static/software change):**
 > live admin/software login 500 fixed. Root cause: device-schema DDL
@@ -91,34 +102,40 @@ yet — admin must set it in admin Settings before credit purchases work).
 
 ## Screenshots
 
-| Software — USDT 90/180-day prices (white) | Software — USDT 90/180-day prices (dark) |
+All software screenshots are the current UI at 1024×640, white and dark.
+
+| Login — Remember me (white) | Login — Remember me (dark) |
+| --- | --- |
+| ![Login with Remember me, white](docs/screenshots/software-login-white-v0.1.28.png) | ![Login with Remember me, dark](docs/screenshots/software-login-dark-v0.1.28.png) |
+
+| Restoring-session splash (white) | Restoring-session splash (dark) |
+| --- | --- |
+| ![Splash, white](docs/screenshots/software-splash-white-v0.1.27.png) | ![Splash, dark](docs/screenshots/software-splash-dark-v0.1.27.png) |
+
+| Overview (white) | Overview (dark) |
+| --- | --- |
+| ![Overview, white](docs/screenshots/software-overview-white-v0.1.28.png) | ![Overview, dark](docs/screenshots/software-overview-dark-v0.1.28.png) |
+
+| USDT — 90/180-day prices (white) | USDT — 90/180-day prices (dark) |
 | --- | --- |
 | ![USDT duration prices, white](docs/screenshots/software-usdt-duration-white-v0.1.25.png) | ![USDT duration prices, dark](docs/screenshots/software-usdt-duration-dark-v0.1.25.png) |
-| ![Buy confirm 180 days](docs/screenshots/software-buy-confirm-duration-v0.1.25.png) | ![Admin Add product 90/180 prices](docs/screenshots/admin-add-product-duration-v0.1.25.png) |
-| ![Rail expanded overlay, white](docs/screenshots/software-rail-expanded-white-v0.1.25.png) | ![Rail expanded overlay, dark](docs/screenshots/software-rail-expanded-dark-v0.1.25.png) |
+| ![Buy confirm, 180 days](docs/screenshots/software-buy-confirm-duration-v0.1.25.png) | ![Admin — Add product, 90/180-day prices](docs/screenshots/admin-add-product-duration-v0.1.25.png) |
+
+| Side rail expanded, overlay (white) | Side rail expanded, overlay (dark) |
+| --- | --- |
+| ![Rail expanded overlay, white](docs/screenshots/software-rail-expanded-white-v0.1.28.png) | ![Rail expanded overlay, dark](docs/screenshots/software-rail-expanded-dark-v0.1.28.png) |
+
+| Transactions (white) | Transactions (dark) |
+| --- | --- |
 | ![Transactions, white](docs/screenshots/software-transactions-white-v0.1.25.png) | ![Transactions, dark](docs/screenshots/software-transactions-dark-v0.1.25.png) |
 
-| Software — Login (white theme) | Software — Login (dark theme) |
+| Settings — compact boxes (white) | Settings — compact boxes (dark) |
 | --- | --- |
-| ![Software login, white theme](docs/screenshots/software-login-white-v0.1.17.png) | ![Software login, dark theme](docs/screenshots/software-login-dark-v0.1.17.png) |
-
-| Software — Overview, clean header (white theme) | Software — Overview, clean header (dark theme) |
-| --- | --- |
-| ![Software overview, white theme](docs/screenshots/software-overview-white-v0.1.17.png) | ![Software overview, dark theme](docs/screenshots/software-overview-dark-v0.1.18.png) |
-| ![Navigation drawer, white theme, 9 options with icons](docs/screenshots/software-drawer-white-v0.1.18.png) | ![Navigation drawer, dark theme, 9 options with icons](docs/screenshots/software-drawer-dark-v0.1.18.png) |
-| ![Wallet, simple page](docs/screenshots/software-wallet-dark-v0.1.18.png) | ![Request credits popup, dark](docs/screenshots/software-wallet-credit-popup-dark-v0.1.18.png) |
-| ![Transactions, simple page](docs/screenshots/software-transactions-dark-v0.1.18.png) | ![Notifications, simple page](docs/screenshots/software-notifications-dark-v0.1.18.png) |
-| ![Deposit History, simple page](docs/screenshots/software-deposits-dark-v0.1.18.png) | ![Request credits popup, white](docs/screenshots/software-wallet-credit-popup-white-v0.1.18.png) |
+| ![Settings boxes, white](docs/screenshots/software-settings-white-v0.1.23.png) | ![Settings boxes, dark](docs/screenshots/software-settings-dark-v0.1.23.png) |
 
 | Website — public landing (features / download, no admin, no user login) |
 | --- |
 | ![Website landing page](docs/screenshots/website-landing-v0.1.21.png) |
-
-| ![USDT product cards, dark](docs/screenshots/software-usdt-cards-dark-v0.1.23.png) | ![Settings boxes, white](docs/screenshots/software-settings-white-v0.1.23.png) |
-| ![Deposit history, dark](docs/screenshots/software-transactions-deposit-dark-v0.1.23.png) | ![USDT history, white](docs/screenshots/software-transactions-usdt-white-v0.1.23.png) |
-| ![Rail collapsed, dark](docs/screenshots/software-rail-collapsed-dark-v0.1.22.png) | ![Rail expanded, white](docs/screenshots/software-rail-expanded-white-v0.1.22.png) |
-| ![Software USDT compact, dark](docs/screenshots/software-usdt-dark-v0.1.20.png) | ![Software Subscription, dark](docs/screenshots/software-subscription-dark-v0.1.20.png) |
-| ![Software Messages, dark](docs/screenshots/software-messages-dark-v0.1.20.png) | ![Drawer under header, no Networks](docs/screenshots/software-drawer-dark-v0.1.20.png) |
 
 ## Features
 

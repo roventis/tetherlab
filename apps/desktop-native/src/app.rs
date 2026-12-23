@@ -10,12 +10,18 @@ use tetherlab_desktop_native::format::*;
 use tetherlab_desktop_native::interaction::{self, dev_strings, DEV_TOOLS_ENABLED};
 use tetherlab_desktop_native::models::*;
 use tetherlab_desktop_native::session::{
-    clear_session_entries, load_refresh_token, persist_refresh_token, KeyringStore,
+    clear_session_entries, format_remember_pref, load_refresh_token, parse_remember_pref,
+    persist_refresh_token, KeyringStore, RememberPref,
 };
 use tetherlab_desktop_native::update::{self, ReleaseInfo};
 use tetherlab_desktop_native::validation::*;
 
 use crate::{AppWindow, RowData, Theme};
+
+/// Remember-me session persistence gate, read by the refresh persister.
+/// Default ON (fresh install/upgrade keeps prior restore behaviour).
+static REMEMBER_SESSION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
 
 pub const ROUTES: [(&str, &str, &str); 9] = [
     ("overview", "Overview", "Ctrl+1"),
@@ -1689,7 +1695,7 @@ fn stop_realtime() {
 /// token in the OS keyring (via the persister registered in `configure`).
 fn store_session(app: &AppWindow, auth: &AuthResponse) {
     let api = state().lock().unwrap().api.clone();
-    if !api.adopt_auth(auth) {
+    if !api.adopt_auth(auth) && REMEMBER_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
         toast(
             app,
             "warning",
@@ -1853,7 +1859,12 @@ fn boot_config(app: &AppWindow) {
                 // cleared, and the user signs in again (see session.rs).
                 // The legacy Firebase refresh entry is cleared on load
                 // and never rewritten.
-                let stored_refresh = {
+                let stored_refresh = if load_remember_pref() == RememberPref::Off {
+                    // Remember-me off: never restore (and drop any
+                    // session persisted before it was switched off).
+                    clear_session_entries(&KeyringStore);
+                    None
+                } else {
                     let st = state();
                     let guard = st.lock().unwrap();
                     load_refresh_token(&guard.store).ok().flatten()
@@ -1928,6 +1939,7 @@ fn end_local_session(app: &AppWindow, notice: Option<&str>) {
         guard.loaded_routes.clear();
     }
     apply_user(app);
+    apply_remember_pref(app);
     app.set_route("overview".into());
     app.set_auth_view("login".into());
     app.set_auth_error("".into());
@@ -2156,6 +2168,7 @@ fn auth_submit(app: &AppWindow) {
             match result {
                 Ok(AuthOutcome::SignedIn(auth)) => {
                     let user = auth.user.clone();
+                    apply_remember_choice(&app, &user.email);
                     store_session(&app, &auth);
                     finish_sign_in(&app, user);
                     if view == "register" {
@@ -2994,14 +3007,18 @@ fn handle_select(app: &AppWindow, name: &str, index: i32) {
 
 /// Local theme preference (dark/white), persisted on this device only —
 /// never sent to the server. Default white (light).
-fn theme_pref_path() -> Option<std::path::PathBuf> {
+fn pref_path(file: &str) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
     #[cfg(not(target_os = "windows"))]
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
-    base.map(|b| b.join("TETHERLAB").join("theme.txt"))
+    base.map(|b| b.join("TETHERLAB").join(file))
+}
+
+fn theme_pref_path() -> Option<std::path::PathBuf> {
+    pref_path("theme.txt")
 }
 
 fn load_theme_dark() -> bool {
@@ -3020,14 +3037,56 @@ fn save_theme_dark(dark: bool) {
     }
 }
 
+/// Remember-me pref file: email only, never a password (see session.rs).
+fn load_remember_pref() -> RememberPref {
+    let contents = pref_path("remember.txt")
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    parse_remember_pref(contents.as_deref())
+}
+
+fn save_remember_pref(remember: bool, email: &str) {
+    if let Some(path) = pref_path("remember.txt") {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, format_remember_pref(remember, email));
+    }
+}
+
+/// Reflect the saved pref on the login form: checkbox + prefilled email.
+fn apply_remember_pref(app: &AppWindow) {
+    let pref = load_remember_pref();
+    REMEMBER_SESSION.store(pref.persist_session(), std::sync::atomic::Ordering::Relaxed);
+    app.set_auth_remember(pref.checked());
+    app.set_auth_email(pref.email().into());
+}
+
+/// On successful sign-in/register: persist or clear email + session
+/// persistence per the checkbox, BEFORE the session is adopted.
+fn apply_remember_choice(app: &AppWindow, email: &str) {
+    let remember = app.get_auth_remember();
+    REMEMBER_SESSION.store(remember, std::sync::atomic::Ordering::Relaxed);
+    save_remember_pref(remember, email);
+    if !remember {
+        clear_session_entries(&KeyringStore);
+    }
+}
+
 pub fn configure(app: &AppWindow) {
     app.global::<Theme>().set_user_dark(load_theme_dark());
+    apply_remember_pref(app);
     // Phase 6C session wiring, registered before boot: refresh-token
     // rotations persist to the OS keyring (access token stays in memory),
     // and a definitive refresh rejection returns the UI to sign-in.
     {
         let api = state().lock().unwrap().api.clone();
         api.set_refresh_persister(|refresh_token| {
+            if !REMEMBER_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
+                // Remember-me off: session lives in memory only and is
+                // never written to the keyring (intentional, not an error).
+                clear_session_entries(&KeyringStore);
+                return true;
+            }
             match persist_refresh_token(&KeyringStore, refresh_token) {
                 Ok(()) => true,
                 Err(_) => {

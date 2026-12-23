@@ -1046,6 +1046,8 @@ export component AppWindow inherits Window {
     in-out property <string> auth-confirm;
     in-out property <string> auth-reset-token;
     in-out property <bool> auth-terms: false;
+    // Remember me (v0.1.28): default ON; email + session persistence only, never password.
+    in-out property <bool> auth-remember: true;
     in-out property <string> auth-email-error;
     in-out property <string> auth-password-error;
     in-out property <string> auth-name-error;
@@ -1447,13 +1449,22 @@ export component AppWindow inherits Window {
                                     TInput { text <=> root.auth-password; placeholder: "Enter your password"; label: root.auth-view == "reset" ? "New password" : "Password"; tall: true; invalid: root.auth-password-error != ""; description: root.auth-view == "register" || root.auth-view == "reset" ? "At least 10 characters with upper, lower and a number." : ""; password: true; edited => { root.auth-password-error = ""; } accepted => { root.action("auth-submit", ""); } }
                                 }
                                 if root.auth-view == "login": HorizontalLayout {
-                                    alignment: end;
+                                    spacing: 8px;
+                                    TCheck {
+                                        checked <=> root.auth-remember;
+                                        label: "Remember me";
+                                        horizontal-stretch: 1;
+                                    }
                                     TButton { label: "Forgot password?"; variant: "link"; clicked => { root.auth-error = ""; root.auth-notice = ""; root.auth-email-error = ""; root.auth-password-error = ""; root.auth-view = "forgot"; } }
                                 }
                                 if root.auth-view == "register" || root.auth-view == "reset": Field {
                                     label: "Confirm password";
                                     error: root.auth-confirm-error;
                                     TInput { text <=> root.auth-confirm; placeholder: "Re-enter your password"; label: "Confirm password"; tall: true; invalid: root.auth-confirm-error != ""; password: true; edited => { root.auth-confirm-error = ""; } accepted => { root.action("auth-submit", ""); } }
+                                }
+                                if root.auth-view == "register": TCheck {
+                                    checked <=> root.auth-remember;
+                                    label: "Remember me on this device";
                                 }
                                 if root.auth-view == "register": TCheck {
                                     checked <=> root.auth-terms;
