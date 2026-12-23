@@ -1,0 +1,920 @@
+//! TETHERLAB Android — Rust + Slint, same theme/style/design as the
+//! desktop software, connected to the live website API
+//! (https://tetherlab.gt.tc/api, incl. the InfinityFree AES challenge
+//! handling inside the shared ApiClient). Reuses the desktop crate's
+//! api/models/session/format/validation modules; only the layout is
+//! adapted to phone portrait (rail -> bottom navigation).
+//!
+//! Boundaries: F USDT is fictional in-app value; Buy never asks for a
+//! wallet address; password is never stored; Remember me saves email
+//! only plus the rotating refresh token in app-private storage.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use slint::{ComponentHandle, Global, ModelRc, VecModel};
+use tetherlab_desktop_native::api::{new_idempotency_key, ApiClient};
+use tetherlab_desktop_native::format::{format_date, format_number, status_label};
+use tetherlab_desktop_native::models::*;
+use tetherlab_desktop_native::session::{
+    clear_session_entries, format_remember_pref, load_refresh_token, parse_remember_pref,
+    persist_refresh_token, RememberPref, SecretStore,
+};
+
+pub mod update;
+
+slint::include_modules!();
+
+pub const API_BASE: &str = "https://tetherlab.gt.tc/api";
+
+/// App-private file store (Android internal storage is sandboxed per
+/// app). Holds the rotating refresh token only — never a password.
+struct FileStore {
+    dir: PathBuf,
+}
+impl SecretStore for FileStore {
+    fn get(&self, user: &str) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(self.dir.join(format!("secret-{user}.txt"))) {
+            Ok(v) if !v.trim().is_empty() => Ok(Some(v.trim().to_owned())),
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn set(&self, user: &str, value: &str) -> Result<(), String> {
+        if value.is_empty() || value.len() > 8192 {
+            return Err("invalid session token".into());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        std::fs::write(self.dir.join(format!("secret-{user}.txt")), value)
+            .map_err(|e| e.to_string())
+    }
+    fn clear(&self, user: &str) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.dir.join(format!("secret-{user}.txt")));
+        Ok(())
+    }
+}
+
+struct State {
+    api: Arc<ApiClient>,
+    store: Arc<FileStore>,
+    data_dir: PathBuf,
+    config: Option<PublicConfig>,
+    user: Option<User>,
+    balance: f64,
+    products: Vec<Product>,
+    durations: HashMap<String, i64>,
+    pending_buy: Option<(String, i64)>,
+    tx_rows: Vec<RowData>,
+    pending_update: Option<update::AndroidUpdate>,
+    downloaded_apk: Option<PathBuf>,
+    update_busy: bool,
+}
+
+static STATE: OnceLock<Arc<Mutex<State>>> = OnceLock::new();
+fn state() -> Arc<Mutex<State>> {
+    STATE.get().expect("state init").clone()
+}
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    })
+}
+fn spawn<F: std::future::Future<Output = ()> + Send + 'static>(f: F) {
+    runtime().spawn(f);
+}
+
+fn model(rows: Vec<RowData>) -> ModelRc<RowData> {
+    ModelRc::new(VecModel::from(rows))
+}
+fn row(id: &str, title: &str, subtitle: &str, meta: &str, badge: &str, value: &str, detail: &str) -> RowData {
+    RowData {
+        id: id.into(), title: title.into(), subtitle: subtitle.into(), meta: meta.into(),
+        badge: badge.into(), value: value.into(), detail: detail.into(),
+        price_90: "".into(), price_180: "".into(), duration: 90, flag: false,
+    }
+}
+
+fn pref_read(name: &str) -> Option<String> {
+    let dir = state().lock().unwrap().data_dir.clone();
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+fn pref_write(name: &str, contents: &str) {
+    let dir = state().lock().unwrap().data_dir.clone();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(name), contents);
+}
+fn remember_pref() -> RememberPref {
+    parse_remember_pref(pref_read("remember.txt").as_deref())
+}
+
+fn set_error(app: &AppWindow, msg: &str) {
+    app.set_error(msg.into());
+    app.set_busy(false);
+}
+fn set_notice(app: &AppWindow, msg: &str) {
+    app.set_notice(msg.into());
+    app.set_error("".into());
+    app.set_busy(false);
+}
+
+fn apply_user(app: &AppWindow, user: &User) {
+    app.set_user_name(user.full_name.clone().into());
+    app.set_user_email(user.email.clone().into());
+    app.set_settings_name(user.full_name.clone().into());
+}
+fn apply_balance(app: &AppWindow) {
+    let b = state().lock().unwrap().balance;
+    app.set_balance(format_number(b).into());
+}
+fn apply_products(app: &AppWindow) {
+    let (products, durations) = {
+        let st = state();
+        let g = st.lock().unwrap();
+        (g.products.clone(), g.durations.clone())
+    };
+    app.set_products(model(products.iter().map(|p| {
+        let mut r = row(&p.id, &p.name,
+            &format!("{} USDT · {}", format_number(p.simulated_usdt_amount), p.network.to_uppercase()),
+            "", "F", "", &p.description);
+        r.price_90 = format_number(p.price_90()).into();
+        r.price_180 = format_number(p.price_180()).into();
+        r.duration = *durations.get(&p.id).unwrap_or(&90) as i32;
+        r
+    }).collect()));
+}
+
+fn finish_sign_in(app: &AppWindow, user: User) {
+    apply_user(app, &user);
+    state().lock().unwrap().user = Some(user);
+    app.set_screen("app".into());
+    app.set_route("overview".into());
+    app.set_error("".into());
+    load_route(app);
+    load_announcements(app);
+}
+
+fn load_announcements(app: &AppWindow) {
+    let api = state().lock().unwrap().api.clone();
+    let weak = app.as_weak();
+    spawn(async move {
+        if let Ok(items) = api.announcements().await {
+            if let Some(a) = items.items.iter().find(|a| a.active) {
+                let text = if a.body.is_empty() { a.title.clone() } else { format!("{} — {}", a.title, a.body) };
+                let _ = weak.upgrade_in_event_loop(move |app| app.set_announcement(text.into()));
+            }
+        }
+    });
+}
+
+fn load_route(app: &AppWindow) {
+    let route = app.get_route().to_string();
+    app.set_busy(true);
+    app.set_error("".into());
+    let api = state().lock().unwrap().api.clone();
+    let weak = app.as_weak();
+    spawn(async move {
+        let result: Result<(), String> = async {
+            match route.as_str() {
+                "overview" => {
+                    let dash = api.dashboard("30d").await.map_err(|e| e.message)?;
+                    let rows: Vec<RowData> = dash.recent_simulations.iter().map(|s| {
+                        row(&s.id, &s.product_name,
+                            &format!("{} USDT · {} days", format_number(s.simulated_usdt_amount), s.duration_days),
+                            &format_date(&s.created_at), &status_label(&s.status),
+                            &format!("-{} cr", format_number(s.demo_credits_spent)), "")
+                    }).collect();
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        state().lock().unwrap().balance = dash.demo_credit_balance;
+                        apply_balance(&app);
+                        app.set_stat_runs(dash.total_simulation_runs.to_string().into());
+                        app.set_stat_usdt(format_number(dash.total_simulated_usdt_volume).into());
+                        app.set_rows(model(rows));
+                    });
+                }
+                "usdt" => {
+                    let (products, wallet) = tokio::join!(api.products("?page=1&page_size=50"), api.wallet());
+                    let products = products.map_err(|e| e.message)?;
+                    if let Ok(w) = wallet { state().lock().unwrap().balance = w.wallet.demo_credit_balance; }
+                    state().lock().unwrap().products = products.items;
+                    let _ = weak.upgrade_in_event_loop(move |app| { apply_balance(&app); apply_products(&app); });
+                }
+                "wallet" => {
+                    let (wallet, requests) = tokio::join!(api.wallet(), api.credit_requests("?page=1&page_size=50"));
+                    if let Ok(w) = wallet { state().lock().unwrap().balance = w.wallet.demo_credit_balance; }
+                    let requests = requests.map_err(|e| e.message)?;
+                    let rows: Vec<RowData> = requests.items.iter().map(|r| {
+                        row(&r.id, &format!("{} credits", format_number(r.amount)), &r.reason,
+                            &format_date(&r.created_at), &status_label(&r.status), "",
+                            r.review_note.as_deref().unwrap_or(""))
+                    }).collect();
+                    let _ = weak.upgrade_in_event_loop(move |app| { apply_balance(&app); app.set_rows(model(rows)); });
+                }
+                "transactions" => {
+                    load_transactions(&weak, &api).await?;
+                }
+                "subscription" => {
+                    let (plans, current, wallet) = tokio::join!(
+                        api.subscription_plans(), api.subscription(), api.wallet());
+                    if let Ok(w) = wallet { state().lock().unwrap().balance = w.wallet.demo_credit_balance; }
+                    let plans = plans.map_err(|e| e.message)?;
+                    let current = current.ok();
+                    let mut rows: Vec<RowData> = Vec::new();
+                    if let Some(cur) = current.as_ref().and_then(|c| c.current.as_ref()) {
+                        rows.push(row(&cur.id, &cur.plan_name, "Current subscription",
+                            &format!("Expires {}", format_date(&cur.expires_at)),
+                            &status_label(&cur.status), "", ""));
+                    }
+                    for p in plans.items.iter().filter(|p| p.active) {
+                        let mut r = row(&p.id, &p.name,
+                            &format!("{} days · {}", p.duration_days, p.description), "",
+                            if p.popular { "Popular" } else { "" },
+                            &format!("{} cr", p.price_credits), &p.features);
+                        r.flag = true;
+                        rows.push(r);
+                    }
+                    let _ = weak.upgrade_in_event_loop(move |app| { apply_balance(&app); app.set_rows(model(rows)); });
+                }
+                "notifications" => {
+                    let items = api.notifications("?page=1&page_size=50").await.map_err(|e| e.message)?;
+                    let rows: Vec<RowData> = items.items.iter().map(|n| {
+                        let mut r = row(&n.id, &n.title, &n.body, &format_date(&n.created_at),
+                            if n.read { "" } else { "New" }, "", "");
+                        r.flag = !n.read;
+                        r
+                    }).collect();
+                    let _ = weak.upgrade_in_event_loop(move |app| app.set_rows(model(rows)));
+                }
+                "messages" => {
+                    let st = api.messages().await.map_err(|e| e.message)?;
+                    let _ = api.read_messages().await;
+                    let rows: Vec<RowData> = st.messages.iter().map(|m| {
+                        let mut r = row(&m.id,
+                            if m.sender == "admin" { "TETHERLAB team" } else { "You" },
+                            &m.body, &format_date(&m.created_at), "", "", "");
+                        r.flag = m.sender != "admin";
+                        r
+                    }).collect();
+                    let _ = weak.upgrade_in_event_loop(move |app| app.set_rows(model(rows)));
+                }
+                _ => {}
+            }
+            Ok(())
+        }.await;
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_busy(false);
+            if let Err(e) = result { app.set_error(e.into()); }
+        });
+    });
+}
+
+async fn load_transactions(weak: &slint::Weak<AppWindow>, api: &Arc<ApiClient>) -> Result<(), String> {
+    // Deposit history and USDT history: same-to-same list, only data differs.
+    let (sims, ledger) = tokio::join!(
+        api.simulations("?page=1&page_size=50"),
+        api.ledger("?page=1&page_size=50"));
+    let sims = sims.map_err(|e| e.message)?;
+    let ledger = ledger.map_err(|e| e.message)?;
+    let usdt_rows: Vec<RowData> = sims.items.iter().map(|s| {
+        row(&s.id, &s.product_name,
+            &format!("{} USDT · {} · {} days", format_number(s.simulated_usdt_amount),
+                s.network.to_uppercase(), s.duration_days),
+            &format_date(&s.created_at), &status_label(&s.status),
+            &format!("-{} cr", format_number(s.demo_credits_spent)), &s.reference)
+    }).collect();
+    let deposit_rows: Vec<RowData> = ledger.items.iter().map(|l| {
+        row(&l.id, &l.reason,
+            &format!("Balance after: {} credits", format_number(l.balance_after)),
+            &format_date(&l.created_at), &status_label(&l.entry_type),
+            &format!("{}{} cr", if l.amount >= 0.0 { "+" } else { "" }, format_number(l.amount)),
+            l.reference_id.as_deref().unwrap_or(""))
+    }).collect();
+    state().lock().unwrap().tx_rows = usdt_rows.clone();
+    // Stash both tabs in state-adjacent statics via tx_rows + a second vec
+    // encoded in pending slot is messy; store deposit rows in products-free
+    // channel: reuse durations map is wrong. Use a global.
+    *TX_DEPOSIT.lock().unwrap() = deposit_rows;
+    let weak2 = weak.clone();
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        let rows = if app.get_tx_tab() == "deposit" {
+            TX_DEPOSIT.lock().unwrap().clone()
+        } else { usdt_rows };
+        apply_tx_filter(&app, rows);
+        let _ = weak2;
+    });
+    Ok(())
+}
+static TX_DEPOSIT: Mutex<Vec<RowData>> = Mutex::new(Vec::new());
+
+fn apply_tx_filter(app: &AppWindow, rows: Vec<RowData>) {
+    let q = app.get_search().to_lowercase();
+    let rows: Vec<RowData> = rows.into_iter().filter(|r| {
+        q.is_empty() || r.title.to_lowercase().contains(&q)
+            || r.subtitle.to_lowercase().contains(&q)
+            || r.badge.to_lowercase().contains(&q)
+    }).collect();
+    app.set_rows(model(rows));
+}
+
+
+/// In-app auto-update: launch check is quiet on failure/no-update;
+/// manual check reports up-to-date and errors. Dialog shows only when
+/// a newer verified release exists.
+fn check_updates(app: &AppWindow, manual: bool) {
+    {
+        let st = state();
+        let mut g = st.lock().unwrap();
+        if g.update_busy { return; }
+        g.update_busy = true;
+    }
+    if manual {
+        app.set_update_state("checking".into());
+        app.set_update_message("".into());
+    }
+    let weak = app.as_weak();
+    spawn(async move {
+        let result = update::check_latest().await;
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            state().lock().unwrap().update_busy = false;
+            match result {
+                Ok(Some(found)) => {
+                    app.set_update_version(found.info.version.clone().into());
+                    app.set_update_notes(found.notes.clone().into());
+                    app.set_update_state("available".into());
+                    app.set_update_message("".into());
+                    app.set_update_progress(0);
+                    state().lock().unwrap().pending_update = Some(found);
+                    app.set_update_open(true);
+                }
+                Ok(None) => {
+                    if manual {
+                        app.set_update_state("uptodate".into());
+                        set_notice(&app, &format!(
+                            "You're up to date · v{}", update::CURRENT_VERSION));
+                    } else if app.get_update_state() == "checking" {
+                        app.set_update_state("idle".into());
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        app.set_update_state("error".into());
+                        app.set_update_message(e.clone().into());
+                        set_error(&app, &e);
+                    }
+                    // Auto check fails quietly (offline etc.).
+                }
+            }
+        });
+    });
+}
+
+fn download_update(app: &AppWindow) {
+    let (found, data_dir) = {
+        let st = state();
+        let mut g = st.lock().unwrap();
+        if g.update_busy { return; }
+        match g.pending_update.clone() {
+            Some(f) => { g.update_busy = true; (f, g.data_dir.clone()) }
+            None => return,
+        }
+    };
+    app.set_update_state("downloading".into());
+    app.set_update_progress(0);
+    app.set_update_message("".into());
+    let weak = app.as_weak();
+    let weak_progress = app.as_weak();
+    spawn(async move {
+        let result = update::download_and_verify(&found, &data_dir, move |done, total| {
+            let pct = if total > 0 { ((done * 100) / total).min(100) as i32 } else { 0 };
+            let _ = weak_progress.upgrade_in_event_loop(move |app| {
+                app.set_update_progress(pct);
+            });
+        }).await;
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            state().lock().unwrap().update_busy = false;
+            match result {
+                Ok(path) => {
+                    state().lock().unwrap().downloaded_apk = Some(path);
+                    app.set_update_progress(100);
+                    app.set_update_state("ready".into());
+                    app.set_update_message("Download verified ✓".into());
+                    install_update(&app);
+                }
+                Err(e) => {
+                    // Fail closed: no installable file was produced.
+                    app.set_update_state("error".into());
+                    app.set_update_message(e.into());
+                }
+            }
+        });
+    });
+}
+
+/// Hand the verified APK to the Android package installer (content URI
+/// + grant). Android requires the user to tap Install; if the
+/// install-unknown-apps permission is missing, Java opens Settings and
+/// the dialog stays in ready state with guidance.
+fn install_update(app: &AppWindow) {
+    let path = state().lock().unwrap().downloaded_apk.clone();
+    let Some(path) = path else {
+        app.set_update_state("error".into());
+        app.set_update_message("Update file missing — tap Update now again.".into());
+        return;
+    };
+    match platform_install_apk(&path) {
+        0 => {
+            app.set_update_message(
+                "Installer opened — tap Install to finish updating.".into());
+        }
+        1 => {
+            app.set_update_state("ready".into());
+            app.set_update_message(
+                "Allow \"install unknown apps\" for TETHERLAB in Settings, then tap Install update.".into());
+        }
+        _ => {
+            app.set_update_state("ready".into());
+            app.set_update_message(
+                "Could not open the installer. Tap Install update to retry.".into());
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn platform_install_apk(_path: &std::path::Path) -> i32 { 2 }
+
+#[cfg(target_os = "android")]
+fn platform_install_apk(path: &std::path::Path) -> i32 {
+    // JNI call MainActivity.installApk(String) -> int. Activity global
+    // ref + JavaVM are captured in android_main; the app class is loaded
+    // through the activity's class loader (FindClass on a native thread
+    // would use the system loader and miss app classes).
+    let Some((vm_ptr, activity_ref)) = ANDROID_JNI.get().copied() else { return 2 };
+    let vm = match unsafe { jni::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) } {
+        Ok(vm) => vm,
+        Err(_) => return 2,
+    };
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(_) => return 2,
+    };
+    let activity = unsafe { jni::objects::JObject::from_raw(activity_ref as jni::sys::jobject) };
+    let result = (|| -> Result<i32, jni::errors::Error> {
+        let class_obj = env.call_method(&activity, "getClass", "()Ljava/lang/Class;", &[])?
+            .l()?;
+        let loader = env.call_method(
+            &class_obj, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let class_name = env.new_string("com.roventis.tetherlab.MainActivity")?;
+        let main_class = env.call_method(
+            &loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[jni::objects::JValue::Object(&class_name)])?.l()?;
+        let jpath = env.new_string(path.to_string_lossy().as_ref())?;
+        let code = env.call_static_method(
+            jni::objects::JClass::from(main_class),
+            "installApk", "(Ljava/lang/String;)I",
+            &[jni::objects::JValue::Object(&jpath)])?.i()?;
+        Ok(code)
+    })();
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+        return 2;
+    }
+    result.unwrap_or(2)
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_JNI: OnceLock<(usize, usize)> = OnceLock::new();
+
+fn boot(app: &AppWindow) {
+    app.set_screen("splash".into());
+    // Auto-update check after splash, non-blocking, quiet on failure.
+    check_updates(app, false);
+    app.set_error("".into());
+    let api = state().lock().unwrap().api.clone();
+    let weak = app.as_weak();
+    spawn(async move {
+        // Same boot as desktop v0.1.27: retry transient transport
+        // failures (1/2/4s) so one host hiccup cannot strand login.
+        let mut config_result = api.public_config().await;
+        for delay in [1u64, 2, 4] {
+            if config_result.is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            config_result = api.public_config().await;
+        }
+        match config_result {
+            Ok(config) => {
+                let wallet = config.settings.payment_wallet_address.clone();
+                let network = config.settings.payment_wallet_network.clone();
+                state().lock().unwrap().config = Some(config);
+                let stored = if remember_pref() == RememberPref::Off {
+                    let store = state().lock().unwrap().store.clone();
+                    clear_session_entries(&*store);
+                    None
+                } else {
+                    let store = state().lock().unwrap().store.clone();
+                    load_refresh_token(&*store).ok().flatten()
+                };
+                let mut user = None;
+                if let Some(token) = stored {
+                    api.set_refresh_token(Some(token));
+                    if let Ok(refreshed) = api.refresh_session().await {
+                        user = match refreshed {
+                            Some(u) => Some(u),
+                            None => api.me().await.ok().map(|e| e.user),
+                        };
+                    }
+                }
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_connected(true);
+                    if !wallet.is_empty() {
+                        app.set_payment_wallet(format!("{wallet} ({network})").into());
+                    }
+                    match user {
+                        Some(u) => finish_sign_in(&app, u),
+                        None => app.set_screen("login".into()),
+                    }
+                });
+            }
+            Err(e) => {
+                let message = e.message.replace(". Check your internet connection, then reload.", ".");
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_connected(false);
+                    app.set_error(message.into());
+                });
+            }
+        }
+    });
+}
+
+fn apply_remember_choice(remember: bool, email: &str) {
+    pref_write("remember.txt", &format_remember_pref(remember, email));
+    if !remember {
+        let store = state().lock().unwrap().store.clone();
+        clear_session_entries(&*store);
+    }
+}
+
+fn auth_submit(app: &AppWindow, register: bool) {
+    let (name, email, password, remember) = if register {
+        (app.get_reg_name().to_string(), app.get_reg_email().to_string(),
+         app.get_reg_password().to_string(), app.get_remember())
+    } else {
+        (String::new(), app.get_login_email().to_string(),
+         app.get_login_password().to_string(), app.get_remember())
+    };
+    if !tetherlab_desktop_native::validation::valid_email(&email) {
+        set_error(app, "Enter a valid email address.");
+        return;
+    }
+    if password.is_empty() || (register && name.trim().is_empty()) {
+        set_error(app, "Fill in every field.");
+        return;
+    }
+    app.set_busy(true);
+    app.set_error("".into());
+    // Persister honours Remember me: off = refresh token memory-only.
+    {
+        let api = state().lock().unwrap().api.clone();
+        let store = state().lock().unwrap().store.clone();
+        api.set_refresh_persister(move |token| {
+            if remember {
+                persist_refresh_token(&*store, token).is_ok()
+            } else {
+                clear_session_entries(&*store);
+                true
+            }
+        });
+    }
+    let api = state().lock().unwrap().api.clone();
+    let weak = app.as_weak();
+    spawn(async move {
+        let result = if register {
+            api.register(&name, &email, &password).await
+        } else {
+            api.login(&email, &password).await
+        };
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_busy(false);
+            match result {
+                Ok(auth) => {
+                    apply_remember_choice(remember, &email);
+                    app.set_login_password("".into());
+                    app.set_reg_password("".into());
+                    finish_sign_in(&app, auth.user);
+                }
+                Err(e) => app.set_error(e.message.into()),
+            }
+        });
+    });
+}
+
+fn handle_action(app: &AppWindow, action: &str, value: &str) {
+    match action {
+        "reload" => boot(app),
+        "check-updates" => check_updates(app, true),
+        "update-open" => app.set_update_open(true),
+        "update-later" => app.set_update_open(false),
+        "update-now" => download_update(app),
+        "update-install" => install_update(app),
+        "login" => auth_submit(app, false),
+        "register" => auth_submit(app, true),
+        "navigate" => {
+            app.set_route(value.into());
+            app.set_notice("".into());
+            app.set_rows(model(vec![]));
+            load_route(app);
+        }
+        // No toggle-theme on Android: dark theme only.
+        "tx-tab" => {
+            app.set_tx_tab(value.into());
+            let rows = if value == "deposit" {
+                TX_DEPOSIT.lock().unwrap().clone()
+            } else {
+                state().lock().unwrap().tx_rows.clone()
+            };
+            if rows.is_empty() { load_route(app); } else { apply_tx_filter(app, rows); }
+        }
+        "search" => {
+            let rows = if app.get_tx_tab() == "deposit" {
+                TX_DEPOSIT.lock().unwrap().clone()
+            } else {
+                state().lock().unwrap().tx_rows.clone()
+            };
+            apply_tx_filter(app, rows);
+        }
+        "confirm-cancel" => {
+            app.set_confirm_open(false);
+            state().lock().unwrap().pending_buy = None;
+        }
+        "confirm-buy" => {
+            let pending = state().lock().unwrap().pending_buy.take();
+            app.set_confirm_open(false);
+            if let Some((product_id, duration)) = pending {
+                app.set_busy(true);
+                let api = state().lock().unwrap().api.clone();
+                let weak = app.as_weak();
+                spawn(async move {
+                    let key = new_idempotency_key();
+                    let result = api.run_simulation(&product_id, &key, duration).await;
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        app.set_busy(false);
+                        match result {
+                            Ok(env) => {
+                                state().lock().unwrap().balance = env.wallet.demo_credit_balance;
+                                apply_balance(&app);
+                                set_notice(&app, "Order placed — Pending until the admin completes it.");
+                                app.set_route("transactions".into());
+                                app.set_tx_tab("usdt".into());
+                                load_route(&app);
+                            }
+                            Err(e) => app.set_error(e.message.into()),
+                        }
+                    });
+                });
+            }
+        }
+        "buy-plan" => {
+            app.set_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let plan_id = value.to_owned();
+            let weak = app.as_weak();
+            spawn(async move {
+                let key = new_idempotency_key();
+                let result = api.purchase_subscription(&plan_id, &key).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_busy(false);
+                    match result {
+                        Ok(env) => {
+                            state().lock().unwrap().balance = env.balance;
+                            apply_balance(&app);
+                            set_notice(&app, "Subscription active.");
+                            load_route(&app);
+                        }
+                        Err(e) => app.set_error(e.message.into()),
+                    }
+                });
+            });
+        }
+        "request-credits" => {
+            let amount = match tetherlab_desktop_native::validation::parse_credit_amount(
+                &app.get_credit_amount()) {
+                Ok(a) => a,
+                Err(e) => { set_error(app, &e); return; }
+            };
+            let tx = app.get_credit_tx().to_string();
+            if tx.trim().is_empty() {
+                set_error(app, "Enter the transaction hash of your payment.");
+                return;
+            }
+            app.set_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let key = new_idempotency_key();
+                // Screenshot upload has no picker in the Android app yet;
+                // empty screenshot is sent and the server decides. The UI
+                // tells the user this plainly (desktop/support fallback).
+                let result = api.request_credits(amount, "Credit purchase (Android)",
+                    tx.trim(), "", "", &key).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_busy(false);
+                    match result {
+                        Ok(_) => {
+                            set_notice(&app, "Request sent — Pending admin approval.");
+                            load_route(&app);
+                        }
+                        Err(e) => app.set_error(e.message.into()),
+                    }
+                });
+            });
+        }
+        "send-message" => {
+            let body = app.get_message_input().to_string();
+            if body.trim().is_empty() { return; }
+            app.set_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let result = api.send_message(body.trim()).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_busy(false);
+                    match result {
+                        Ok(_) => { app.set_message_input("".into()); load_route(&app); }
+                        Err(e) => app.set_error(e.message.into()),
+                    }
+                });
+            });
+        }
+        "read-all" => {
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let _ = api.mark_all_notifications_read().await;
+                let _ = weak.upgrade_in_event_loop(|app| load_route(&app));
+            });
+        }
+        "read-notification" => {
+            let api = state().lock().unwrap().api.clone();
+            let id = value.to_owned();
+            let weak = app.as_weak();
+            spawn(async move {
+                let _ = api.mark_notification_read(&id).await;
+                let _ = weak.upgrade_in_event_loop(|app| load_route(&app));
+            });
+        }
+        "save-name" => {
+            let name = app.get_settings_name().to_string();
+            if name.trim().is_empty() { set_error(app, "Name cannot be empty."); return; }
+            app.set_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let result = api.update_me(name.trim()).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_busy(false);
+                    match result {
+                        Ok(env) => { apply_user(&app, &env.user); set_notice(&app, "Name saved."); }
+                        Err(e) => app.set_error(e.message.into()),
+                    }
+                });
+            });
+        }
+        "change-password" => {
+            let current = app.get_current_password().to_string();
+            let new = app.get_new_password().to_string();
+            if current.is_empty() || new.len() < 8 {
+                set_error(app, "New password must be at least 8 characters.");
+                return;
+            }
+            app.set_busy(true);
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let result = api.change_password(&current, &new).await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_busy(false);
+                    match result {
+                        Ok(_) => {
+                            app.set_current_password("".into());
+                            app.set_new_password("".into());
+                            set_notice(&app, "Password changed.");
+                        }
+                        Err(e) => app.set_error(e.message.into()),
+                    }
+                });
+            });
+        }
+        "logout" => {
+            let api = state().lock().unwrap().api.clone();
+            let weak = app.as_weak();
+            spawn(async move {
+                let _ = api.logout().await;
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    let store = state().lock().unwrap().store.clone();
+                    clear_session_entries(&*store);
+                    state().lock().unwrap().user = None;
+                    // Remembered email stays prefilled (desktop behaviour).
+                    app.set_screen("login".into());
+                    app.set_route("overview".into());
+                    set_notice(&app, "Signed out.");
+                });
+            });
+        }
+        _ => {}
+    }
+}
+
+pub fn configure(app: &AppWindow, data_dir: PathBuf) {
+    let _ = std::fs::create_dir_all(&data_dir);
+    let api = Arc::new(ApiClient::new(API_BASE));
+    let store = Arc::new(FileStore { dir: data_dir.clone() });
+    {
+        let store2 = store.clone();
+        api.set_refresh_persister(move |token| persist_refresh_token(&*store2, token).is_ok());
+    }
+    let _ = STATE.set(Arc::new(Mutex::new(State {
+        api, store, data_dir, config: None, user: None, balance: 0.0,
+        products: Vec::new(), durations: HashMap::new(), pending_buy: None,
+        tx_rows: Vec::new(), pending_update: None, downloaded_apk: None,
+        update_busy: false,
+    })));
+    // Android dark theme only — ignore any old theme.txt preference.
+    Theme::get(app).set_user_dark(true);
+    let pref = remember_pref();
+    app.set_remember(pref.checked());
+    if !pref.email().is_empty() {
+        app.set_login_email(pref.email().into());
+    }
+    let weak = app.as_weak();
+    app.on_action(move |action, value| {
+        if let Some(app) = weak.upgrade() {
+            handle_action(&app, &action, &value);
+        }
+    });
+    let weak = app.as_weak();
+    app.on_product_duration(move |id, days| {
+        state().lock().unwrap().durations.insert(id.to_string(), days as i64);
+        if let Some(app) = weak.upgrade() { apply_products(&app); }
+    });
+    let weak = app.as_weak();
+    app.on_buy(move |id| {
+        if let Some(app) = weak.upgrade() {
+            let (product, duration, balance) = {
+                let st = state();
+                let g = st.lock().unwrap();
+                (g.products.iter().find(|p| p.id == id.as_str()).cloned(),
+                 *g.durations.get(id.as_str()).unwrap_or(&90), g.balance)
+            };
+            if let Some(p) = product {
+                let price = p.price_for(duration);
+                state().lock().unwrap().pending_buy = Some((p.id.clone(), duration));
+                app.set_confirm_title(format!("Buy {}", p.name).into());
+                app.set_confirm_body(format!(
+                    "LOCAL · fictional · {}\nAmount: {} USDT\nDuration: {} days\nPrice: {} credits\nYour balance: {} credits\nBalance after: {} credits",
+                    p.network.to_uppercase(), format_number(p.simulated_usdt_amount),
+                    duration, format_number(price), format_number(balance),
+                    format_number(balance - price)).into());
+                app.set_confirm_open(true);
+            }
+        }
+    });
+}
+
+pub fn run(data_dir: PathBuf) -> Result<(), slint::PlatformError> {
+    let app = AppWindow::new()?;
+    configure(&app, data_dir);
+    boot(&app);
+    app.run()
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    let data_dir = app.internal_data_path()
+        .unwrap_or_else(|| PathBuf::from("/data/data/com.roventis.tetherlab/files"));
+    // Capture JavaVM + activity global ref for the update installer JNI
+    // call before Slint consumes the AndroidApp.
+    {
+        let vm_ptr = app.vm_as_ptr() as usize;
+        let activity_ptr = app.activity_as_ptr() as usize;
+        if let Ok(vm) = unsafe { jni::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) } {
+            if let Ok(mut env) = vm.attach_current_thread() {
+                let activity = unsafe {
+                    jni::objects::JObject::from_raw(activity_ptr as jni::sys::jobject)
+                };
+                if let Ok(global) = env.new_global_ref(&activity) {
+                    let raw = global.as_obj().as_raw() as usize;
+                    std::mem::forget(global);
+                    let _ = ANDROID_JNI.set((vm_ptr, raw));
+                }
+            }
+        }
+    }
+    slint::android::init(app).expect("slint android init");
+    let _ = run(data_dir);
+}
