@@ -13,6 +13,21 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.46 (2026-12-24, Android scroll smoothness; owner: "not able
+> to scroll smooth"):** Root-cause check: Slint's Android backend
+> already renders with Skia OpenGL (GPU) — the `renderer-software`
+> feature in the Android target was dead code in the APK. Removed it,
+> made GPU explicit with `renderer-skia-opengl`, and raised release
+> `opt-level` from "z" (size) to 2 so layout/text shaping on the CPU
+> side of each scroll frame runs faster. No UI/design change.
+> APK 20,740,161 bytes (+1.22 MB vs v0.1.45, opt-level tradeoff),
+> versionCode 46, arm64-v8a + x86_64, classes.dex present, Skia
+> OpenGL symbols verified in .so. Desktop exe rebuilt at v0.1.46
+> (version bump only, no desktop change) so auto-update stays in
+> step. NOT yet verified on owner's phone — install v0.1.46 and
+> confirm scroll feel; if still janky, next step is on-device frame
+> profiling.
+>
 > **v0.1.45 (2026-12-24, Wallet redesign + F USDT network holdings +
 > internal Send + proper logo; owner: redesign wallet, credits ->
 > USDT, show bought F USDT by network, Send in overview, logo):**

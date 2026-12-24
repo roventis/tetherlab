@@ -164,7 +164,7 @@ fn main() {
             signed_in(&app, "settings");
             if screen == "update" {
                 app.set_update_open(true);
-                app.set_update_version("0.1.45".into());
+                app.set_update_version("0.1.46".into());
                 app.set_update_notes("Professional design on every page\nSmoother scrolling\nClearer status and empty states".into());
                 app.set_update_state("available".into());
             } else {

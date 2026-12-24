@@ -1,6 +1,6 @@
 [package]
 name = "tetherlab-android"
-version = "0.1.45"
+version = "0.1.46"
 edition = "2021"
 description = "TETHERLAB Android — Rust + Slint, same design as desktop, live API"
 license = "MIT OR Apache-2.0"
@@ -25,7 +25,11 @@ png = "0.18"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-android-activity-06", "renderer-software", "accessibility"] }
+# Scroll perf (v0.1.46): backend-android-activity hardcodes SkiaRenderer
+# and its default surface on Android is OpenGL (GPU). renderer-software
+# was dead code in the APK; renderer-skia-opengl makes GPU explicit.
+# Do NOT switch to renderer-femtovg: the Android backend ignores it.
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-android-activity-06", "renderer-skia-opengl", "accessibility"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "accessibility"] }
@@ -34,7 +38,7 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 slint-build = "=1.19.1"
 
 [profile.release]
-opt-level = "z"
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "unwind"

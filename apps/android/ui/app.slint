@@ -707,7 +707,7 @@ export component AppWindow inherits Window {
                 }
             }
             Muted { text: "F USDT is fictional value inside the app. No real USDT is sent anywhere."; horizontal-alignment: center; font-size: 12px; }
-            Muted { text: "v0.1.45 · Android · Dark theme"; horizontal-alignment: center; font-size: 12px; }
+            Muted { text: "v0.1.46 · Android · Dark theme"; horizontal-alignment: center; font-size: 12px; }
         }
     }
 
@@ -1408,13 +1408,13 @@ export component AppWindow inherits Window {
                             HorizontalLayout { spacing: 11px;
                                 Coin { size: 40px; }
                                 VerticalLayout { spacing: 2px; alignment: center;
-                                    CardTitle { text: "TETHERLAB v0.1.45"; font-size: 16px; }
+                                    CardTitle { text: "TETHERLAB v0.1.46"; font-size: 16px; }
                                     Muted { font-size: 12px;
                                         text: root.update-state == "checking" ? "Checking for updates…"
                                             : root.update-state == "available" ? "Update available: v" + root.update-version
                                             : root.update-state == "downloading" ? "Downloading update… " + root.update-progress + "%"
                                             : root.update-state == "ready" ? "Update downloaded and verified"
-                                            : root.update-state == "uptodate" ? "You're up to date · v0.1.45"
+                                            : root.update-state == "uptodate" ? "You're up to date · v0.1.46"
                                             : root.update-state == "error" ? root.update-message
                                             : "Automatic check on launch"; }
                                 }
@@ -1441,7 +1441,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Btn { label: "Sign out"; danger: true; clicked => { root.action("logout", ""); } }
-                    Muted { text: "TETHERLAB v0.1.45 · Android · Dark theme · F USDT is fictional in-app value."; horizontal-alignment: center; }
+                    Muted { text: "TETHERLAB v0.1.46 · Android · Dark theme · F USDT is fictional in-app value."; horizontal-alignment: center; }
                 }
             }
         }
@@ -1506,7 +1506,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout { alignment: center; Coin { size: 64px; } }
                 Heading { text: "Update available"; horizontal-alignment: center; font-size: 24px; }
                 Muted { horizontal-alignment: center;
-                    text: "TETHERLAB v" + update-version + " is ready · you have v0.1.45"; }
+                    text: "TETHERLAB v" + update-version + " is ready · you have v0.1.46"; }
                 Rectangle { border-radius: 20px; background: Theme.elevated;
                     VerticalLayout { padding: 14px; spacing: 6px;
                         TText { text: "What's new"; font-weight: 700; font-size: 13px; }

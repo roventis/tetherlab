@@ -13,7 +13,7 @@ export ANDROID_NDK="$ANDROID_NDK_ROOT"
 export PATH="$JAVA_HOME/bin:$HOME/.cargo/bin:$PATH"
 BT="$ANDROID_HOME/build-tools/35.0.0"
 NDK_BIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-API=21; VERSION=0.1.45
+API=21; VERSION=0.1.46
 OUT="${1:-dist}"; mkdir -p "$OUT" build
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/workspace/.cargo-target-android}"
 JNI=gradle-project/app/build/jniLibs
