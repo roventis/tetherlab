@@ -1,0 +1,1310 @@
+// TETHERLAB Android — same theme/style/design tokens, fonts and icons as
+// the desktop software (apps/desktop-native/ui/app.slint), layout adapted
+// to phone portrait with a bottom navigation bar.
+import "../../desktop-native/assets/fonts/space-grotesk-latin-600-normal.ttf";
+import "../../desktop-native/assets/fonts/space-grotesk-latin-700-normal.ttf";
+import "../../desktop-native/assets/fonts/plus-jakarta-sans-latin-400-normal.ttf";
+import "../../desktop-native/assets/fonts/plus-jakarta-sans-latin-500-normal.ttf";
+import "../../desktop-native/assets/fonts/plus-jakarta-sans-latin-600-normal.ttf";
+import "../../desktop-native/assets/fonts/jetbrains-mono-latin-600-normal.ttf";
+
+export struct RowData {
+    id: string, title: string, subtitle: string, meta: string,
+    badge: string, value: string, detail: string,
+    price-90: string, price-180: string, duration: int, flag: bool,
+    amount: string, network: string, balance-label: string, affordable: bool,
+}
+
+// Android is DARK THEME ONLY (user 2026-12-23). Desktop keeps dark/white.
+export global Theme {
+    in-out property <bool> user-dark: true;
+    out property <bool> dark: true;
+    out property <color> accent: #14b8a6;
+    // Play Store / Material You dark surfaces (v0.1.37), teal brand kept
+    out property <color> background: #131314;
+    out property <color> surface: #1e1f20;
+    out property <color> elevated: #282a2c;
+    out property <color> text: #e3e3e3;
+    out property <color> secondary: #c4c7c5;
+    out property <color> border: #2e3033;
+    out property <color> warning: #f59e0b;
+    out property <color> error: #ef4444;
+    // v0.1.42 design system tokens (spacing 4/8/12/16/24, radius
+    // 16/20/24/28): soft accent fills + semantic status tones.
+    out property <color> accent-soft: #14b8a62e;
+    out property <color> accent-text: #5eead4;
+    out property <color> hero: #0e3f3a;
+    out property <color> success: #2dd4bf;
+    out property <color> danger-soft: #ef44441f;
+}
+
+component TText inherits Text {
+    color: Theme.text; font-family: "Plus Jakarta Sans"; font-size: 14px; wrap: word-wrap;
+}
+component Muted inherits TText { color: Theme.secondary; font-size: 13px; }
+component Heading inherits TText { font-family: "Space Grotesk"; font-size: 26px; font-weight: 700; }
+component CardTitle inherits TText { font-family: "Space Grotesk"; font-size: 17px; font-weight: 600; }
+
+component Coin inherits Rectangle {
+    in property <length> size: 40px;
+    width: size; height: size; border-radius: size / 2;
+    background: #0d9488;
+    border-width: 2px; border-color: #5eead4;
+    Text { text: "₮"; color: #ffffff; font-family: "Space Grotesk"; font-size: size * 0.52; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+// Google profile photo, circle-cropped; initials fallback while the
+// photo downloads or when the account has none (v0.1.42).
+component Avatar inherits Rectangle {
+    in property <length> size: 38px;
+    in property <image> photo;
+    in property <bool> has-photo: false;
+    in property <string> initials: "T";
+    width: size; height: size; border-radius: size / 2; clip: true;
+    background: #0f766e;
+    if has-photo: Image { source: photo; width: parent.width; height: parent.height;
+        image-fit: cover; }
+    if !has-photo: Text { text: initials == "" ? "T" : initials; color: #ffffff;
+        font-family: "Space Grotesk"; font-size: size * 0.42; font-weight: 700;
+        horizontal-alignment: center; vertical-alignment: center; }
+}
+
+component Card inherits Rectangle {
+    background: Theme.surface; border-radius: 20px;
+}
+
+component Btn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> warning: false;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 52px; border-radius: 26px; border-width: primary ? 0px : 1px;
+    border-color: danger ? #ef444466 : warning ? #f59e0b66 : Theme.border;
+    background: !enabled ? Theme.elevated : primary ? (ta.pressed ? #0b7a6e : Theme.accent) : danger ? (ta.pressed ? #ef444433 : Theme.danger-soft) : warning ? (ta.pressed ? #f59e0b33 : #f59e0b1f) : (ta.pressed ? #333537 : Theme.elevated);
+    opacity: enabled ? 1 : 0.55;
+    accessible-role: button; accessible-label: label; accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    ta := TouchArea { clicked => { if (root.enabled) { root.clicked(); } } }
+    Text { text: label; color: primary && enabled ? #ffffff : danger ? #fca5a5 : warning ? #fbbf24 : Theme.text; font-family: "Plus Jakarta Sans"; font-size: 14px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+// Continue with Google: white pill, Google "G", dark label
+// (Play Store / Material sign-in style, dark theme card).
+component GoogleBtn inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <string> label: "Continue with Google";
+    callback clicked;
+    height: 56px; border-radius: 28px;
+    background: !enabled ? #e8eaed : ta.pressed ? #f1f3f4 : #ffffff;
+    opacity: enabled ? 1 : 0.7;
+    accessible-role: button; accessible-label: label; accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    ta := TouchArea { clicked => { if (root.enabled) { root.clicked(); } } }
+    HorizontalLayout {
+        alignment: center; spacing: 12px;
+        Text { text: "G"; color: #4285f4; font-family: "Plus Jakarta Sans";
+            font-size: 23px; font-weight: 700; vertical-alignment: center; }
+        Text { text: label; color: #1f1f1f; font-family: "Plus Jakarta Sans";
+            font-size: 15px; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> password: false;
+    in property <string> input-type: "text";
+    callback edited(string);
+    height: 56px; border-radius: 16px; border-width: ti.has-focus ? 2px : 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    background: Theme.elevated;
+    ti := TextInput {
+        x: 18px; width: parent.width - 36px; height: parent.height;
+        text <=> root.text; font-family: "Plus Jakarta Sans"; font-size: 15px;
+        color: Theme.text; vertical-alignment: center; single-line: true;
+        input-type: root.password ? InputType.password : root.input-type == "email" ? InputType.text : root.input-type == "number" ? InputType.number : InputType.text;
+        edited => { root.edited(self.text); }
+    }
+    if root.text == "": Text {
+        x: 18px; text: placeholder; color: Theme.secondary;
+        font-family: "Plus Jakarta Sans"; font-size: 15px; vertical-alignment: center;
+    }
+}
+
+component CheckRow inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+    callback toggled(bool);
+    height: 48px;
+    ta := TouchArea { clicked => { root.checked = !root.checked; root.toggled(root.checked); } }
+    HorizontalLayout {
+        spacing: 10px; alignment: start;
+        Rectangle {
+            width: 22px; height: 22px; y: 13px; border-radius: 6px; border-width: 1px;
+            border-color: root.checked ? Theme.accent : Theme.border;
+            background: root.checked ? Theme.accent : Theme.surface;
+            Text { text: root.checked ? "✓" : ""; color: #ffffff; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        TText { text: label; vertical-alignment: center; }
+    }
+}
+
+component Badge inherits Rectangle {
+    in property <string> label;
+    horizontal-stretch: 0;
+    height: 24px; border-radius: 12px;
+    // Status tone: Pending amber, Refunded/Rejected red, rest teal.
+    background: label == "Pending" ? #f59e0b2e
+        : (label == "Refunded" || label == "Rejected") ? #ef44442e
+        : Theme.accent-soft;
+    HorizontalLayout { padding-left: 9px; padding-right: 9px; alignment: center;
+        Text { text: label;
+            color: label == "Pending" ? #fbbf24
+                : (label == "Refunded" || label == "Rejected") ? #fca5a5
+                : Theme.accent-text; font-family: "Plus Jakarta Sans"; font-size: 11px; font-weight: 600; vertical-alignment: center; } }
+}
+
+component NavBtn inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> selected: false;
+    callback clicked;
+    height: 70px;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        alignment: center; spacing: 3px;
+        HorizontalLayout { alignment: center;
+            Rectangle {
+                width: 58px; height: 32px; border-radius: 16px;
+                background: root.selected ? #14b8a64d : transparent;
+                Image { source: root.icon; width: 21px; height: 21px; x: 18.5px; y: 5.5px;
+                    colorize: root.selected ? #ffffff : Theme.secondary; }
+            }
+        }
+        Text { text: label; color: root.selected ? Theme.text : Theme.secondary;
+            font-family: "Plus Jakarta Sans"; font-size: 11px; font-weight: 600; horizontal-alignment: center; }
+    }
+}
+
+// Play Store list-row icon tile (rounded square)
+component Tile inherits Rectangle {
+    in property <string> glyph: "₮";
+    width: 54px; height: 54px; border-radius: 16px;
+    background: Theme.accent-soft;
+    Text { text: glyph; color: Theme.accent-text; font-family: "Space Grotesk";
+        font-size: 24px; font-weight: 700;
+        horizontal-alignment: center; vertical-alignment: center; }
+}
+
+component SectionHeader inherits TText {
+    font-family: "Space Grotesk"; font-size: 19px; font-weight: 600;
+}
+
+// Consistent page header every page: title + plain subtitle (v0.1.42).
+component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    spacing: 4px;
+    Heading { text: title; font-size: 26px; }
+    if subtitle != "": Muted { text: subtitle; font-size: 13px; }
+}
+
+// Helpful empty state: icon tile, title, guidance, optional action.
+component EmptyState inherits Rectangle {
+    in property <string> glyph: "₮";
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    callback action;
+    border-radius: 24px; background: Theme.surface;
+    VerticalLayout { padding: 24px; spacing: 8px; alignment: center;
+        HorizontalLayout { alignment: center; Tile { glyph: root.glyph; } }
+        CardTitle { text: title; font-size: 16px; horizontal-alignment: center; }
+        if subtitle != "": Muted { text: subtitle; font-size: 13px; horizontal-alignment: center; }
+        if action-label != "": HorizontalLayout { alignment: center;
+            Btn { label: action-label; primary: true; height: 48px; width: 200px;
+                clicked => { root.action(); } } }
+    }
+}
+
+// Loading skeleton row (no shimmer animation = scroll performance).
+component SkeletonRow inherits Rectangle {
+    height: 86px; border-radius: 20px; background: Theme.surface;
+    HorizontalLayout { padding: 16px; spacing: 14px;
+        Rectangle { width: 50px; height: 50px; border-radius: 16px; background: Theme.elevated; }
+        VerticalLayout { spacing: 10px; alignment: center; horizontal-stretch: 1;
+            Rectangle { height: 14px; width: 55%; border-radius: 7px; background: Theme.elevated; }
+            Rectangle { height: 12px; width: 35%; border-radius: 6px; background: Theme.elevated; }
+        }
+    }
+}
+
+// Play Store filter/action chip (pill)
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked;
+    height: 48px; border-radius: 24px; border-width: 1px;
+    border-color: selected ? Theme.accent : Theme.border;
+    background: selected ? Theme.accent-soft : Theme.surface;
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { clicked(); }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout { padding-left: 12px; padding-right: 12px; alignment: center;
+        Text { text: label; overflow: elide; color: selected ? Theme.accent-text : Theme.secondary;
+            font-family: "Plus Jakarta Sans"; font-size: 13px; font-weight: 600;
+            vertical-alignment: center; } }
+}
+
+// Play Store menu row: tile + title + subtitle + chevron
+component MenuRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> glyph: "›";
+    callback clicked;
+    height: 76px; border-radius: 20px; background: Theme.surface;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout { spacing: 14px; padding-left: 14px; padding-right: 14px;
+        VerticalLayout { alignment: center; Tile { glyph: root.glyph; width: 48px; height: 48px; } }
+        VerticalLayout { spacing: 2px; alignment: center; horizontal-stretch: 1;
+            TText { text: root.title; font-size: 15px; font-weight: 600; overflow: elide; wrap: no-wrap; }
+            if root.subtitle != "": Muted { text: root.subtitle; font-size: 12px; }
+        }
+        TText { text: "›"; color: Theme.secondary; font-size: 22px; vertical-alignment: center; }
+    }
+}
+
+// Play Store list row: icon tile, title, subtitle/meta, badge, value
+component ListRow inherits Rectangle {
+    in property <RowData> data;
+    callback clicked;
+    cache-rendering-hint: true;
+    height: data.detail != "" ? 104px : 86px;
+    border-radius: 20px; background: Theme.surface;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        spacing: 14px; padding-left: 14px; padding-right: 14px;
+        VerticalLayout { alignment: center; Tile { width: 50px; height: 50px; } }
+        VerticalLayout {
+            spacing: 2px; alignment: center; horizontal-stretch: 1;
+            TText { text: data.title; font-size: 15px; font-weight: 600; overflow: elide; wrap: no-wrap; }
+            if data.subtitle != "": Muted { text: data.subtitle; font-size: 12px; }
+            if data.detail != "": Muted { text: data.detail; font-size: 12px; }
+            if data.meta != "": Muted { text: data.meta; font-size: 12px; }
+        }
+        VerticalLayout { spacing: 5px; alignment: center;
+            if data.badge != "": Badge { label: data.badge; }
+            if data.value != "": TText { text: data.value; font-weight: 700; font-size: 13px; horizontal-alignment: right; }
+        }
+    }
+}
+
+
+// Mini product card (v0.1.44, owner: rows still complicated):
+// ONE global 90/180 toggle for every package; card shows only coin,
+// network, amount, name, price, Buy/Add. Nothing else.
+component DurationToggle inherits Rectangle {
+    in-out property <int> selected: 90;
+    callback changed(int);
+    height: 52px; border-radius: 26px; background: Theme.surface;
+    border-width: 1px; border-color: Theme.border;
+    HorizontalLayout { padding: 4px; spacing: 4px;
+        for days in [90, 180]: Rectangle {
+            horizontal-stretch: 1; border-radius: 22px;
+            background: root.selected == days ? #0f766e : transparent;
+            accessible-role: button;
+            accessible-label: days + " days for all packages";
+            accessible-checkable: true;
+            accessible-checked: root.selected == days;
+            accessible-action-default => {
+                root.selected = days; root.changed(days); }
+            TouchArea { clicked => {
+                root.selected = days; root.changed(days); } }
+            Text { text: days + " days"; horizontal-alignment: center;
+                vertical-alignment: center;
+                color: root.selected == days ? #ffffff : Theme.secondary;
+                font-family: "Plus Jakarta Sans"; font-size: 14px;
+                font-weight: 700; }
+        }
+    }
+}
+
+component NetworkChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked;
+    horizontal-stretch: 1;
+    height: 40px; border-radius: 20px; border-width: 1px;
+    border-color: selected ? Theme.accent : Theme.border;
+    background: selected ? #0f766e : Theme.surface;
+    accessible-role: button; accessible-label: label + " network filter";
+    accessible-checkable: true; accessible-checked: selected;
+    accessible-action-default => { clicked(); }
+    TouchArea { clicked => { root.clicked(); } }
+    Text { text: label; horizontal-alignment: center; vertical-alignment: center;
+        color: selected ? #ffffff : Theme.secondary;
+        font-family: "Plus Jakarta Sans"; font-size: 13px; font-weight: 700;
+        overflow: elide; wrap: no-wrap; }
+}
+
+component MiniProductCard inherits Rectangle {
+    in property <RowData> data;
+    callback buy();
+    callback add-credits();
+    cache-rendering-hint: true;
+    height: 152px; border-radius: 20px; background: Theme.surface;
+    border-width: 1px; border-color: #34373a;
+    VerticalLayout { padding: 14px; spacing: 5px;
+        HorizontalLayout { height: 34px; spacing: 6px;
+            Coin { size: 34px; }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center;
+                Rectangle { height: 22px; border-radius: 11px;
+                    background: Theme.accent-soft;
+                    HorizontalLayout { padding-left: 8px; padding-right: 8px;
+                        alignment: center;
+                        Text { text: data.network; color: Theme.accent-text;
+                            font-family: "Plus Jakarta Sans"; font-size: 10px;
+                            font-weight: 700; vertical-alignment: center;
+                            overflow: elide; wrap: no-wrap; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout { height: 30px; spacing: 5px; alignment: start;
+            Heading { text: data.amount; font-size: 24px; height: 30px;
+                vertical-alignment: bottom; overflow: elide; wrap: no-wrap; }
+            Muted { text: "USDT"; font-size: 11px; font-weight: 700;
+                color: Theme.accent-text; height: 30px;
+                vertical-alignment: bottom; }
+        }
+        Muted { text: data.title; font-size: 12px; height: 16px;
+            overflow: elide; wrap: no-wrap; }
+        HorizontalLayout { height: 38px; spacing: 8px;
+            VerticalLayout { spacing: 0px; alignment: center;
+                horizontal-stretch: 1;
+                Text { text: (data.duration == 180 ? data.price-180
+                        : data.price-90) + " cr";
+                    color: data.affordable ? Theme.text : #fbbf24;
+                    font-family: "Space Grotesk"; font-size: 17px;
+                    font-weight: 700; height: 22px;
+                    overflow: elide; wrap: no-wrap; }
+                if !data.affordable: Text { text: data.balance-label;
+                    color: #fbbf24; font-family: "Plus Jakarta Sans";
+                    font-size: 10px; font-weight: 600; height: 13px;
+                    overflow: elide; wrap: no-wrap; }
+            }
+            VerticalLayout { alignment: center;
+                Rectangle { width: 62px; height: 38px; border-radius: 19px;
+                    background: data.affordable ? Theme.accent : transparent;
+                    border-width: data.affordable ? 0px : 1px;
+                    border-color: #f59e0b88;
+                    accessible-role: button;
+                    accessible-label: data.affordable
+                        ? "Buy " + data.amount + " USDT" : "Add credits";
+                    accessible-action-default => {
+                        if (data.affordable) { root.buy(); }
+                        else { root.add-credits(); } }
+                    TouchArea { clicked => {
+                        if (data.affordable) { root.buy(); }
+                        else { root.add-credits(); } } }
+                    Text { text: data.affordable ? "Buy" : "Add";
+                        color: data.affordable ? #ffffff : #fbbf24;
+                        font-family: "Plus Jakarta Sans"; font-size: 14px;
+                        font-weight: 700; horizontal-alignment: center;
+                        vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+component MiniSkeleton inherits Rectangle {
+    height: 152px; border-radius: 20px; background: Theme.surface;
+    border-width: 1px; border-color: Theme.border;
+    VerticalLayout { padding: 14px; spacing: 10px;
+        HorizontalLayout { spacing: 8px;
+            Rectangle { width: 34px; height: 34px; border-radius: 17px;
+                background: Theme.elevated; }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle { width: 52px; height: 22px; border-radius: 11px;
+                background: Theme.elevated; }
+        }
+        Rectangle { width: 68%; height: 26px; border-radius: 13px;
+            background: Theme.elevated; }
+        Rectangle { width: 45%; height: 13px; border-radius: 7px;
+            background: Theme.elevated; }
+        HorizontalLayout { spacing: 8px;
+            Rectangle { width: 52px; height: 20px; border-radius: 10px;
+                background: Theme.elevated; }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle { width: 62px; height: 38px; border-radius: 19px;
+                background: Theme.elevated; }
+        }
+    }
+}
+
+// Overview quick action: circular icon tile + label (v0.1.43).
+component QuickAction inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> primary: false;
+    callback clicked;
+    horizontal-stretch: 1;
+    height: 84px;
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { clicked(); }
+    TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout { alignment: center; spacing: 7px;
+        HorizontalLayout { alignment: center;
+            Rectangle { width: 56px; height: 56px; border-radius: 28px;
+                background: primary ? Theme.accent-soft : Theme.surface;
+                border-width: 1px;
+                border-color: primary ? #14b8a655 : Theme.border;
+                Image { source: root.icon; width: 25px; height: 25px;
+                    x: 15.5px; y: 15.5px;
+                    colorize: primary ? Theme.accent-text : Theme.text; }
+            }
+        }
+        Text { text: label; color: Theme.secondary; horizontal-alignment: center;
+            font-family: "Plus Jakarta Sans"; font-size: 11px; font-weight: 600;
+            overflow: elide; wrap: no-wrap; }
+    }
+}
+
+// Overview activity row: lighter than generic ListRow, one meta line.
+component ActivityRow inherits Rectangle {
+    in property <RowData> data;
+    callback clicked;
+    cache-rendering-hint: true;
+    height: 82px; border-radius: 20px; background: Theme.surface;
+    border-width: 1px; border-color: Theme.border;
+    accessible-role: button;
+    accessible-label: data.title + ", " + data.subtitle + ", " + data.badge + ", " + data.value;
+    accessible-action-default => { clicked(); }
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout { padding-left: 13px; padding-right: 13px; spacing: 10px;
+        VerticalLayout { alignment: center;
+            Rectangle { width: 44px; height: 44px; border-radius: 15px;
+                background: Theme.accent-soft;
+                Text { text: "₮"; color: Theme.accent-text;
+                    font-family: "Space Grotesk"; font-size: 21px; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        VerticalLayout { spacing: 3px; alignment: center; horizontal-stretch: 1;
+            TText { text: data.title; font-size: 15px; font-weight: 700;
+                overflow: elide; wrap: no-wrap; }
+            Muted { text: data.meta == "" ? data.subtitle : data.subtitle + " · " + data.meta;
+                font-size: 11px; overflow: elide; wrap: no-wrap; }
+        }
+        VerticalLayout { spacing: 5px; alignment: center;
+            if data.badge != "": Badge { label: data.badge; }
+            if data.value != "": TText { text: data.value; font-size: 13px;
+                font-weight: 700; horizontal-alignment: right;
+                overflow: elide; wrap: no-wrap; }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TETHERLAB";
+    background: Theme.background;
+    default-font-family: "Plus Jakarta Sans";
+
+    // Safe-area insets (dp) from Android WindowInsets via JNI.
+    // Header sits below the status bar, bottom nav above the
+    // gesture bar, on every phone (Android 15/16 edge-to-edge).
+    in-out property <length> safe-top: 0px;
+    in-out property <length> safe-bottom: 0px;
+    in-out property <string> screen: "splash"; // splash | login (Google only) | app
+    in-out property <string> route: "overview";
+    in property <bool> connected: false;
+    in property <bool> busy: false;
+    in property <string> error: "";
+    in property <string> notice: "";
+    in property <string> announcement: "";
+    in property <string> user-name: "";
+    in property <string> user-email: "";
+    in property <string> initials: "T";
+    in property <image> avatar-image;
+    in property <bool> avatar-loaded: false;
+    in property <string> balance: "0";
+    in property <string> stat-runs: "0";
+    in property <string> stat-usdt: "0";
+    in property <string> payment-wallet: "";
+    in property <[RowData]> rows;
+    in property <[RowData]> products;
+    in-out property <string> tx-tab: "usdt";
+    in-out property <string> search: "";
+
+    in-out property <string> login-email: "";
+    in-out property <string> login-password: "";
+    in-out property <bool> remember: true;
+    in-out property <string> reg-name: "";
+    in-out property <string> reg-email: "";
+    in-out property <string> reg-password: "";
+    in-out property <string> credit-amount: "";
+    in-out property <string> credit-tx: "";
+    in-out property <string> message-input: "";
+    in-out property <string> settings-name: "";
+    in-out property <string> current-password: "";
+    in-out property <string> new-password: "";
+
+    // In-app auto-update (v0.1.37): state idle|checking|available|
+    // downloading|ready|uptodate|error
+    in property <bool> update-open: false;
+    in property <string> update-version: "";
+    in property <string> update-notes: "";
+    in property <string> update-state: "idle";
+    in property <int> update-progress: 0;
+    in property <string> update-message: "";
+
+    in property <bool> confirm-open: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-body: "";
+
+    in-out property <int> selected-duration: 90;
+    in property <[string]> networks;
+    in-out property <string> selected-network: "";
+    in property <string> product-count: "";
+    callback action(string, string);
+    callback duration-all(int);
+    callback network-all(string);
+    callback buy(string);
+
+    // ---------- Splash / restoring ----------
+    if screen == "splash": VerticalLayout {
+        alignment: center; spacing: 18px; padding-left: 32px; padding-right: 32px;
+        padding-top: 32px + root.safe-top; padding-bottom: 32px + root.safe-bottom;
+        HorizontalLayout { alignment: center;
+            Rectangle { width: 116px; height: 116px; border-radius: 58px;
+                background: Theme.accent-soft;
+                HorizontalLayout { alignment: center;
+                    VerticalLayout { alignment: center; Coin { size: 84px; } } } } }
+        Heading { text: "TETHERLAB"; horizontal-alignment: center; font-size: 30px; }
+        Muted { text: "F USDT software · in-app value only"; horizontal-alignment: center; }
+        HorizontalLayout { alignment: center;
+            Rectangle { width: 120px; height: 5px; border-radius: 3px; background: Theme.elevated;
+                Rectangle { x: 0px; width: 48px; height: 5px; border-radius: 3px; background: Theme.accent; } } }
+        Muted { text: "Restoring your session…"; horizontal-alignment: center; font-size: 13px; }
+        if error != "": Card { height: 120px;
+            VerticalLayout { padding: 16px; spacing: 10px;
+                TText { text: error; color: Theme.error; horizontal-alignment: center; }
+                Btn { label: "Reload"; primary: true; clicked => { root.action("reload", ""); } }
+            }
+        }
+    }
+
+    // ---------- Login: Google only (centered card, middle) ----------
+    if screen == "login" || screen == "register": Rectangle {
+        background: Theme.background;
+        Rectangle { x: parent.width / 2 - 150px; y: 60px; width: 300px; height: 300px;
+            border-radius: 150px; background: #14b8a614; }
+        VerticalLayout {
+            padding-left: 22px; padding-right: 22px; padding-top: 22px + root.safe-top;
+            padding-bottom: 22px + root.safe-bottom; alignment: center; spacing: 16px;
+            Card {
+                border-radius: 28px; background: Theme.surface;
+                VerticalLayout {
+                    padding: 28px; spacing: 13px;
+                    HorizontalLayout { alignment: center; Coin { size: 76px; } }
+                    Heading { text: "TETHERLAB"; horizontal-alignment: center; font-size: 28px; }
+                    Muted { text: "Welcome back"; horizontal-alignment: center; font-size: 16px; font-weight: 600; color: Theme.text; }
+                    Muted { text: "Sign in with Google to continue. No password to remember.";
+                        horizontal-alignment: center; font-size: 13px; }
+                    HorizontalLayout { alignment: center; spacing: 7px;
+                        Rectangle { width: 8px; height: 8px; y: 5px; border-radius: 4px;
+                            background: connected ? Theme.accent : Theme.warning; }
+                        Muted { text: connected ? "Connected to server" : "Connecting…"; }
+                    }
+                    Rectangle { height: 10px; }
+                    if error != "": TText { text: error; color: Theme.error; horizontal-alignment: center; }
+                    if notice != "": TText { text: notice; color: Theme.accent; horizontal-alignment: center; }
+                    GoogleBtn {
+                        label: busy ? "Waiting for Google…" : "Continue with Google";
+                        enabled: !busy;
+                        clicked => { root.action("google-login", ""); }
+                    }
+                    HorizontalLayout { spacing: 8px; alignment: center;
+                        Badge { label: "Secure Google sign-in"; }
+                        Badge { label: "No password stored"; }
+                    }
+                    Muted { text: "New here? Your account is created automatically. An existing account with the same email is linked.";
+                        horizontal-alignment: center; font-size: 12px; }
+                }
+            }
+            Muted { text: "F USDT is fictional value inside the app. No real USDT is sent anywhere."; horizontal-alignment: center; font-size: 12px; }
+            Muted { text: "v0.1.44 · Android · Dark theme"; horizontal-alignment: center; font-size: 12px; }
+        }
+    }
+
+    // ---------- Main app ----------
+    if screen == "app": VerticalLayout {
+        // Status-bar clearance (measured inset, every phone)
+        Rectangle { height: root.safe-top; background: Theme.background; }
+        // Header: Play Store pill + bell + avatar. Overview uses its
+        // own greeting row instead — no duplicate avatar/header there.
+        if route != "overview": Rectangle {
+            height: 72px; background: Theme.background;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px; spacing: 10px;
+                Rectangle {
+                    height: 52px; border-radius: 26px; background: Theme.elevated;
+                    horizontal-stretch: 1;
+                    search-ta := TouchArea { clicked => { root.action("navigate", "transactions"); } }
+                    HorizontalLayout { padding-left: 14px; padding-right: 8px; spacing: 10px;
+                        VerticalLayout { alignment: center; Coin { size: 34px; } }
+                        VerticalLayout { alignment: center; spacing: 0px; horizontal-stretch: 1;
+                            TText { text: "TETHERLAB"; font-family: "Space Grotesk"; font-size: 15px; font-weight: 700; overflow: elide; wrap: no-wrap; }
+                            Muted { text: "F USDT · Wallet · History"; font-size: 11px; overflow: elide; wrap: no-wrap; }
+                        }
+                        VerticalLayout { alignment: center;
+                            Avatar { size: 38px; photo: root.avatar-image;
+                                has-photo: root.avatar-loaded; initials: root.initials;
+                                TouchArea { clicked => { root.action("navigate", "more"); } } }
+                        }
+                    }
+                }
+                Rectangle { width: 52px; height: 52px; border-radius: 26px; background: Theme.elevated;
+                    msg-ta := TouchArea { clicked => { root.action("navigate", "messages"); } }
+                    Image { source: @image-url("../../desktop-native/ui/icons/notifications.svg");
+                        width: 24px; height: 24px; x: 14px; y: 14px; colorize: Theme.text; }
+                    Rectangle { x: 34px; y: 10px; width: 10px; height: 10px; border-radius: 5px;
+                        background: Theme.accent; border-width: 2px; border-color: Theme.background; }
+                }
+            }
+        }
+
+        if announcement != "": Rectangle {
+            x: 16px; width: parent.width - 32px;
+            height: 48px; border-radius: 16px; background: #14b8a622;
+            TText { text: announcement; color: Theme.accent; font-weight: 600;
+                horizontal-alignment: center; vertical-alignment: center; }
+        }
+        if error != "": Rectangle {
+            x: 16px; width: parent.width - 32px;
+            height: 56px; border-radius: 16px; background: #ef444422;
+            border-width: 1px; border-color: #ef444455;
+            HorizontalLayout { padding-left: 16px; padding-right: 12px; spacing: 10px;
+                TText { text: error; color: #fca5a5; vertical-alignment: center; horizontal-stretch: 1; font-size: 13px; }
+                Rectangle { width: 76px; height: 40px; y: 8px; border-radius: 20px; background: Theme.surface; border-width: 1px; border-color: Theme.border;
+                    TouchArea { clicked => { root.action("retry", ""); } }
+                    TText { text: "Retry"; horizontal-alignment: center; vertical-alignment: center; font-weight: 700; font-size: 13px; }
+                }
+            }
+        }
+        if notice != "": Rectangle {
+            x: 16px; width: parent.width - 32px;
+            height: 48px; border-radius: 16px; background: #14b8a622;
+            TText { text: notice; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
+        }
+
+        // Flickable: native touch momentum/fling, one scroll surface
+        // for every page (no nested scrollers to fight the gesture).
+        Flickable {
+            interactive: true;
+            viewport-width: self.width;
+            viewport-height: content.preferred-height;
+            content := VerticalLayout {
+                width: parent.width;
+                padding-left: 20px; padding-right: 20px; padding-top: route == "overview" ? 10px : 14px; padding-bottom: 28px; spacing: 14px; alignment: start;
+
+                if route == "overview": VerticalLayout { spacing: 14px;
+                    // Greeting: avatar + welcome/name + notifications bell
+                    HorizontalLayout { spacing: 12px; height: 58px;
+                        VerticalLayout { alignment: center;
+                            Rectangle { width: 58px; height: 58px; border-radius: 29px;
+                                background: Theme.surface; border-width: 1px;
+                                border-color: #14b8a655;
+                                Avatar { size: 52px; x: 3px; y: 3px;
+                                    photo: root.avatar-image;
+                                    has-photo: root.avatar-loaded; initials: root.initials;
+                                    TouchArea { clicked => { root.action("navigate", "more"); } } }
+                            }
+                        }
+                        VerticalLayout { spacing: 1px; alignment: center; horizontal-stretch: 1;
+                            Muted { text: "Welcome back"; font-size: 12px; font-weight: 600; }
+                            Heading { text: user-name == "" ? "TETHERLAB" : user-name;
+                                font-size: 22px; overflow: elide; wrap: no-wrap; }
+                        }
+                        VerticalLayout { alignment: center;
+                            Rectangle { width: 52px; height: 52px; border-radius: 26px;
+                                background: Theme.surface; border-width: 1px;
+                                border-color: Theme.border;
+                                accessible-role: button; accessible-label: "Notifications";
+                                TouchArea { clicked => { root.action("navigate", "notifications"); } }
+                                Image { source: @image-url("../../desktop-native/ui/icons/notifications.svg");
+                                    width: 24px; height: 24px; x: 14px; y: 14px;
+                                    colorize: Theme.text; }
+                                Rectangle { x: 33px; y: 11px; width: 10px; height: 10px;
+                                    border-radius: 5px; background: Theme.accent;
+                                    border-width: 2px; border-color: Theme.surface; }
+                            }
+                        }
+                    }
+                    // Balance hero: single refined teal gradient + watermark
+                    Rectangle { height: 152px; border-radius: 28px; clip: true;
+                        background: @linear-gradient(135deg, #0f766e 0%, #0b4f4a 52%, #0a2e35 100%);
+                        border-width: 1px; border-color: #14b8a655;
+                        Text { text: "₮"; x: parent.width - 92px; y: 18px;
+                            color: #ffffff14; font-family: "Space Grotesk";
+                            font-size: 150px; font-weight: 700; }
+                        Rectangle { x: parent.width - 150px; y: -72px;
+                            width: 170px; height: 170px; border-radius: 85px;
+                            background: #5eead412; }
+                        VerticalLayout { padding: 20px; spacing: 7px;
+                            HorizontalLayout { spacing: 8px; height: 26px;
+                                Muted { text: "Credit balance"; color: #99f6e4;
+                                    font-size: 12px; font-weight: 700;
+                                    vertical-alignment: center; horizontal-stretch: 1; }
+                                Rectangle { height: 26px; border-radius: 13px;
+                                    background: #ffffff1f; border-width: 1px;
+                                    border-color: #ffffff33;
+                                    HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                                        alignment: center;
+                                        Text { text: "F · in-app"; color: #ccfbf1;
+                                            font-family: "Plus Jakarta Sans"; font-size: 11px;
+                                            font-weight: 700; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout { spacing: 8px; height: 50px; alignment: start;
+                                Heading { text: balance; font-size: 44px; height: 50px;
+                                    color: #ffffff; vertical-alignment: bottom;
+                                    overflow: elide; wrap: no-wrap; }
+                                Text { text: "credits"; color: #99f6e4; height: 50px;
+                                    font-family: "Plus Jakarta Sans"; font-size: 15px;
+                                    font-weight: 600; vertical-alignment: bottom; }
+                            }
+                            Muted { text: "1 USDT = 1 credit · in-app only"; color: #cbd5e1;
+                                font-size: 12px; height: 18px;
+                                overflow: elide; wrap: no-wrap; }
+                        }
+                    }
+                    // Quick actions
+                    HorizontalLayout { spacing: 8px;
+                        QuickAction { label: "Buy USDT"; primary: true;
+                            icon: @image-url("../../desktop-native/ui/icons/usdt.svg");
+                            clicked => { root.action("navigate", "usdt"); } }
+                        QuickAction { label: "Add credits";
+                            icon: @image-url("../../desktop-native/ui/icons/wallet.svg");
+                            clicked => { root.action("navigate", "wallet"); } }
+                        QuickAction { label: "Subscription";
+                            icon: @image-url("../../desktop-native/ui/icons/subscription.svg");
+                            clicked => { root.action("navigate", "subscription"); } }
+                        QuickAction { label: "Support";
+                            icon: @image-url("../../desktop-native/ui/icons/support.svg");
+                            clicked => { root.action("navigate", "messages"); } }
+                    }
+                    // Stats: neutral cards, clear labels
+                    HorizontalLayout { spacing: 12px;
+                        Card { height: 104px; border-radius: 24px;
+                            border-width: 1px; border-color: Theme.border;
+                            VerticalLayout { padding: 16px; spacing: 5px;
+                                HorizontalLayout { spacing: 8px; alignment: start; height: 28px;
+                                    Coin { size: 28px; }
+                                    Muted { text: "F USDT"; font-size: 12px; font-weight: 600;
+                                        vertical-alignment: center; }
+                                }
+                                CardTitle { text: stat-usdt; font-size: 24px; height: 30px;
+                                    overflow: elide; wrap: no-wrap; }
+                                Muted { text: "Total ordered"; font-size: 11px; }
+                            }
+                        }
+                        Card { height: 104px; border-radius: 24px;
+                            border-width: 1px; border-color: Theme.border;
+                            VerticalLayout { padding: 16px; spacing: 5px;
+                                HorizontalLayout { spacing: 8px; alignment: start; height: 28px;
+                                    Rectangle { width: 28px; height: 28px; border-radius: 14px;
+                                        background: Theme.accent-soft;
+                                        Image { source: @image-url("../../desktop-native/ui/icons/transactions.svg");
+                                            width: 16px; height: 16px; x: 6px; y: 6px;
+                                            colorize: Theme.accent-text; }
+                                    }
+                                    Muted { text: "Orders"; font-size: 12px; font-weight: 600;
+                                        vertical-alignment: center; }
+                                }
+                                CardTitle { text: stat-runs; font-size: 24px; height: 30px;
+                                    overflow: elide; wrap: no-wrap; }
+                                Muted { text: "All time"; font-size: 11px; }
+                            }
+                        }
+                    }
+                    HorizontalLayout { spacing: 8px; height: 36px;
+                        SectionHeader { text: "Your activity"; horizontal-stretch: 1;
+                            vertical-alignment: center; }
+                        Rectangle { width: 76px; height: 36px; border-radius: 18px;
+                            accessible-role: button; accessible-label: "See all activity";
+                            TouchArea { clicked => { root.action("navigate", "transactions"); } }
+                            Text { text: "See all ›"; color: Theme.accent-text;
+                                font-family: "Plus Jakarta Sans"; font-size: 13px;
+                                font-weight: 700; horizontal-alignment: center;
+                                vertical-alignment: center; }
+                        }
+                    }
+                    if busy && rows.length == 0: VerticalLayout { spacing: 10px;
+                        for i in 3: SkeletonRow { } }
+                    for row in rows: ActivityRow { data: row;
+                        clicked => { root.action("navigate", "transactions"); } }
+                    if !busy && rows.length == 0: EmptyState {
+                        title: "No activity yet";
+                        subtitle: "Buy your first F USDT package and it will appear here.";
+                        action-label: "Buy USDT";
+                        action => { root.action("navigate", "usdt"); } }
+                }
+
+                if route == "usdt": VerticalLayout { spacing: 14px;
+                    HorizontalLayout { spacing: 10px;
+                        VerticalLayout { spacing: 2px; horizontal-stretch: 1;
+                            Heading { text: "USDT"; font-size: 26px; }
+                            Muted { text: "F packages · in-app value only"; font-size: 12px; }
+                        }
+                        VerticalLayout { alignment: center;
+                            Rectangle { height: 48px; border-radius: 24px; background: Theme.surface;
+                                border-width: 1px; border-color: Theme.border;
+                                accessible-role: button; accessible-label: "Balance " + balance + " credits. Open wallet";
+                                HorizontalLayout { padding-left: 12px; padding-right: 14px; spacing: 7px; alignment: center;
+                                    Coin { size: 22px; y: 13px; }
+                                    TText { text: balance + " credits"; font-weight: 700; color: Theme.text;
+                                        vertical-alignment: center; overflow: elide; wrap: no-wrap; }
+                                }
+                                TouchArea { clicked => { root.action("navigate", "wallet"); } }
+                            }
+                        }
+                    }
+                    DurationToggle { selected <=> root.selected-duration;
+                        changed(days) => { root.duration-all(days); } }
+                    HorizontalLayout { spacing: 8px;
+                        NetworkChip { label: "All";
+                            selected: root.selected-network == "";
+                            clicked => { root.selected-network = "";
+                                root.network-all(""); } }
+                        for n in root.networks: NetworkChip { label: n;
+                            selected: root.selected-network == n;
+                            clicked => { root.selected-network = n;
+                                root.network-all(n); } }
+                    }
+                    if root.product-count != "": Muted {
+                        text: root.product-count; font-size: 12px; height: 16px; }
+                    GridLayout { spacing: 12px;
+                        for p[index] in products: MiniProductCard {
+                            row: floor(index / 2); col: mod(index, 2);
+                            horizontal-stretch: 1;
+                            data: p;
+                            buy => { root.buy(p.id); }
+                            add-credits => { root.action("navigate", "wallet"); } }
+                    }
+                    if busy && products.length == 0: GridLayout { spacing: 12px;
+                        for i in 6: MiniSkeleton {
+                            row: floor(i / 2); col: mod(i, 2);
+                            horizontal-stretch: 1; }
+                    }
+                    if !busy && products.length == 0: EmptyState {
+                        title: root.selected-network == "" ? "No products available"
+                            : "No " + root.selected-network + " packages";
+                        subtitle: root.selected-network == ""
+                            ? "New F USDT packages will appear here. Add credits meanwhile."
+                            : "Try All or another network. New packages appear here when admin adds them.";
+                        action-label: "Add credits";
+                        action => { root.action("navigate", "wallet"); } }
+                }
+                if route == "wallet": VerticalLayout { spacing: 12px;
+                    PageHeader { title: "Wallet";
+                        subtitle: "Credits, payment proof and request status."; }
+                    // Balance hero
+                    Rectangle { height: 150px; border-radius: 24px; background: Theme.hero;
+                        VerticalLayout { padding: 20px; spacing: 5px;
+                            HorizontalLayout { spacing: 8px;
+                                Muted { text: "Credit balance"; color: #99f6e4; horizontal-stretch: 1; }
+                                Badge { label: "F · in-app"; }
+                            }
+                            Heading { text: balance + " credits"; font-size: 34px; }
+                            Muted { text: "1 USDT = 1 credit · fictional value, in-app only";
+                                color: #cbd5e1; font-size: 12px; }
+                        }
+                    }
+                    HorizontalLayout { spacing: 8px;
+                        Chip { label: "Buy USDT"; selected: true; horizontal-stretch: 1;
+                            clicked => { root.action("navigate", "usdt"); } }
+                        Chip { label: "History"; horizontal-stretch: 1;
+                            clicked => { root.action("navigate", "transactions"); } }
+                        Chip { label: "Support"; horizontal-stretch: 1;
+                            clicked => { root.action("navigate", "messages"); } }
+                    }
+                    // Request credits: 3 clear steps
+                    Card { border-radius: 24px;
+                        VerticalLayout { padding: 18px; spacing: 13px;
+                            HorizontalLayout { spacing: 11px;
+                                Coin { size: 40px; }
+                                VerticalLayout { spacing: 2px; alignment: center;
+                                    CardTitle { text: "Request credits"; font-size: 19px; }
+                                    Muted { text: "Pay USDT, submit proof, admin approves"; font-size: 12px; }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border; }
+                            TText { text: "1 · How many credits?"; font-weight: 700; font-size: 13px; color: #5eead4; }
+                            HorizontalLayout { spacing: 10px; height: 56px;
+                                Field { text <=> root.credit-amount; placeholder: "10"; input-type: "number"; horizontal-stretch: 1; }
+                                Rectangle { width: 132px; height: 56px; border-radius: 16px; background: #14b8a62e;
+                                    HorizontalLayout { alignment: center; padding-left: 10px; padding-right: 10px;
+                                        TText { text: (root.credit-amount == "" ? "0" : root.credit-amount) + " USDT";
+                                            font-size: 17px; font-weight: 700; color: Theme.accent;
+                                            vertical-alignment: center; overflow: elide; }
+                                    }
+                                }
+                            }
+                            TText { text: "2 · Send USDT to this wallet"; font-weight: 700; font-size: 13px; color: #5eead4; }
+                            if payment-wallet != "": Rectangle { border-radius: 16px; background: Theme.elevated;
+                                VerticalLayout { padding: 12px;
+                                    TText { text: payment-wallet; font-family: "JetBrains Mono"; font-size: 11px; }
+                                }
+                            }
+                            if payment-wallet == "": Rectangle { border-radius: 16px; border-width: 1px;
+                                border-color: Theme.warning; background: #f59e0b1a;
+                                VerticalLayout { padding: 12px; spacing: 3px;
+                                    TText { text: "Payment wallet not set yet"; font-weight: 700; font-size: 13px; }
+                                    Muted { text: "Please contact support."; font-size: 12px; }
+                                }
+                            }
+                            HorizontalLayout { spacing: 8px;
+                                TText { text: "3 · Paste transaction ID"; font-weight: 700; font-size: 13px;
+                                    color: #5eead4; horizontal-stretch: 1; }
+                                Muted { text: root.credit-tx == "" ? "Required" : "Added ✓"; font-size: 11px;
+                                    color: root.credit-tx == "" ? Theme.secondary : Theme.accent; }
+                            }
+                            Field { text <=> root.credit-tx; placeholder: "Transaction ID (hash) after paying"; }
+                            Muted { text: "Payment screenshot: upload from desktop, or send it in Support messages — Android picker coming later.";
+                                font-size: 12px; }
+                            Btn { label: "Submit for approval"; primary: true;
+                                enabled: !busy && payment-wallet != "";
+                                clicked => { root.action("request-credits", ""); } }
+                            Muted { text: "Credits are added only after admin approval.";
+                                font-size: 11px; horizontal-alignment: center; }
+                        }
+                    }
+                    SectionHeader { text: "Credit requests"; }
+                    if busy && rows.length == 0: SkeletonRow { }
+                    for row in rows: ListRow { data: row; }
+                    if !busy && rows.length == 0: EmptyState { glyph: "+";
+                        title: "No credit requests yet";
+                        subtitle: "Submit the form above. Status will appear here after admin review."; }
+                }
+                if route == "transactions": VerticalLayout { spacing: 12px;
+                    PageHeader { title: "History";
+                        subtitle: "Your deposits and USDT orders in one place."; }
+                    Rectangle { height: 56px; border-radius: 28px; background: Theme.surface;
+                        HorizontalLayout { padding: 4px; spacing: 4px;
+                            Chip { label: "Deposits"; selected: tx-tab == "deposit"; horizontal-stretch: 1;
+                                clicked => { root.action("tx-tab", "deposit"); } }
+                            Chip { label: "USDT orders"; selected: tx-tab == "usdt"; horizontal-stretch: 1;
+                                clicked => { root.action("tx-tab", "usdt"); } }
+                        }
+                    }
+                    Field { text <=> root.search; placeholder: "Search history…";
+                        edited(t) => { root.action("search", t); } }
+                    if busy && rows.length == 0: VerticalLayout { spacing: 10px;
+                        for i in 3: SkeletonRow { } }
+                    for row in rows: ListRow { data: row; }
+                    if !busy && rows.length == 0: EmptyState { glyph: "↕";
+                        title: tx-tab == "deposit" ? "No deposits yet" : "No USDT orders yet";
+                        subtitle: tx-tab == "deposit"
+                            ? "Credit requests you submit will appear here."
+                            : "Packages you buy will appear here with their status.";
+                        action-label: tx-tab == "deposit" ? "Add credits" : "Buy USDT";
+                        action => { root.action("navigate", tx-tab == "deposit" ? "wallet" : "usdt"); } }
+                }
+
+                if route == "subscription": VerticalLayout { spacing: 12px;
+                    PageHeader { title: "Subscription";
+                        subtitle: "Plans paid from your credit balance · in-app value only."; }
+                    Rectangle { height: 104px; border-radius: 24px; background: Theme.hero;
+                        HorizontalLayout { padding: 20px; spacing: 12px;
+                            VerticalLayout { spacing: 4px; alignment: center; horizontal-stretch: 1;
+                                Muted { text: "Credit balance"; color: #99f6e4; font-size: 12px; }
+                                Heading { text: balance + " credits"; font-size: 28px; }
+                            }
+                            VerticalLayout { alignment: center;
+                                Chip { label: "Add credits"; selected: true;
+                                    clicked => { root.action("navigate", "wallet"); } } }
+                        }
+                    }
+                    SectionHeader { text: "Plans for you"; }
+                    for row in rows: Card { border-radius: 24px;
+                        background: row.flag ? Theme.surface : #1b2b29;
+                        border-width: row.flag ? 0px : 1px; border-color: #14b8a655;
+                        VerticalLayout { padding: 18px; spacing: 9px;
+                            HorizontalLayout { spacing: 10px;
+                                VerticalLayout { spacing: 3px; horizontal-stretch: 1;
+                                    HorizontalLayout { spacing: 8px; alignment: start;
+                                        CardTitle { text: row.title; font-size: 19px; }
+                                        if row.badge != "": Badge { label: row.badge; }
+                                    }
+                                    Muted { text: row.subtitle; font-size: 12px; }
+                                }
+                                VerticalLayout { spacing: 1px; alignment: center;
+                                    TText { text: row.value; font-family: "Space Grotesk";
+                                        font-size: 19px; font-weight: 700; color: #5eead4;
+                                        horizontal-alignment: right; }
+                                    if row.value != "": Muted { text: "credits"; font-size: 10px; horizontal-alignment: right; }
+                                }
+                            }
+                            if row.detail != "": Muted { text: row.detail; font-size: 12px; }
+                            if row.meta != "": Muted { text: row.meta; font-size: 12px; color: #5eead4; }
+                            if row.flag: Btn { label: "Buy plan · " + row.value; primary: true; height: 50px;
+                                clicked => { root.action("buy-plan", row.id); } }
+                            if !row.flag: Rectangle { height: 44px; border-radius: 22px; background: #14b8a62e;
+                                TText { text: "✓ Current plan"; color: #5eead4; font-weight: 700; font-size: 13px;
+                                    horizontal-alignment: center; vertical-alignment: center; } }
+                        }
+                    }
+                    if busy && rows.length == 0: VerticalLayout { spacing: 10px;
+                        for i in 2: SkeletonRow { } }
+                    if !busy && rows.length == 0: EmptyState { glyph: "S";
+                        title: "No plans available";
+                        subtitle: "New subscription plans will appear here."; }
+                    Muted { text: "Subscription is fictional in-app access. No real USDT moves.";
+                        font-size: 11px; horizontal-alignment: center; }
+                }
+                if route == "notifications": VerticalLayout { spacing: 12px;
+                    HorizontalLayout { spacing: 10px;
+                        PageHeader { title: "Notifications";
+                            subtitle: "Order updates, credits and announcements.";
+                            horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center;
+                            Chip { label: "Mark all read";
+                                clicked => { root.action("read-all", ""); } } }
+                    }
+                    if busy && rows.length == 0: VerticalLayout { spacing: 10px;
+                        for i in 3: SkeletonRow { } }
+                    for row in rows: ListRow { data: row; clicked => { root.action("read-notification", row.id); } }
+                    if !busy && rows.length == 0: EmptyState { glyph: "N";
+                        title: "All caught up";
+                        subtitle: "New order and credit updates will appear here."; }
+                }
+
+                if route == "messages": VerticalLayout { spacing: 12px;
+                    PageHeader { title: "Support";
+                        subtitle: "Chat with the TETHERLAB team. Replies appear here."; }
+                    if busy && rows.length == 0: SkeletonRow { }
+                    for row in rows: HorizontalLayout { spacing: 0px;
+                        if !row.flag: Rectangle { horizontal-stretch: 1; }
+                        Rectangle { width: 86%; border-radius: 20px;
+                            background: row.flag ? Theme.surface : Theme.hero;
+                            border-width: row.flag ? 1px : 0px; border-color: Theme.border;
+                            VerticalLayout { padding: 14px; spacing: 4px;
+                                Muted { text: row.title + " · " + row.meta; font-size: 11px;
+                                    color: row.flag ? Theme.secondary : #99f6e4; }
+                                TText { text: row.subtitle; font-size: 14px; }
+                            }
+                        }
+                        if row.flag: Rectangle { horizontal-stretch: 1; }
+                    }
+                    if !busy && rows.length == 0: EmptyState { glyph: "M";
+                        title: "No messages yet";
+                        subtitle: "Ask about credits, orders or your account below."; }
+                    HorizontalLayout { spacing: 10px; height: 56px;
+                        Field { text <=> root.message-input; placeholder: "Write a message…";
+                            horizontal-stretch: 1; }
+                        Btn { label: busy ? "…" : "Send"; primary: true; enabled: !busy;
+                            width: 104px; height: 56px;
+                            clicked => { root.action("send-message", ""); } }
+                    }
+                }
+
+                if route == "more": VerticalLayout { spacing: 12px;
+                    PageHeader { title: "More"; subtitle: "Account, plans, alerts and help."; }
+                    Card { border-radius: 24px; background: Theme.hero;
+                        HorizontalLayout { padding: 18px; spacing: 14px;
+                            VerticalLayout { alignment: center;
+                                Avatar { size: 56px; photo: root.avatar-image;
+                                    has-photo: root.avatar-loaded; initials: root.initials; } }
+                            VerticalLayout { spacing: 3px; alignment: center; horizontal-stretch: 1;
+                                CardTitle { text: user-name; overflow: elide; wrap: no-wrap; }
+                                Muted { text: user-email; font-size: 12px; color: #cbd5e1;
+                                    overflow: elide; wrap: no-wrap; }
+                                HorizontalLayout { alignment: start; Badge { label: "Google account"; } }
+                            }
+                            VerticalLayout { alignment: center;
+                                TText { text: balance + " cr"; font-weight: 700; color: #5eead4; } }
+                        }
+                    }
+                    SectionHeader { text: "Your account"; }
+                    MenuRow { title: "Subscription"; subtitle: "Plans and expiry"; glyph: "S";
+                        clicked => { root.action("navigate", "subscription"); } }
+                    MenuRow { title: "Notifications"; subtitle: "Announcements and alerts"; glyph: "N";
+                        clicked => { root.action("navigate", "notifications"); } }
+                    MenuRow { title: "Support messages"; subtitle: "Chat with the TETHERLAB team"; glyph: "M";
+                        clicked => { root.action("navigate", "messages"); } }
+                    MenuRow { title: "Settings"; subtitle: "Profile and updates"; glyph: "⚙";
+                        clicked => { root.action("navigate", "settings"); } }
+                    Rectangle { height: 10px; }
+                    Btn { label: "Sign out"; danger: true; clicked => { root.action("logout", ""); } }
+                }
+
+                if route == "settings": VerticalLayout { spacing: 12px;
+                    PageHeader { title: "Settings";
+                        subtitle: "Profile, appearance and app updates."; }
+                    Card { height: 92px;
+                        HorizontalLayout { padding: 16px; spacing: 14px;
+                            VerticalLayout { alignment: center;
+                                Avatar { size: 54px; photo: root.avatar-image;
+                                    has-photo: root.avatar-loaded; initials: root.initials; } }
+                            VerticalLayout { spacing: 3px; alignment: center; horizontal-stretch: 1;
+                                CardTitle { text: user-name; overflow: elide; wrap: no-wrap; }
+                                Muted { text: user-email; overflow: elide; wrap: no-wrap; }
+                                Muted { text: "Signed in with Google"; font-size: 12px; }
+                            }
+                        }
+                    }
+                    SectionHeader { text: "Appearance"; }
+                    Card { border-radius: 24px;
+                        HorizontalLayout { padding: 16px; spacing: 12px;
+                            VerticalLayout { alignment: center; Tile { glyph: "◐"; width: 44px; height: 44px; } }
+                            VerticalLayout { spacing: 2px; alignment: center; horizontal-stretch: 1;
+                                TText { text: "Dark theme"; font-weight: 600; font-size: 15px; }
+                                Muted { text: "Always on for the Android app."; font-size: 12px; }
+                            }
+                            VerticalLayout { alignment: center; Badge { label: "On"; } }
+                        }
+                    }
+                    SectionHeader { text: "App updates"; }
+                    Card { border-radius: 24px;
+                        VerticalLayout { padding: 16px; spacing: 10px;
+                            HorizontalLayout { spacing: 11px;
+                                Coin { size: 40px; }
+                                VerticalLayout { spacing: 2px; alignment: center;
+                                    CardTitle { text: "TETHERLAB v0.1.42"; font-size: 16px; }
+                                    Muted { font-size: 12px;
+                                        text: root.update-state == "checking" ? "Checking for updates…"
+                                            : root.update-state == "available" ? "Update available: v" + root.update-version
+                                            : root.update-state == "downloading" ? "Downloading update… " + root.update-progress + "%"
+                                            : root.update-state == "ready" ? "Update downloaded and verified"
+                                            : root.update-state == "uptodate" ? "You're up to date · v0.1.42"
+                                            : root.update-state == "error" ? root.update-message
+                                            : "Automatic check on launch"; }
+                                }
+                            }
+                            Btn { primary: root.update-state == "available" || root.update-state == "ready";
+                                enabled: root.update-state != "checking" && root.update-state != "downloading";
+                                label: root.update-state == "checking" ? "Checking…"
+                                    : root.update-state == "available" ? "Update to v" + root.update-version
+                                    : root.update-state == "ready" ? "Install update"
+                                    : "Check for updates";
+                                clicked => { root.action(
+                                    root.update-state == "available" ? "update-open" :
+                                    root.update-state == "ready" ? "update-install" :
+                                    "check-updates", ""); } }
+                        }
+                    }
+                    SectionHeader { text: "Profile"; }
+                    Card { border-radius: 24px;
+                        VerticalLayout { padding: 16px; spacing: 12px;
+                            Muted { text: "Display name"; font-size: 12px; font-weight: 600; }
+                            Field { text <=> root.settings-name; placeholder: "Full name"; }
+                            Btn { label: busy ? "Saving…" : "Save name"; primary: true; enabled: !busy;
+                                clicked => { root.action("save-name", ""); } }
+                        }
+                    }
+                    Btn { label: "Sign out"; danger: true; clicked => { root.action("logout", ""); } }
+                    Muted { text: "TETHERLAB v0.1.44 · Android · Dark theme · F USDT is fictional in-app value."; horizontal-alignment: center; }
+                }
+            }
+        }
+
+        // Bottom navigation (desktop rail -> bottom bar)
+        Rectangle {
+            height: 78px + root.safe-bottom; background: Theme.surface;
+            VerticalLayout {
+            HorizontalLayout { height: 78px;
+                NavBtn { label: "Overview"; icon: @image-url("../../desktop-native/ui/icons/overview.svg");
+                    selected: route == "overview"; clicked => { root.action("navigate", "overview"); } }
+                NavBtn { label: "USDT"; icon: @image-url("../../desktop-native/ui/icons/usdt.svg");
+                    selected: route == "usdt"; clicked => { root.action("navigate", "usdt"); } }
+                NavBtn { label: "Wallet"; icon: @image-url("../../desktop-native/ui/icons/wallet.svg");
+                    selected: route == "wallet"; clicked => { root.action("navigate", "wallet"); } }
+                NavBtn { label: "History"; icon: @image-url("../../desktop-native/ui/icons/transactions.svg");
+                    selected: route == "transactions"; clicked => { root.action("navigate", "transactions"); } }
+                NavBtn { label: "More"; icon: @image-url("../../desktop-native/ui/icons/settings.svg");
+                    selected: route == "more" || route == "settings" || route == "subscription" || route == "notifications" || route == "messages";
+                    clicked => { root.action("navigate", "more"); } }
+            }
+            Rectangle { height: root.safe-bottom; background: Theme.surface; }
+            }
+        }
+    }
+
+    // ---------- Buy confirm (no wallet address — in-app balance only) ----------
+    if confirm-open: Rectangle {
+        background: #00000088;
+        Card {
+            x: 20px; width: parent.width - 40px;
+            y: (parent.height - self.height) / 2; height: 380px; border-radius: 28px;
+            VerticalLayout { padding: 24px; spacing: 12px;
+                HorizontalLayout { spacing: 12px;
+                    Coin { size: 48px; }
+                    VerticalLayout { spacing: 2px; alignment: center;
+                        CardTitle { text: confirm-title; font-size: 19px; }
+                        Muted { text: "Check details before you buy"; font-size: 12px; }
+                    }
+                }
+                Rectangle { border-radius: 16px; background: Theme.elevated;
+                    VerticalLayout { padding: 14px;
+                        TText { text: confirm-body; font-size: 14px; } } }
+                Muted { text: "Paid from your in-app credit balance only. Order stays Pending until admin completes it. No external wallet needed."; font-size: 12px; }
+                Rectangle { }
+                HorizontalLayout { spacing: 10px;
+                    Btn { label: "Cancel"; clicked => { root.action("confirm-cancel", ""); } }
+                    Btn { label: "Confirm buy"; primary: true; enabled: !busy;
+                        clicked => { root.action("confirm-buy", ""); } }
+                }
+            }
+        }
+    }
+    // ---------- Auto-update dialog (dark, professional) ----------
+    if update-open: Rectangle {
+        background: #00000099;
+        Card {
+            x: 20px; width: parent.width - 40px;
+            y: (parent.height - self.height) / 2; height: 470px;
+            border-radius: 20px; background: Theme.surface;
+            VerticalLayout { padding: 24px; spacing: 12px;
+                HorizontalLayout { alignment: center; Coin { size: 64px; } }
+                Heading { text: "Update available"; horizontal-alignment: center; font-size: 24px; }
+                Muted { horizontal-alignment: center;
+                    text: "TETHERLAB v" + update-version + " is ready · you have v0.1.42"; }
+                Rectangle { border-radius: 20px; background: Theme.elevated;
+                    VerticalLayout { padding: 14px; spacing: 6px;
+                        TText { text: "What's new"; font-weight: 700; font-size: 13px; }
+                        Muted { text: update-notes; font-size: 13px; }
+                    }
+                }
+                if update-state == "downloading": VerticalLayout { spacing: 7px;
+                    Rectangle { height: 10px; border-radius: 5px; background: Theme.elevated;
+                        Rectangle { x: 0px; width: parent.width * update-progress / 100;
+                            height: parent.height; border-radius: 5px; background: Theme.accent; }
+                    }
+                    Muted { text: "Downloading… " + update-progress + "% · verified before install";
+                        horizontal-alignment: center; font-size: 12px; }
+                }
+                if update-message != "": TText { text: update-message; horizontal-alignment: center;
+                    color: update-state == "error" ? Theme.error : Theme.accent; font-size: 13px; }
+                Muted { text: "Android will ask you to tap Install to finish — updates cannot install silently.";
+                    horizontal-alignment: center; font-size: 12px; }
+                Rectangle { }
+                HorizontalLayout { spacing: 10px;
+                    Btn { label: "Later"; enabled: update-state != "downloading";
+                        clicked => { root.action("update-later", ""); } }
+                    Btn { primary: true;
+                        enabled: update-state == "available" || update-state == "ready" || update-state == "error";
+                        label: update-state == "downloading" ? "Downloading " + update-progress + "%"
+                            : update-state == "ready" ? "Install update" : "Update now";
+                        clicked => { root.action(
+                            update-state == "ready" ? "update-install" : "update-now", ""); } }
+                }
+            }
+        }
+    }
+}
