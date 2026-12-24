@@ -1,0 +1,125 @@
+name: Windows native verification
+
+# Manual only. This workflow is prepared locally in Phase 5D; pushing it to a
+# remote and running it require separate explicit external-upload approval.
+on:
+  workflow_dispatch:
+    inputs:
+      run_webview2_absent:
+        description: "Run WebView2-absent job on the named self-hosted runner label"
+        required: true
+        type: boolean
+        default: false
+      absent_runner_label:
+        description: "Unique self-hosted Windows runner label for verified clean image"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-verification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  environment:
+    name: Environment and WebView2 status (ordinary hosted Windows)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Inspect sanitized environment
+        shell: pwsh
+        run: ./scripts/windows-ci/inspect-environment.ps1
+
+  ordinary-windows:
+    name: Ordinary Windows build, tests, lifecycle, audit
+    needs: environment
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test natively on Windows
+        shell: pwsh
+        run: ./scripts/windows-ci/build-and-test.ps1
+      - name: Isolated loopback API integration
+        shell: pwsh
+        run: ./scripts/windows-ci/api-integration.ps1
+      - name: Launch software renderer
+        shell: pwsh
+        run: ./scripts/windows-ci/launch-lifecycle.ps1 -Backend winit-software
+      - name: Launch FemtoVG renderer
+        shell: pwsh
+        run: ./scripts/windows-ci/launch-lifecycle.ps1 -Backend winit-femtovg
+      - name: UI Automation tree
+        shell: pwsh
+        run: ./scripts/windows-ci/ui-automation.ps1
+      - name: Browser-engine static audit
+        shell: pwsh
+        run: ./scripts/windows-ci/browser-engine-audit.ps1
+      - name: Manual checklist statuses
+        shell: pwsh
+        run: ./scripts/windows-ci/manual-checklists.ps1
+      - name: Sanitized summary
+        if: always()
+        shell: pwsh
+        run: |
+          "Ordinary Windows verification finished. No artifacts were uploaded." >> $env:GITHUB_STEP_SUMMARY
+          "WebView2-absent proof is a separate job and is not implied by this job." >> $env:GITHUB_STEP_SUMMARY
+
+  webview2-absent:
+    name: Verified WebView2-absent launch (clean self-hosted image only)
+    if: ${{ inputs.run_webview2_absent && inputs.absent_runner_label != '' }}
+    runs-on: ${{ inputs.absent_runner_label }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove WebView2 absent before launch
+        shell: pwsh
+        run: ./scripts/windows-ci/inspect-environment.ps1 -RequireWebView2Absent
+      - name: Build and test natively on Windows
+        shell: pwsh
+        run: ./scripts/windows-ci/build-and-test.ps1
+      - name: Isolated loopback API integration
+        shell: pwsh
+        run: ./scripts/windows-ci/api-integration.ps1
+      - name: Launch software renderer without WebView2
+        shell: pwsh
+        run: ./scripts/windows-ci/launch-lifecycle.ps1 -Backend winit-software
+      - name: Launch FemtoVG renderer without WebView2
+        shell: pwsh
+        run: ./scripts/windows-ci/launch-lifecycle.ps1 -Backend winit-femtovg
+      - name: Browser-engine static audit
+        shell: pwsh
+        run: ./scripts/windows-ci/browser-engine-audit.ps1
+
+  gate:
+    name: Phase 5D acceptance gate
+    needs: [ordinary-windows, webview2-absent]
+    if: always()
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Enforce separate WebView2-absent requirement
+        shell: pwsh
+        env:
+          ORDINARY_RESULT: ${{ needs.ordinary-windows.result }}
+          ABSENT_RESULT: ${{ needs.webview2-absent.result }}
+        run: |
+          "Ordinary Windows: $env:ORDINARY_RESULT" >> $env:GITHUB_STEP_SUMMARY
+          "WebView2-absent: $env:ABSENT_RESULT" >> $env:GITHUB_STEP_SUMMARY
+          if ($env:ORDINARY_RESULT -ne "success") {
+            throw "FAIL - ordinary Windows verification did not pass"
+          }
+          if ($env:ABSENT_RESULT -ne "success") {
+            throw "BLOCKED - WebView2-absent verification did not pass; workflow must not be reported successful"
+          }
+          "PASS - ordinary and WebView2-absent verification" >> $env:GITHUB_STEP_SUMMARY

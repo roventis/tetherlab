@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 655 160" role="img" aria-label="TETHERLAB">
+  <title>TETHERLAB</title>
+  <g transform="scale(0.3125)">  <title>TETHERLAB</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14b8a6"/><stop offset="0.55" stop-color="#0d9488"/><stop offset="1" stop-color="#0b7264"/>
+    </linearGradient>
+    <radialGradient id="hl" cx="0.2" cy="0.1" r="0.85">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="256" cy="256" r="256" fill="url(#g)"/>
+  <circle cx="256" cy="256" r="256" fill="url(#hl)"/>
+  <g fill="#ffffff">
+    <path d="M407.4 265.3 A151.5 151.5 0 1 1 361.2 151" fill="none" stroke="#ffffff" stroke-width="37" stroke-linecap="round"/>
+    <polygon points="418.4,131.8 440,232.5 357.8,215"/>
+    <rect x="168" y="186" width="176" height="46" rx="11"/>
+    <rect x="232" y="186" width="48" height="178" rx="11"/>
+  </g>
+  <circle cx="256" cy="256" r="253" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2"/>
+</g>
+  <text x="196" y="104" font-family="'Space Grotesk','Inter',system-ui,sans-serif" font-size="76" font-weight="700" letter-spacing="5" fill="#ffffff">TETHER<tspan fill="#2dd4bf">LAB</tspan></text>
+</svg>

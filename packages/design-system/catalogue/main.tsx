@@ -1,0 +1,10 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "../src/styles.css";
+import { Catalogue } from "./App";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <Catalogue />
+  </StrictMode>,
+);
