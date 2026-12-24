@@ -1,0 +1,18 @@
+{
+  "devDependencies": {
+    "typescript": "5.9.3"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "main": "src/index.ts",
+  "name": "@tetherlab/shared",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/format.test.ts tests/client.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "types": "src/index.ts",
+  "version": "0.1.0"
+}
