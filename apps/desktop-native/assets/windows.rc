@@ -1,0 +1,4 @@
+// Windows resource script: embed the TetherLab logo as the exe icon
+// (Explorer / taskbar / Alt-Tab). Compiled by embed-resource from
+// build.rs, Windows targets only. Icon id 1 is the application icon.
+1 ICON "icon.ico"

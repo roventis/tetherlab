@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TETHERLAB – F USDT Software for Windows</title>
+<meta name="description" content="TETHERLAB is F Windows software to learn how USDT transfers work with fictional credits across TRC20, ERC20 and BEP20. No real USDT, no seed phrases, nothing redeemable.">
+<meta property="og:title" content="TETHERLAB – F USDT Software">
+<meta property="og:description" content="Learn how USDT transfers work – without risking a cent. Fictional credits only, never real, never redeemable.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tetherlab.gt.tc/">
+<meta property="og:image" content="https://tetherlab.gt.tc/assets/software-login-google-white-v0.1.38.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d9488'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='monospace' font-size='36' font-weight='700' fill='white'%3E%E2%82%AE%3C/text%3E%3C/svg%3E">
+<link rel="preload" href="assets/fonts/space-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/landing.css">
+</head>
+<body>
+<div id="progress" aria-hidden="true"></div>
+<div id="announcement" class="announcement" role="region" aria-label="Announcement" hidden></div>
+<div id="spot" aria-hidden="true"></div>
+
+<header><div class="nav">
+  <div class="logo" aria-hidden="true">₮</div>
+  <div class="brand">TETHERLAB<small>F USDT</small></div>
+  <nav aria-label="Page">
+    <a href="#features">Features</a><a href="#how">How it works</a><a href="#screenshots">Screenshots</a><a href="#safety">Safety</a>
+    <button class="toggle" id="themeToggle" type="button" aria-pressed="false">☾ Dark</button>
+    <a class="btn" href="https://github.com/roventis/tetherlab/releases/latest/download/tetherlab-native-windows-x86_64.exe" download>Download <span class="arr" aria-hidden="true">↗</span></a>
+  </nav>
+</div></header>
+
+<main>
+<div class="hero">
+  <canvas id="net" aria-hidden="true"></canvas>
+  <div class="orb a" aria-hidden="true"></div><div class="orb b" aria-hidden="true"></div>
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow"><i aria-hidden="true"></i>Windows software · F only</span>
+      <h1>Learn how USDT transfers work — <em>without risking a cent.</em></h1>
+      <p class="lede">TETHERLAB is desktop software that walks you through TRC20, ERC20 and BEP20 transfers using fictional credits, so networks, wallets and transactions make sense before you ever touch real crypto.</p>
+      <div class="chips" aria-label="Networks covered">
+        <span class="chip"><b>TRC20</b> · TRON</span><span class="chip"><b>ERC20</b> · Ethereum</span><span class="chip"><b>BEP20</b> · BNB Chain</span>
+      </div>
+      <div class="cta-row">
+        <a class="btn" href="https://github.com/roventis/tetherlab/releases/latest/download/tetherlab-native-windows-x86_64.exe" download>⬇ Download software</a>
+        <a class="btn btn-ghost" href="#features">See features</a>
+      </div>
+      <p class="cta-note"><span>Windows 10/11</span><span>Account created in the software</span><span>Auto-updates built in</span></p>
+    </div>
+    <div class="stage">
+      <div class="coin-wrap" aria-hidden="true"><div class="coin"><div class="edge"></div><div class="face">₮</div><div class="face back">₮</div></div></div>
+      <div class="tilt" id="stageTilt">
+        <div class="float-card fc1"><span class="dot" aria-hidden="true">₮</span><span><b>Fictional credits</b>0 real USDT, ever</span></div>
+        <figure class="bezel"><div class="shot">
+          <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>TETHERLAB — Windows</span></div>
+          <img draggable="false" id="heroShot" src="assets/software-login-google-white-v0.1.38.png" alt="TETHERLAB Continue with Google login screen in white theme" width="1024" height="640">
+          <figcaption>Continue with Google · app + software · dark/white</figcaption>
+        </div></figure>
+        <div class="float-card warn fc2"><span class="dot" aria-hidden="true">⚿</span><span><b>No seed phrases</b>Never asked, never stored</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="marquee" aria-hidden="true"><div class="mtrack" id="mtrack">
+  <span>Fictional <b>TRC20</b> transfers</span><span>✦</span><span><b>ERC20</b> learning mode</span><span>✦</span><span><b>BEP20</b> walkthroughs</span><span>✦</span><span>No seed phrases</span><span>✦</span><span>Dark &amp; white themes</span><span>✦</span><span>Auto-update</span><span>✦</span><span>Server account</span><span>✦</span><span>Nothing redeemable</span><span>✦</span>
+</div></div>
+
+<section id="features"><div class="wrap">
+  <div class="sec-head reveal"><span class="kicker">Inside the software</span>
+    <h2>Everything built around <em>learning safely.</em></h2>
+    <p>Real software, fictional money. No demo data anywhere on this site. Hover the cards — the whole page moves with you.</p></div>
+  <div class="bento">
+    <article class="card hero-card span2 reveal"><div class="ic" aria-hidden="true">₮</div>
+      <div class="big">Fictional USDT transfers, three networks.</div>
+      <p>Run TRC20, ERC20 and BEP20 transfers with fictional values and see exactly how each network behaves — addresses, amounts, references, history.</p>
+      <div class="nets"><span>TRC20</span><span>ERC20</span><span>BEP20</span></div></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">◎</div><h3>Networks, clearly separated</h3><p>Testnet configuration is read-only and kept apart from local fictional mode. The two never mix.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">▦</div><h3>Wallet &amp; balance</h3><p>Your fictional credit balance and account state in one overview, updated from the server.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">⇄</div><h3>Transactions &amp; deposits</h3><p>Every transfer, deposit and credit movement recorded with references you can review any time.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">◈</div><h3>Payments</h3><p>Software access plans and payment status, handled server-side with verified records.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">☀</div><h3>Dark &amp; white themes</h3><p>One tap switches the whole software. Your choice is remembered on your PC.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">↻</div><h3>Auto-update</h3><p>Checks for new versions and updates itself — verified download, one click.</p></article>
+    <article class="card span2 reveal"><div class="ic" aria-hidden="true">⚿</div><h3>No seed phrases, ever</h3><p>No seed phrases, no private keys, no counterfeit tokens. Sign in with Google inside the app/software — no password to create or store, and no sign-up on this website.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">♪</div><h3>Notifications</h3><p>Announcements and account notifications arrive inside the software as they happen.</p></article>
+    <article class="card reveal"><div class="ic" aria-hidden="true">?</div><h3>Docs &amp; support</h3><p>Built-in documentation explains every screen in plain language.</p></article>
+  </div>
+</div></section>
+
+<section id="how" style="padding-top:0"><div class="wrap">
+  <div class="sec-head reveal"><span class="kicker">How it works</span>
+    <h2>Three steps, <em>all in the software.</em></h2></div>
+  <div class="steps">
+    <article class="step reveal"><span class="num">/ 01</span><h3>Download &amp; open</h3><p>Get the Windows software from the official GitHub release. One portable file, no installer wizard.</p></article>
+    <article class="step reveal"><span class="num">/ 02</span><h3>Create your account in the app</h3><p>Register from the login page inside the software. New accounts start at zero credits.</p></article>
+    <article class="step reveal"><span class="num">/ 03</span><h3>Learn by doing</h3><p>Explore networks, run fictional transfers, read your transaction history until the flow makes sense.</p></article>
+  </div>
+</div></section>
+
+<section id="screenshots" style="padding-top:0"><div class="wrap">
+  <div class="sec-head reveal"><span class="kicker">Screenshots</span>
+    <h2>See it <em>before you download.</em></h2>
+    <p>Real login screens only — no staged accounts, balances or demo data.</p></div>
+  <div class="shots">
+    <figure class="gshot reveal"><img draggable="false" src="assets/software-login-google-white-v0.1.38.png" alt="TETHERLAB Google login screen, white theme" loading="lazy" width="1024" height="640"><figcaption><b>Google login</b><span>White theme</span></figcaption></figure>
+    <figure class="gshot reveal"><img draggable="false" src="assets/software-login-google-dark-v0.1.38.png" alt="TETHERLAB Google login screen, dark theme" loading="lazy" width="1024" height="640"><figcaption><b>Google login</b><span>Dark theme</span></figcaption></figure>
+  </div></section>
+
+<section id="safety" style="padding-top:0"><div class="wrap">
+  <div class="safety reveal">
+    <span class="kicker" style="color:#5eead4">Read this first</span>
+    <h2>F only. <em>Nothing here is real money.</em></h2>
+    <p class="disc">USDT and credits inside TETHERLAB are <strong>fictional, have no cash value, and are never redeemable</strong>. Nothing touches a blockchain with real funds, and TETHERLAB is <strong>not affiliated with Tether</strong>.</p>
+    <div class="rules">
+      <div class="rule"><b>⚿ No seed phrases</b><p>The software never asks for a seed phrase or private key. If anything does, it isn't TETHERLAB.</p></div>
+      <div class="rule"><b>₮ No counterfeit tokens</b><p>Fictional credits stay inside the learning system. They cannot be sent out or exchanged.</p></div>
+      <div class="rule"><b>☁ Account in the software</b><p>Register and log in inside the app only. This website has no user sign-up.</p></div>
+    </div>
+    <div class="cta-row">
+      <a class="btn" href="https://github.com/roventis/tetherlab/releases/latest/download/tetherlab-native-windows-x86_64.exe" download>⬇ Download software</a>
+    </div>
+    <p class="cta-note"><span>Windows 10/11</span><span>Unsigned build — SmartScreen may prompt on first open</span></p>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <span><strong>TETHERLAB</strong> — F USDT software. Not affiliated with Tether. Credits are fictional, have no cash value, and are not redeemable.</span>
+  <span>Accounts are created and used in the software only.</span>
+</div></footer>
+
+<noscript><style>.reveal{opacity:1;transform:none}</style></noscript>
+<script src="assets/landing.js" defer></script>
+</body>
+</html>
