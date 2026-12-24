@@ -1,0 +1,2917 @@
+import { AboutSlint, Palette, ScrollView } from "std-widgets.slint";
+
+import "../assets/fonts/space-grotesk-latin-600-normal.ttf";
+import "../assets/fonts/space-grotesk-latin-700-normal.ttf";
+import "../assets/fonts/plus-jakarta-sans-latin-400-normal.ttf";
+import "../assets/fonts/plus-jakarta-sans-latin-500-normal.ttf";
+import "../assets/fonts/plus-jakarta-sans-latin-600-normal.ttf";
+import "../assets/fonts/jetbrains-mono-latin-600-normal.ttf";
+
+export struct RowData {
+    id: string,
+    title: string,
+    subtitle: string,
+    meta: string,
+    badge: string,
+    value: string,
+    detail: string,
+    action-label: string,
+    flag: bool,
+    fraction: float,
+    price-90: string,
+    price-180: string,
+    duration: int,
+    balance-label: string,
+    affordable: bool,
+}
+
+export global Theme {
+    // Evidence tooling only: 0/1 force scheme for screenshots.
+    in-out property <int> forced-scheme: -1;
+    // Owner theme choice (2026-12-20): dark/white toggle in software,
+    // default light (white), persisted locally by Rust. Dark is inside
+    // UI only; exterior window frame stays borderless in both themes.
+    in-out property <bool> user-dark: false;
+    out property <bool> dark: forced-scheme == 1 ? true : forced-scheme == 0 ? false : user-dark;
+    out property <color> primary: dark ? #f8fafc : #0f172a;
+    out property <color> secondary-token: dark ? #cbd5e1 : #1e293b;
+    out property <color> accent: dark ? #14b8a6 : #0d9488;
+    out property <color> background: dark ? #090d16 : #f8fafc;
+    out property <color> surface: dark ? #111827 : #ffffff;
+    out property <color> elevated: dark ? #1e293b : #f1f5f9;
+    out property <color> text: dark ? #f8fafc : #0f172a;
+    out property <color> secondary: dark ? #94a3b8 : #475569;
+    out property <color> border: dark ? #1f2937 : #e2e8f0;
+    out property <color> success: dark ? #10b981 : #059669;
+    out property <color> warning: dark ? #f59e0b : #d97706;
+    out property <color> error: dark ? #ef4444 : #dc2626;
+    out property <color> info: dark ? #38bdf8 : #0284c7;
+}
+
+// Focus tracking for modal invoker capture/restoration and shortcut gating.
+//
+// Slint 1.19.1 has no API to query the currently focused element, no focus
+// stack, and no `dialog` accessible role. The strongest correct approach
+// available is: every focusable control reports its stable `focus-id` here
+// when it gains focus (modal controls are excluded so the invoker is never
+// overwritten by a control inside the modal), opening a modal captures that
+// id as the invoker, and closing requests restoration by bumping
+// `restore-seq`; the control whose `focus-id` matches then focuses itself.
+// If the invoker no longer exists (route changed underneath), no control
+// matches and focus falls back to the root scope rather than looping.
+export global FocusState {
+    in-out property <string> last-focused-id;
+    in-out property <string> invoker-id;
+    in-out property <string> restore-target-id;
+    in-out property <int> restore-seq: 0;
+    // Focus-id of the text field currently being edited, "" when none.
+    // Global shortcuts are suppressed while this is set (see root capture).
+    in-out property <string> text-editing-id;
+    // Focus ring shows for keyboard (Tab) focus only. A mouse click
+    // focuses the control too, but must not leave a "chosen" mark ring
+    // behind (user report 2026-12-21); active page highlight is separate.
+    in-out property <bool> keyboard-focus: false;
+}
+
+component TText inherits Text {
+    color: Theme.text;
+    font-family: "Plus Jakarta Sans";
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+component Muted inherits TText {
+    color: Theme.secondary;
+    font-size: 13px;
+}
+
+component Heading inherits TText {
+    font-family: "Space Grotesk";
+    font-size: 28px;
+    font-weight: 700;
+}
+
+component CardTitle inherits TText {
+    font-family: "Space Grotesk";
+    font-size: 18px;
+    font-weight: 600;
+}
+
+component Card inherits Rectangle {
+    // Motion (v0.1.17, website same-to-same): entrance fade + scale,
+    // staggered via motion-delay. Interaction/entrance only — no
+    // perpetual animation, idle redraw stays zero (v0.1.14 lesson).
+    in property <duration> motion-delay: 0ms;
+    out property <bool> entered: false;
+    init => { entered = true; }
+    opacity: entered ? 1 : 0.85;
+    transform-scale-x: entered ? 100% : 98.5%;
+    transform-scale-y: entered ? 100% : 98.5%;
+    animate opacity { duration: 320ms; delay: root.motion-delay; easing: ease-out; }
+    animate transform-scale-x { duration: 320ms; delay: root.motion-delay; easing: ease-out; }
+    animate transform-scale-y { duration: 320ms; delay: root.motion-delay; easing: ease-out; }
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 16px;
+    drop-shadow-blur: 2px;
+    drop-shadow-color: Theme.dark ? #00000055 : #0f172a14;
+}
+
+component Badge inherits Rectangle {
+    in property <string> label;
+    in property <string> tone: "neutral";
+    height: 24px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: tone == "accent" ? Theme.accent : tone == "warning" ? Theme.warning : tone == "error" ? Theme.error : tone == "info" ? Theme.info : Theme.border;
+    background: tone == "accent" ? (Theme.dark ? #14b8a622 : #0d94881a) : tone == "warning" ? (Theme.dark ? #f59e0b22 : #d977061a) : tone == "error" ? (Theme.dark ? #ef444422 : #dc26261a) : Theme.elevated;
+    accessible-role: AccessibleRole.text;
+    accessible-label: label;
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        alignment: center;
+        Text {
+            text: label;
+            color: tone == "accent" ? Theme.accent : tone == "warning" ? Theme.warning : tone == "error" ? Theme.error : tone == "info" ? Theme.info : Theme.secondary;
+            font-family: "Plus Jakarta Sans";
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+
+// Animated coin/logo (v0.1.17): one-shot flip-in on mount (rotation +
+// scale-x squeeze = pseudo-3D coin flip like the website), then static.
+component Coin inherits Rectangle {
+    in property <length> size: 36px;
+    property <bool> entered: false;
+    init => { entered = true; }
+    width: size; height: size; border-radius: size / 2;
+    background: @linear-gradient(135deg, #2dd4bf 0%, #0d9488 55%, #0f766e 100%);
+    border-width: 2px; border-color: #5eead4;
+    drop-shadow-blur: 10px; drop-shadow-color: #0d948855;
+    transform-rotation: entered ? 360deg : 0deg;
+    transform-scale-x: entered ? 100% : 15%;
+    animate transform-rotation { duration: 800ms; easing: ease-out; }
+    animate transform-scale-x { duration: 800ms; easing: ease-out; }
+    accessible-role: none;
+    Rectangle {
+        x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+        border-radius: (parent.width - 6px) / 2;
+        border-width: 1px; border-color: #ffffff66; background: transparent;
+    }
+    Text { text: "₮"; color: #ffffff; font-family: "Space Grotesk"; font-size: size * 0.52; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+// Google profile photo, circle-cropped; initials fallback (v0.1.41).
+component Avatar inherits Rectangle {
+    in property <length> size: 38px;
+    in property <image> photo;
+    in property <bool> has-photo: false;
+    in property <string> initials: "T";
+    width: size; height: size; border-radius: size / 2; clip: true;
+    background: #0f766e;
+    accessible-role: AccessibleRole.image;
+    accessible-label: "Profile photo";
+    if has-photo: Image { source: photo; width: parent.width; height: parent.height;
+        image-fit: cover; }
+    if !has-photo: Text { text: initials == "" ? "T" : initials; color: #ffffff;
+        font-family: "Space Grotesk"; font-size: size * 0.4; font-weight: 700;
+        horizontal-alignment: center; vertical-alignment: center; }
+}
+
+component TButton inherits Rectangle {
+    in property <string> label;
+    in property <string> a11y-label: label;
+    in property <string> focus-id: label;
+    in property <bool> in-modal: false;
+    in property <string> variant: "secondary";
+    in property <bool> enabled: true;
+    in property <bool> loading: false;
+    in property <bool> tall: false;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+    public function focus-control() { if (root.enabled && !root.loading) { fs.focus(); } }
+    height: tall ? 50px : 42px;
+    border-radius: 12px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 1px;
+    border-color: (fs.has-focus && FocusState.keyboard-focus) ? Theme.accent : variant == "primary" ? Theme.accent : variant == "danger" ? Theme.error : variant == "warning" ? Theme.warning : variant == "link" ? transparent : Theme.border;
+    background: !enabled ? Theme.elevated : variant == "primary" ? (touch.pressed ? #0b7a6e : touch.has-hover ? #0f766e : Theme.accent) : variant == "warning" ? (touch.pressed ? #f59e0b33 : touch.has-hover ? #f59e0b2e : #f59e0b1f) : variant == "link" ? (touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : touch.has-hover ? (Theme.dark ? #14b8a61f : #0d948814) : transparent) : touch.has-hover ? Theme.elevated : Theme.surface;
+    opacity: enabled ? 1 : 0.55;
+    drop-shadow-blur: variant == "primary" && touch.has-hover && enabled ? 14px : 0px;
+    drop-shadow-color: #0d948855;
+    animate background { duration: 160ms; easing: ease-out; }
+    animate opacity { duration: 160ms; easing: ease-out; }
+    transform-scale-x: touch.pressed ? 97% : touch.has-hover && enabled ? 101.5% : 100%;
+    transform-scale-y: touch.pressed ? 97% : touch.has-hover && enabled ? 101.5% : 100%;
+    animate transform-scale-x { duration: 120ms; easing: ease-out; }
+    animate transform-scale-y { duration: 120ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: loading ? a11y-label + ", working" : a11y-label;
+    accessible-enabled: enabled && !loading;
+    accessible-action-default => { if (enabled && !loading) { clicked(); } }
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id && root.enabled && !root.loading) { fs.focus(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        if loading: Text {
+            text: "↻";
+            color: variant == "primary" ? #ffffff : Theme.accent;
+            font-size: 16px; font-weight: 700;
+            vertical-alignment: center;
+            transform-rotation: 360deg;
+            animate transform-rotation { duration: 750ms; iteration-count: -1; easing: linear; }
+        }
+        Text {
+            text: loading ? "Please wait…" : label;
+            color: variant == "primary" && enabled ? #ffffff : variant == "warning" && enabled ? (Theme.dark ? #fbbf24 : #b45309) : variant == "link" ? Theme.accent : Theme.text;
+            font-family: "Plus Jakarta Sans";
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !root.loading;
+        mouse-cursor: pointer;
+        clicked => {
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+            FocusState.text-editing-id = "";
+            FocusState.keyboard-focus = false; fs.focus();
+            root.clicked();
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        enabled: root.enabled && !root.loading;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) { FocusState.keyboard-focus = true; } else if (reason == FocusReason.pointer-click) { FocusState.keyboard-focus = false; }
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                if (root.enabled && !root.loading) { root.clicked(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+
+// Continue with Google: white pill, Google "G", dark label.
+// Works on dark and white themes (white button both ways).
+component GoogleButton inherits Rectangle {
+    in property <bool> loading: false;
+    callback clicked;
+    height: 52px; border-radius: 26px; border-width: 1px;
+    border-color: Theme.border;
+    background: touch.pressed ? #f1f3f4 : touch.has-hover ? #f8f9fa : #ffffff;
+    opacity: loading ? 0.75 : 1;
+    accessible-role: button;
+    accessible-label: loading ? "Continue with Google, waiting" : "Continue with Google";
+    accessible-enabled: !loading;
+    accessible-action-default => { if (!loading) { clicked(); } }
+    HorizontalLayout {
+        alignment: center; spacing: 12px;
+        Text { text: "G"; color: #4285f4; font-family: "Plus Jakarta Sans";
+            font-size: 22px; font-weight: 700; vertical-alignment: center; }
+        Text { text: loading ? "Waiting for Google…" : "Continue with Google";
+            color: #1f1f1f; font-family: "Plus Jakarta Sans";
+            font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        enabled: !root.loading;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <string> focus-id: label;
+    in property <bool> in-modal: false;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+    public function focus-control() { if (root.enabled) { fs.focus(); } }
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 0px;
+    border-color: Theme.accent;
+    background: touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : touch.has-hover ? Theme.elevated : transparent;
+    opacity: enabled ? 1 : 0.55;
+    transform-scale-x: touch.pressed ? 92% : touch.has-hover ? 108% : 100%;
+    transform-scale-y: touch.pressed ? 92% : touch.has-hover ? 108% : 100%;
+    animate transform-scale-x { duration: 120ms; easing: ease-out; }
+    animate transform-scale-y { duration: 120ms; easing: ease-out; }
+    animate background { duration: 120ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id && root.enabled) { fs.focus(); }
+    }
+    Text {
+        text: glyph;
+        color: Theme.text;
+        font-family: "Plus Jakarta Sans";
+        font-size: 16px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+            FocusState.text-editing-id = "";
+            FocusState.keyboard-focus = false; fs.focus();
+            root.clicked();
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        enabled: root.enabled;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) { FocusState.keyboard-focus = true; } else if (reason == FocusReason.pointer-click) { FocusState.keyboard-focus = false; }
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                if (root.enabled) { root.clicked(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+
+component ThemeToggle inherits Rectangle {
+    in property <string> focus-id: "theme-toggle";
+    callback clicked;
+    width: 92px; height: 34px; border-radius: 17px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent : Theme.border;
+    background: touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : touch.has-hover ? Theme.elevated : Theme.surface;
+    animate background { duration: 90ms; easing: ease-out; }
+    transform-scale-x: touch.pressed ? 96% : touch.has-hover ? 103% : 100%;
+    transform-scale-y: touch.pressed ? 96% : touch.has-hover ? 103% : 100%;
+    animate transform-scale-x { duration: 120ms; easing: ease-out; }
+    animate transform-scale-y { duration: 120ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: Theme.dark ? "Dark theme on. Switch to white theme" : "White theme on. Switch to dark theme";
+    accessible-action-default => { clicked(); }
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px; spacing: 5px; alignment: center;
+        Text { text: Theme.dark ? "Dark" : "White"; color: Theme.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        Rectangle { width: 30px; height: 18px; y: 8px; border-radius: 9px; background: Theme.dark ? Theme.accent : Theme.elevated; border-width: 1px; border-color: Theme.border;
+            Rectangle { x: Theme.dark ? 14px : 2px; y: 2px; width: 14px; height: 14px; border-radius: 7px; background: #ffffff; animate x { duration: 180ms; easing: ease-out; } }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { FocusState.last-focused-id = root.focus-id; FocusState.keyboard-focus = false; fs.focus(); root.clicked(); } }
+    fs := FocusScope { focus-on-click: false; key-pressed(event) => { if (event.text == Key.Return || event.text == Key.Space) { root.clicked(); return accept; } return reject; } }
+}
+
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> error;
+    spacing: 6px;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: label;
+    accessible-description: hint;
+    TText { text: label; font-weight: 600; font-size: 13px; }
+    @children
+    if error != "": TText { text: error; color: Theme.error; font-size: 12px; font-weight: 600; accessible-label: error; }
+    if error == "" && hint != "": Muted { text: hint; font-size: 12px; }
+}
+
+
+component TInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <string> description;
+    in property <string> focus-id: label;
+    in property <bool> in-modal: false;
+    in property <bool> password: false;
+    in property <bool> enabled: true;
+    in property <bool> multiline: false;
+    in property <bool> tall: false;
+    in property <bool> invalid: false;
+    property <bool> revealed: false;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted;
+    public function focus-control() { if (root.enabled) { input.focus(); } }
+    min-height: multiline ? 96px : tall ? 50px : 42px;
+    border-radius: 12px;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.border;
+    background: enabled ? Theme.surface : Theme.elevated;
+    opacity: enabled ? 1 : 0.7;
+    drop-shadow-blur: input.has-focus ? 10px : 0px;
+    drop-shadow-color: invalid ? #dc262640 : #0d94884d;
+    animate border-color { duration: 180ms; easing: ease-out; }
+    animate background { duration: 180ms; easing: ease-out; }
+    accessible-role: text-input;
+    accessible-label: label;
+    accessible-description: description;
+    accessible-placeholder-text: placeholder;
+    accessible-enabled: enabled;
+    accessible-value: password ? "" : text;
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id && root.enabled) { input.focus(); }
+    }
+    property <bool> input-focused: input.has-focus;
+    changed input-focused => {
+        if (input-focused) {
+            FocusState.text-editing-id = root.focus-id;
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+        } else if (FocusState.text-editing-id == root.focus-id) {
+            FocusState.text-editing-id = "";
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: multiline ? 10px : 0px;
+        padding-bottom: multiline ? 10px : 0px;
+        input := TextInput {
+            text <=> root.text;
+            enabled: root.enabled;
+            input-type: root.password && !root.revealed ? InputType.password : InputType.text;
+            single-line: !root.multiline;
+            wrap: root.multiline ? word-wrap : no-wrap;
+            color: Theme.text;
+            font-family: "Plus Jakarta Sans";
+            font-size: 14px;
+            vertical-alignment: root.multiline ? top : center;
+            accessible-label: root.label;
+            accessible-role: none;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(); }
+        }
+    }
+    if root.password: Rectangle {
+        x: parent.width - 64px;
+        width: 56px;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: root.revealed ? "Hide password" : "Show password";
+        accessible-action-default => { root.revealed = !root.revealed; }
+        Text {
+            text: root.revealed ? "Hide" : "Show";
+            color: Theme.accent;
+            font-family: "Plus Jakarta Sans";
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.revealed = !root.revealed; input.focus(); }
+        }
+    }
+    if text == "": Text {
+        x: 12px;
+        y: multiline ? 10px : 0px;
+        height: multiline ? 20px : parent.height;
+        text: placeholder;
+        color: Theme.secondary;
+        font-family: "Plus Jakarta Sans";
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+}
+
+
+component TCheck inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+    in property <string> focus-id: label;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
+    callback toggled(bool);
+    public function focus-control() { if (root.enabled) { fs.focus(); } }
+    min-height: 28px;
+    border-radius: 6px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 0px;
+    border-color: Theme.accent;
+    opacity: enabled ? 1 : 0.55;
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { checked = !checked; toggled(checked); } }
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id && root.enabled) { fs.focus(); }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: 2px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: checked ? Theme.accent : Theme.border;
+            background: checked ? Theme.accent : Theme.surface;
+            Text {
+                text: checked ? "✓" : "";
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        TText { text: label; font-size: 13px; horizontal-stretch: 1; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+            FocusState.keyboard-focus = false; fs.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        enabled: root.enabled;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) { FocusState.keyboard-focus = true; } else if (reason == FocusReason.pointer-click) { FocusState.keyboard-focus = false; }
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) { root.checked = !root.checked; root.toggled(root.checked); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <string> a11y-label: label;
+    in property <string> focus-id: label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+    public function focus-control() { if (root.enabled) { fs.focus(); } }
+    height: 36px;
+    border-radius: 18px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent : selected ? Theme.accent : Theme.border;
+    background: touch.pressed && !selected ? (Theme.dark ? #14b8a633 : #0d948826) : selected ? Theme.accent : Theme.surface;
+    opacity: enabled ? 1 : 0.55;
+    transform-scale-x: touch.pressed ? 94% : touch.has-hover ? 105% : 100%;
+    transform-scale-y: touch.pressed ? 94% : touch.has-hover ? 105% : 100%;
+    animate transform-scale-x { duration: 120ms; easing: ease-out; }
+    animate transform-scale-y { duration: 120ms; easing: ease-out; }
+    animate background { duration: 120ms; easing: ease-out; }
+    // Filter chips are single-select within their group: radio semantics.
+    accessible-role: AccessibleRole.radio-button;
+    accessible-label: a11y-label;
+    accessible-checkable: true;
+    accessible-checked: selected;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id && root.enabled) { fs.focus(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: label;
+            color: selected ? #ffffff : Theme.text;
+            font-family: "Plus Jakarta Sans";
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+            FocusState.keyboard-focus = false; fs.focus();
+            root.clicked();
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        enabled: root.enabled;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) { FocusState.keyboard-focus = true; } else if (reason == FocusReason.pointer-click) { FocusState.keyboard-focus = false; }
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) { root.clicked(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component Banner inherits Rectangle {
+    property <bool> entered: false;
+    init => { entered = true; }
+    opacity: entered ? 1 : 0;
+    animate opacity { duration: 300ms; easing: ease-out; }
+    in property <string> text;
+    in property <string> tone: "warning";
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: tone == "error" ? Theme.error : tone == "success" ? Theme.success : tone == "info" ? Theme.info : Theme.warning;
+    background: tone == "error" ? (Theme.dark ? #ef44441f : #dc262612) : tone == "success" ? (Theme.dark ? #10b9811f : #05966912) : tone == "info" ? (Theme.dark ? #38bdf81f : #0284c712) : (Theme.dark ? #f59e0b1f : #d9770612);
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+    // Errors interrupt; informational banners announce politely.
+    accessible-live-region: tone == "error" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+    HorizontalLayout {
+        padding: 14px;
+        TText { text: text; font-size: 13px; }
+    }
+}
+
+
+component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> body;
+    padding: 28px;
+    spacing: 8px;
+    alignment: center;
+    accessible-role: AccessibleRole.text;
+    accessible-label: title + ". " + body;
+    accessible-live-region: AccessibleLiveness.polite;
+    HorizontalLayout { alignment: center; Coin { size: 44px; } }
+    TText { text: title; font-family: "Space Grotesk"; font-size: 17px; font-weight: 600; horizontal-alignment: center; }
+    Muted { text: body; horizontal-alignment: center; }
+}
+
+
+component ErrorState inherits VerticalLayout {
+    in property <string> message;
+    callback retry;
+    padding: 24px;
+    spacing: 12px;
+    alignment: center;
+    accessible-role: AccessibleRole.text;
+    accessible-label: message;
+    accessible-live-region: AccessibleLiveness.assertive;
+    TText { text: message; color: Theme.error; horizontal-alignment: center; }
+    HorizontalLayout {
+        alignment: center;
+        TButton { label: "Retry"; clicked => { retry(); } }
+    }
+}
+
+
+component Skeleton inherits Rectangle {
+    height: 48px;
+    border-radius: 12px;
+    background: Theme.elevated;
+    accessible-role: none;
+}
+
+component Pagination inherits HorizontalLayout {
+    in property <int> page;
+    in property <int> pages;
+    in property <string> summary;
+    callback prev;
+    callback next;
+    spacing: 10px;
+    alignment: center;
+    if summary != "": Muted { text: summary; vertical-alignment: center; }
+    TButton { label: "Prev"; a11y-label: "Previous page"; enabled: page > 1; clicked => { prev(); } }
+    Muted { text: page + " / " + pages; vertical-alignment: center; }
+    TButton { label: "Next"; a11y-label: "Next page"; enabled: page < pages; clicked => { next(); } }
+}
+
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <string> focus-id: label;
+    in property <bool> in-modal: false;
+    in property <bool> selected;
+    in property <bool> compact: false;
+    in property <bool> show-label: true;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+    public function focus-control() { fs.focus(); }
+    height: compact ? 36px : 42px;
+    border-radius: 12px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 0px;
+    border-color: Theme.accent;
+    background: touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : selected ? Theme.elevated : touch.has-hover ? Theme.elevated : transparent;
+    transform-scale-x: touch.pressed ? 98% : touch.has-hover ? 101.5% : 100%;
+    transform-scale-y: touch.pressed ? 98% : touch.has-hover ? 101.5% : 100%;
+    animate transform-scale-x { duration: 140ms; easing: ease-out; }
+    animate transform-scale-y { duration: 140ms; easing: ease-out; }
+    animate background { duration: 140ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-description: selected ? "Current page" : "";
+    accessible-item-selected: selected;
+    accessible-action-default => { clicked(); }
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id) { fs.focus(); }
+    }
+    if selected: Rectangle { x: 0px; width: 3px; height: parent.height - 14px; y: 7px; border-radius: 2px; background: Theme.accent; }
+    HorizontalLayout {
+        padding-left: compact ? 8px : 10px;
+        padding-right: compact ? 8px : 12px;
+        spacing: compact ? 8px : 10px;
+        Rectangle {
+            width: compact ? 26px : 30px; height: compact ? 26px : 30px; y: compact ? 4px : 0px; border-radius: 8px;
+            background: selected ? (Theme.dark ? #14b8a62e : #0d94881f) : transparent;
+            Image { source: icon; width: compact ? 17px : 18px; height: compact ? 17px : 18px; x: compact ? 4.5px : 6px; y: compact ? 4.5px : 6px; colorize: selected ? Theme.accent : Theme.secondary; }
+        }
+        if show-label: Text {
+            text: label;
+            color: selected ? Theme.text : Theme.secondary;
+            font-family: "Plus Jakarta Sans";
+            font-size: compact ? 13px : 14px;
+            font-weight: selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+            FocusState.text-editing-id = "";
+            FocusState.keyboard-focus = false; fs.focus();
+            root.clicked();
+        }
+    }
+    // focus-on-click MUST stay false: Slint FocusScope defaults it true
+    // and accepts the first press to take focus, swallowing the click
+    // (user bug 2026-12-20: first click did nothing everywhere). The
+    // TouchArea handles the click and focuses explicitly.
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) { FocusState.keyboard-focus = true; } else if (reason == FocusReason.pointer-click) { FocusState.keyboard-focus = false; }
+            if (!root.in-modal) { FocusState.last-focused-id = root.focus-id; }
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component StatCard inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> detail;
+    min-width: 180px;
+    min-height: 112px;
+    clip: true;
+    // Hover lift + pseudo-3D tilt + mouse spotlight (website bento cards).
+    // Non-interactive card: overlay TouchArea only tracks hover/mouse.
+    transform-scale-x: !self.entered ? 97% : hover.has-hover ? 103% : 100%;
+    transform-scale-y: !self.entered ? 97% : hover.has-hover ? 103% : 100%;
+    transform-rotation: hover.has-hover ? (hover.mouse-x - self.width / 2) / self.width * 1.6deg : 0deg;
+    animate transform-rotation { duration: 220ms; easing: ease-out; }
+    drop-shadow-blur: hover.has-hover ? 18px : 2px;
+    drop-shadow-color: hover.has-hover ? #0d94884d : (Theme.dark ? #00000055 : #0f172a14);
+    border-color: hover.has-hover ? Theme.accent : Theme.border;
+    animate border-color { duration: 180ms; easing: ease-out; }
+    accessible-role: AccessibleRole.text;
+    accessible-label: label + ": " + value + ". " + detail;
+    Rectangle {
+        width: 190px; height: 190px; border-radius: 95px;
+        x: hover.mouse-x - 95px; y: hover.mouse-y - 95px;
+        background: @radial-gradient(circle, #2dd4bf40 0%, #2dd4bf00 68%);
+        opacity: hover.has-hover ? 1 : 0;
+        animate opacity { duration: 200ms; easing: ease-out; }
+        animate x { duration: 160ms; easing: ease-out; }
+        animate y { duration: 160ms; easing: ease-out; }
+    }
+    Rectangle {
+        x: 0px; y: 0px; height: 3px;
+        width: hover.has-hover ? parent.width : 0px;
+        background: @linear-gradient(90deg, #2dd4bf 0%, #38bdf8 100%);
+        animate width { duration: 260ms; easing: ease-out; }
+    }
+    VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        Muted { text: label; font-weight: 600; }
+        TText { text: value; font-family: "Space Grotesk"; font-size: 28px; font-weight: 700; }
+        Muted { text: detail; font-size: 12px; }
+    }
+    hover := TouchArea { accessible-role: none; }
+}
+
+component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    spacing: 14px;
+    Rectangle {
+        width: 52px; height: 52px; border-radius: 16px;
+        background: Theme.dark ? #14b8a62e : #0d94881f;
+        Image { source: icon; width: 26px; height: 26px; x: 13px; y: 13px; colorize: Theme.accent; }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 4px;
+        Heading { text: title; }
+        Muted { text: subtitle; }
+    }
+}
+
+// A full-row button (recent/tx/doc rows, header logo): keyboard focusable,
+// visible focus ring, invoker tracking for the drawer it opens.
+component FocusableRow inherits Rectangle {
+    in property <string> a11y-label;
+    in property <string> focus-id: a11y-label;
+    in property <bool> expanded: false;
+    in property <bool> expandable: false;
+    out property <bool> has-focus: fs.has-focus;
+    callback activated;
+    public function focus-control() { fs.focus(); }
+    border-radius: 12px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 0px;
+    border-color: Theme.accent;
+    background: touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : touch.has-hover ? Theme.elevated : transparent;
+    transform-scale-x: touch.pressed ? 99% : touch.has-hover ? 100.6% : 100%;
+    transform-scale-y: touch.pressed ? 99% : touch.has-hover ? 100.6% : 100%;
+    animate transform-scale-x { duration: 140ms; easing: ease-out; }
+    animate transform-scale-y { duration: 140ms; easing: ease-out; }
+    animate background { duration: 140ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: a11y-label;
+    accessible-expandable: expandable;
+    accessible-expanded: expanded;
+    accessible-action-default => { activated(); }
+    property <int> restore-mirror: FocusState.restore-seq;
+    changed restore-mirror => {
+        if (FocusState.restore-target-id == root.focus-id) { fs.focus(); }
+    }
+    @children
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+            FocusState.keyboard-focus = false; fs.focus();
+            root.activated();
+        }
+    }
+    // focus-on-click MUST stay false: Slint FocusScope defaults it true
+    // and accepts the first press to take focus, swallowing the click
+    // (user bug 2026-12-20: first click did nothing everywhere). The
+    // TouchArea handles the click and focuses explicitly.
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) { FocusState.keyboard-focus = true; } else if (reason == FocusReason.pointer-click) { FocusState.keyboard-focus = false; }
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.activated();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+
+
+// USDT duration selector (v0.1.43): duration + price stacked, selected
+// teal only; keyboard focusable like the chips it replaces on cards.
+component DurationOption inherits Rectangle {
+    in property <string> days;
+    in property <string> price;
+    in property <bool> selected;
+    in property <string> focus-id: days;
+    callback clicked;
+    horizontal-stretch: 1;
+    height: 50px; border-radius: 14px;
+    border-width: (fs.has-focus && FocusState.keyboard-focus) ? 2px : 0px;
+    border-color: Theme.accent;
+    background: selected ? #0f766e : touch.pressed ? Theme.elevated : transparent;
+    accessible-role: AccessibleRole.radio-button;
+    accessible-label: days + ", " + price + " credits";
+    accessible-checkable: true;
+    accessible-checked: selected;
+    accessible-action-default => { clicked(); }
+    VerticalLayout { alignment: center; spacing: 1px;
+        Text { text: days; horizontal-alignment: center;
+            color: selected ? #ffffff : Theme.text;
+            font-family: "Plus Jakarta Sans"; font-size: 12px; font-weight: 700;
+            overflow: elide; }
+        Text { text: price + " cr"; horizontal-alignment: center;
+            color: selected ? #ccfbf1 : Theme.secondary;
+            font-family: "Plus Jakarta Sans"; font-size: 11px; font-weight: 600;
+            overflow: elide; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => {
+        FocusState.last-focused-id = root.focus-id;
+        FocusState.keyboard-focus = false; fs.focus(); root.clicked(); } }
+    fs := FocusScope { focus-on-click: false;
+        focus-gained(reason) => {
+            FocusState.keyboard-focus = reason == FocusReason.tab-navigation;
+            FocusState.last-focused-id = root.focus-id;
+            FocusState.text-editing-id = "";
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked(); return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// Real network mark + label pill (v0.1.23): TRC20=Tron, ERC20=Ethereum,
+// BEP20=BNB Chain, drawn in-code as vector SVG; other labels plain pill.
+component NetworkBadge inherits Rectangle {
+    in property <string> label;
+    height: 24px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.accent;
+    background: Theme.dark ? #14b8a61f : #0d948814;
+    HorizontalLayout {
+        padding-left: 7px; padding-right: 9px; spacing: 5px; alignment: center;
+        if label == "TRC20": Image { source: @image-url("icons/tron.svg"); width: 16px; height: 16px; y: 4px; }
+        if label == "ERC20": Image { source: @image-url("icons/ethereum.svg"); width: 16px; height: 16px; y: 4px; }
+        if label == "BEP20": Image { source: @image-url("icons/bnb.svg"); width: 16px; height: 16px; y: 4px; }
+        Text { text: label; color: Theme.accent; font-family: "Plus Jakarta Sans"; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+    }
+}
+
+// Transactions history (v0.1.23): Deposit history and USDT history are
+// ONE shared component — identical header, tabs, search, filters, card,
+// rows, spacing and pagination; only the rows/empty copy differ.
+component HistoryPage inherits VerticalLayout {
+    in property <bool> deposit-selected;
+    in property <[RowData]> rows;
+    in property <string> empty-title;
+    in property <string> empty-body;
+    in property <bool> loading;
+    in property <string> error;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <string> summary;
+    in-out property <string> search;
+    in-out property <int> network: 0;
+    in-out property <int> status: 0;
+    callback navigate(string);
+    callback search-edited(string);
+    callback network-changed(int);
+    callback status-changed(int);
+    callback retry;
+    callback page-delta(int);
+    callback row-activated(string);
+    spacing: 18px;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 5px;
+            Heading { text: "Transactions"; }
+            Muted { text: "Your history, saved in this app. Tap a run to see details."; }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Chip { label: "Deposit history"; focus-id: "history-tab-deposits"; selected: root.deposit-selected; clicked => { if (!root.deposit-selected) { root.navigate("deposits"); } } }
+        Chip { label: "USDT history"; focus-id: "history-tab-usdt"; selected: !root.deposit-selected; clicked => { if (root.deposit-selected) { root.navigate("transactions"); } } }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        TInput { text <=> root.search; placeholder: "Search reference or package…"; label: "Search transactions"; width: 280px; edited(value) => { root.search-edited(value); } }
+        Chip { label: "All networks"; a11y-label: "Network filter: all networks"; focus-id: "history-network-all"; selected: root.network == 0; clicked => { root.network = 0; root.network-changed(0); } }
+        Chip { label: "TRC20"; selected: root.network == 1; clicked => { root.network = 1; root.network-changed(1); } }
+        Chip { label: "ERC20"; selected: root.network == 2; clicked => { root.network = 2; root.network-changed(2); } }
+        Chip { label: "BEP20"; selected: root.network == 3; clicked => { root.network = 3; root.network-changed(3); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Chip { label: "All statuses"; selected: root.status == 0; clicked => { root.status = 0; root.status-changed(0); } }
+        Chip { label: "Pending"; selected: root.status == 1; clicked => { root.status = 1; root.status-changed(1); } }
+        Chip { label: "Completed"; selected: root.status == 2; clicked => { root.status = 2; root.status-changed(2); } }
+        Chip { label: "Failed"; selected: root.status == 3; clicked => { root.status = 3; root.status-changed(3); } }
+        Chip { label: "Refunded"; selected: root.status == 4; clicked => { root.status = 4; root.status-changed(4); } }
+    }
+    Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            if root.loading: VerticalLayout { spacing: 10px; Skeleton { } Skeleton { } Skeleton { } Skeleton { } Skeleton { } }
+            if root.error != "": ErrorState { message: root.error; retry => { root.retry(); } }
+            if !root.loading && root.error == "" && root.rows.length == 0: EmptyState { title: root.empty-title; body: root.empty-body; }
+            for row in root.rows: FocusableRow {
+                min-height: 54px;
+                a11y-label: row.title + ", " + row.subtitle + ", " + row.value + ", " + row.meta;
+                focus-id: "history-row-" + row.id;
+                activated => { root.row-activated(row.id); }
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 10px;
+                    TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 145px; vertical-alignment: center; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        TText { text: row.subtitle; font-size: 13px; font-weight: 600; }
+                        Muted { text: row.detail; font-size: 11px; }
+                    }
+                    NetworkBadge { label: row.badge; }
+                    TText { text: row.value; width: 190px; horizontal-alignment: right; vertical-alignment: center; }
+                    Badge { label: row.meta; }
+                }
+            }
+            if root.summary != "": Pagination { page: root.page; pages: root.pages; summary: root.summary; prev => { root.page-delta(-1); } next => { root.page-delta(1); } }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TETHERLAB";
+    // Runtime window/taskbar icon (winit, Linux + Windows). The Windows
+    // exe file icon is the same logo embedded via assets/windows.rc.
+    icon: @image-url("../assets/icon.png");
+    // Fixed mini form size (owner requirement 2026-12-19): 1024x640,
+    // cannot be resized or maximized. min == max == preferred makes
+    // winit mark it non-resizable; no resize border, no maximize
+    // button in either header. Logical px, so DPI scaling still applies.
+    // Rounded ("covered") corners: DWM corner preference on Windows
+    // (see main.rs apply_rounded_corners); square on Windows 10.
+    preferred-width: 1024px;
+    preferred-height: 640px;
+    min-width: 1024px;
+    min-height: 640px;
+    max-width: 1024px;
+    max-height: 640px;
+    no-frame: true;
+    resize-border-width: 0px;
+    background: Theme.background;
+    default-font-family: "Plus Jakarta Sans";
+    default-font-size: 14px;
+
+    in-out property <string> route: "overview";
+    in property <bool> booting: true;
+    in property <bool> signed-in: false;
+    in property <bool> connected: false;
+    in property <int> unread: 0;
+    in property <string> app-name: "TETHERLAB";
+    in property <string> version: "";
+    in property <string> user-name: "";
+    in property <string> user-email: "";
+    in property <string> user-status: "";
+    in property <string> user-tier: "Free";
+    in property <string> initials: "";
+    in property <image> avatar-image;
+    in property <bool> avatar-loaded: false;
+    in property <string> banner: "";
+    in property <string> maintenance: "";
+    in property <string> config-error: "";
+    // Development-only surfaces are true only in debug builds or with the
+    // explicit default-off `dev-tools` cargo feature.
+    in property <bool> dev-tools: false;
+    in property <string> auth-mode-label: "";
+    in property <string> config-error-hint: "";
+    in property <string> support-note: "";
+    in property <string> version-fallback: "";
+
+    in-out property <string> auth-view: "login";
+    in property <bool> auth-busy: false;
+    in-out property <string> auth-error: "";
+    in-out property <string> auth-notice: "";
+    in property <bool> firebase-mode: false;
+    in-out property <string> auth-name;
+    in-out property <string> auth-email;
+    in-out property <string> auth-password;
+    in-out property <string> auth-confirm;
+    in-out property <string> auth-reset-token;
+    in-out property <bool> auth-terms: false;
+    // Remember me (v0.1.28): default ON; email + session persistence only, never password.
+    in-out property <bool> auth-remember: true;
+    in-out property <string> auth-email-error;
+    in-out property <string> auth-password-error;
+    in-out property <string> auth-name-error;
+    in-out property <string> auth-confirm-error;
+    // Auth motion state (v0.1.12): entrance + ambient drift + error shake.
+    property <bool> auth-entered: false;
+    property <length> auth-shake-x: 0px;
+    property <int> auth-shake-step: 0;
+    changed auth-error => {
+        if (root.auth-error != "") { root.auth-shake-step = 1; }
+    }
+    changed auth-view => { root.auth-entered = false; }
+    // Motion (v0.1.17): mouse pointer for parallax/tilt/spotlight.
+    // Updated only by pointer movement over the backdrop tracker;
+    // animations run on interaction/entrance only, idle stays zero.
+    property <length> pointer-x: 512px;
+    property <length> pointer-y: 320px;
+    property <bool> page-shifted: false;
+    // Dev evidence only: render settled page, no transition fade.
+    in-out property <bool> evidence-static: false;
+    changed route => { root.page-shifted = true; }
+
+    in property <bool> page-loading: false;
+    in property <string> page-error: "";
+    in property <string> welcome-title: "Overview";
+    in-out property <int> range-index: 0;
+    in property <string> stat-balance: "—";
+    in property <string> stat-runs: "—";
+    in property <string> stat-volume: "—";
+    in property <string> stat-account: "Free";
+    in property <string> stat-account-detail: "";
+    in property <[RowData]> activity-rows;
+    in property <[RowData]> breakdown-rows;
+    in property <[RowData]> recent-rows;
+    in property <[RowData]> announcement-rows;
+
+    in-out property <string> sim-search;
+    in-out property <int> sim-network: 0;
+    in-out property <int> sim-sort: 0;
+    in property <string> sim-balance: "0 credits";
+    in property <bool> simulator-enabled: true;
+    in property <[RowData]> product-rows;
+    in property <int> sim-page: 1;
+    in property <int> sim-pages: 1;
+    in property <string> sim-summary: "";
+
+    in property <string> sub-current: "Free";
+    in property <string> sub-expiry: "";
+    in property <string> sub-balance: "0 credits";
+    in property <bool> sub-busy: false;
+    in property <[RowData]> sub-plan-rows;
+    in property <[RowData]> sub-history-rows;
+    in-out property <bool> msg-open: false;
+    in property <int> msg-unread: 0;
+    in property <[RowData]> msg-rows;
+    in-out property <string> msg-input;
+    in property <bool> msg-busy: false;
+    in property <string> msg-error: "";
+    in property <[RowData]> network-rows;
+    in property <[RowData]> testnet-rows;
+
+    in property <string> wallet-balance: "—";
+    in property <string> wallet-pending: "0";
+    in property <string> wallet-ledger-total: "0";
+    in-out property <int> ledger-filter: 0;
+    in property <bool> credit-requests-enabled: true;
+    in property <[RowData]> ledger-rows;
+    in property <[RowData]> request-rows;
+    in property <int> ledger-page: 1;
+    in property <int> ledger-pages: 1;
+    in property <string> ledger-summary: "";
+    in-out property <string> credit-amount: "10";
+    in-out property <string> credit-reason;
+    in property <bool> credit-busy: false;
+    in property <string> credit-wallet-address: "";
+    in property <string> credit-wallet-network: "";
+    in-out property <string> credit-tx-hash: "";
+    in property <string> credit-screenshot-name: "";
+    in-out property <bool> credit-copied: false;
+    in property <image> credit-screenshot-image;
+
+    in property <bool> test-double: true;
+    in property <bool> payments-enabled: true;
+    in-out property <int> payment-network: 0;
+    in property <[RowData]> plan-rows;
+    in property <[RowData]> invoice-rows;
+    in property <int> invoice-page: 1;
+    in property <int> invoice-pages: 1;
+    in property <string> invoice-summary: "";
+    in property <string> busy-id: "";
+
+    in-out property <string> tx-search;
+    in-out property <int> tx-network: 0;
+    in-out property <int> tx-status: 0;
+    in-out property <string> tx-from;
+    in-out property <string> tx-to;
+    in property <string> tx-sort-label: "Date ↓";
+    in property <[RowData]> tx-rows;
+    in property <int> tx-page: 1;
+    in property <int> tx-pages: 1;
+    in property <string> tx-summary: "";
+
+    in property <[RowData]> deposit-rows;
+    in property <int> deposit-page: 1;
+    in property <int> deposit-pages: 1;
+    in property <string> deposit-summary: "";
+
+    in-out property <string> notif-search;
+    in property <[RowData]> notif-rows;
+    in property <int> notif-page: 1;
+    in property <int> notif-pages: 1;
+    in property <string> notif-summary: "";
+    in property <int> notif-unread-page: 0;
+
+    in-out property <string> docs-search;
+    in property <[RowData]> doc-rows;
+    in property <int> doc-open: 0;
+
+    in-out property <string> settings-name;
+    in-out property <string> settings-current;
+    in-out property <string> settings-new;
+    in property <string> settings-badges: "";
+    in property <string> settings-expiry: "";
+    in property <bool> settings-busy: false;
+    in property <string> app-version: "";
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <string> update-status: "";
+    in property <bool> update-busy: false;
+    in property <bool> update-ready: false;
+
+    in-out property <string> support-subject;
+    in-out property <string> support-message;
+    in property <string> support-error: "";
+    in property <[RowData]> support-rows;
+
+    in-out property <bool> palette-open: false;
+    in-out property <string> palette-query;
+    in property <[RowData]> palette-rows;
+    in-out property <int> palette-selected: -1;
+    in property <string> palette-status: "";
+    in-out property <bool> drawer-open: false;
+    in property <string> drawer-title: "";
+    in property <string> drawer-subtitle: "";
+    in property <string> drawer-badge: "";
+    in property <string> drawer-details: "";
+    in property <[RowData]> drawer-steps;
+    in-out property <bool> confirm-open: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-body: "";
+    in property <bool> confirm-busy: false;
+    in-out property <bool> credit-open: false;
+    in-out property <bool> mobile-open: false;
+    in property <[RowData]> toast-rows;
+
+    callback action(string, string);
+    callback input-changed(string, string);
+    callback select-changed(string, int);
+    callback minimize-window;
+    callback close-window;
+
+    property <int> scheme-mirror: Theme.forced-scheme;
+    changed scheme-mirror => {
+        if (scheme-mirror == 1) { Palette.color-scheme = ColorScheme.dark; }
+        if (scheme-mirror == 0) { Palette.color-scheme = ColorScheme.light; }
+    }
+
+    // Modal invoker capture/restoration. Opening captures the last focused
+    // non-modal control; closing asks that control to refocus itself.
+    changed palette-open => {
+        if (palette-open) { FocusState.invoker-id = FocusState.last-focused-id; }
+        else {
+            root.palette-query = "";
+            if (FocusState.text-editing-id == "modal-palette-input") { FocusState.text-editing-id = ""; }
+            root.action("palette-closed", "");
+            FocusState.restore-target-id = FocusState.invoker-id;
+            FocusState.restore-seq += 1;
+        }
+    }
+    changed confirm-open => {
+        if (confirm-open) { FocusState.invoker-id = FocusState.last-focused-id; }
+        else { FocusState.restore-target-id = FocusState.invoker-id; FocusState.restore-seq += 1; }
+    }
+    changed credit-open => {
+        if (credit-open) { FocusState.invoker-id = FocusState.last-focused-id; }
+        else {
+            if (FocusState.text-editing-id == "modal-credit-amount" || FocusState.text-editing-id == "modal-credit-reason") { FocusState.text-editing-id = ""; }
+            FocusState.restore-target-id = FocusState.invoker-id;
+            FocusState.restore-seq += 1;
+        }
+    }
+    changed drawer-open => {
+        if (drawer-open) { FocusState.invoker-id = FocusState.last-focused-id; }
+        else { FocusState.restore-target-id = FocusState.invoker-id; FocusState.restore-seq += 1; }
+    }
+
+    forward-focus: root-scope;
+    root-scope := FocusScope {
+        // Container scope only: not a Tab stop itself, but capture-key-pressed
+        // runs before the focused child so global shortcuts can be gated
+        // (suppressed while typing in an unrelated field or while a modal
+        // other than the palette is open) instead of being consumed first.
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                // Predictable topmost-first close; a busy confirm/credit
+                // dialog ignores Escape until its request settles.
+                if (root.palette-open) { root.palette-open = false; return accept; }
+                if (root.confirm-open) { if (!root.confirm-busy) { root.confirm-open = false; } return accept; }
+                if (root.credit-open) { if (!root.credit-busy) { root.credit-open = false; } return accept; }
+                if (root.drawer-open) { root.drawer-open = false; return accept; }
+                return reject;
+            }
+            if ((event.modifiers.control || event.modifiers.meta) && (event.text == "k" || event.text == "K")) {
+                if (root.palette-open) { root.palette-open = false; return accept; }
+                if (FocusState.text-editing-id != "" || root.confirm-open || root.credit-open || root.drawer-open) {
+                    return reject;
+                }
+                root.action("palette", "");
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) {
+                if (FocusState.text-editing-id != "" || root.palette-open || root.confirm-open || root.credit-open || root.drawer-open) {
+                    return reject;
+                }
+                if (event.text == "1") { root.action("navigate", "overview"); return accept; }
+                if (event.text == "2") { root.action("navigate", "simulator"); return accept; }
+                if (event.text == "3") { root.action("navigate", "transactions"); return accept; }
+                if (event.text == ",") { root.action("navigate", "settings"); return accept; }
+            }
+            return reject;
+        }
+
+        Timer {
+            interval: 60ms;
+            running: !root.signed-in && !root.auth-entered;
+            triggered => { root.auth-entered = true; }
+        }
+        Timer {
+            interval: 55ms;
+            running: root.auth-shake-step > 0;
+            triggered => {
+                root.auth-shake-x = root.auth-shake-step == 1 ? -7px : root.auth-shake-step == 2 ? 6px : root.auth-shake-step == 3 ? -4px : root.auth-shake-step == 4 ? 3px : 0px;
+                root.auth-shake-step = root.auth-shake-step >= 5 ? 0 : root.auth-shake-step + 1;
+            }
+        }
+        // Ambient backdrop: soft teal/sky glow orbs with mouse parallax
+        // (move opposite the pointer, website same-to-same) + spotlight
+        // following the pointer. Static when the mouse is still.
+        Rectangle {
+            x: 620px - (root.pointer-x - 512px) * 0.045; y: -150px - (root.pointer-y - 320px) * 0.045;
+            width: 420px; height: 420px; border-radius: 210px;
+            background: @radial-gradient(circle, #2dd4bf38 0%, #2dd4bf00 68%);
+            animate x { duration: 420ms; easing: ease-out; }
+            animate y { duration: 420ms; easing: ease-out; }
+        }
+        Rectangle {
+            x: -120px + (root.pointer-x - 512px) * 0.03; y: 380px + (root.pointer-y - 320px) * 0.03;
+            width: 360px; height: 360px; border-radius: 180px;
+            background: @radial-gradient(circle, #38bdf82e 0%, #38bdf800 68%);
+            animate x { duration: 420ms; easing: ease-out; }
+            animate y { duration: 420ms; easing: ease-out; }
+        }
+        if !root.signed-in: Rectangle {
+            width: 460px; height: 460px; border-radius: 230px;
+            x: root.pointer-x - 230px; y: root.pointer-y - 230px;
+            background: @radial-gradient(circle, #2dd4bf26 0%, #2dd4bf00 68%);
+            animate x { duration: 300ms; easing: ease-out; }
+            animate y { duration: 300ms; easing: ease-out; }
+        }
+        // Backdrop pointer tracker: behind all content, never blocks a
+        // control (first-click fix preserved). Feeds parallax/tilt.
+        tracker := TouchArea {
+            accessible-role: none;
+            property <length> mx: self.mouse-x;
+            property <length> my: self.mouse-y;
+            changed mx => { root.pointer-x = mx; }
+            changed my => { root.pointer-y = my; }
+        }
+        Timer {
+            interval: 24ms;
+            running: root.page-shifted;
+            triggered => { root.page-shifted = false; }
+        }
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            // Single header (booting / signed-out): logo, drag region, window controls.
+            // Signed-in state uses the merged application header below instead.
+            if root.booting || !root.signed-in: Rectangle {
+                height: 44px;
+                background: Theme.surface;
+                accessible-role: AccessibleRole.window-title-bar;
+                accessible-label: "TETHERLAB title bar";
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        WindowMoveArea { }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            Coin { size: 26px; y: 9px; }
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: "TETHERLAB"; color: Theme.text; font-family: "Space Grotesk"; font-size: 14px; font-weight: 700; }
+                                Text { text: "F USDT"; color: Theme.secondary; font-size: 10px; }
+                            }
+                        }
+                    }
+                    ThemeToggle { focus-id: "auth-theme-toggle"; y: 5px; clicked => { root.action("theme-toggle", ""); } }
+                    IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
+                    IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
+                }
+            }
+            if root.booting || !root.signed-in: Rectangle { height: 1px; background: Theme.border; }
+
+            if root.booting: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 12px;
+                HorizontalLayout { alignment: center; Coin { size: 56px; } }
+                TText { text: "TETHERLAB"; font-family: "Space Grotesk"; font-size: 26px; font-weight: 700; horizontal-alignment: center; }
+                Muted { text: "F USDT"; horizontal-alignment: center; }
+                HorizontalLayout { alignment: center; Skeleton { width: 240px; height: 10px; } }
+                Muted { text: "Restoring your session…"; horizontal-alignment: center; }
+            }
+
+            if !root.booting && !root.signed-in: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 14px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 16px;
+                        // Sign-in card (wrapper carries error-shake offset)
+                        Rectangle {
+                            width: 440px;
+                            height: root.config-error != "" || root.auth-error != "" || root.auth-notice != "" ? 475px : 375px;
+                        Card {
+                            width: 440px;
+                            height: parent.height;
+                            // Mouse-follow pseudo-3D tilt/parallax (website
+                            // hero): card drifts/rotates/squeezes with the
+                            // pointer, smoothed; shake offset preserved.
+                            x: root.auth-shake-x + (root.pointer-x - 512px) * 0.014;
+                            y: (root.pointer-y - 320px) * 0.009;
+                            transform-rotation: (root.pointer-x - 512px) / 512px * 1.1deg;
+                            animate x { duration: 260ms; easing: ease-out; }
+                            animate y { duration: 260ms; easing: ease-out; }
+                            animate transform-rotation { duration: 260ms; easing: ease-out; }
+                            border-radius: 20px;
+                            border-color: #0d94882b;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #0f172a1f;
+                            opacity: root.auth-entered ? 1 : 0.9;
+                            animate opacity { duration: 500ms; delay: 90ms; easing: ease-out; }
+                            accessible-role: AccessibleRole.form;
+                            accessible-label: "Sign in with Google";
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 7px;
+                                alignment: start;
+                                HorizontalLayout { alignment: center;
+                                    Coin { size: 64px; }
+                                }
+                                CardTitle { text: "Welcome"; font-size: 27px; horizontal-alignment: center; }
+                                Muted { text: "Sign in to TETHERLAB with your Google account."; font-size: 13px; horizontal-alignment: center; }
+                                if root.config-error != "": Banner { text: root.config-error + root.config-error-hint; tone: "error"; }
+                                if root.config-error != "": TButton { label: root.booting ? "Reloading…" : "Reload"; variant: "ghost"; loading: root.booting; clicked => { root.action("boot-retry", ""); } }
+                                if root.auth-notice != "": Banner { text: root.auth-notice; tone: "success"; }
+                                if root.auth-error != "": Banner { text: root.auth-error; tone: "error"; }
+                                Rectangle { height: 14px; }
+                                GoogleButton {
+                                    loading: root.auth-busy;
+                                    clicked => { root.action("auth-google", ""); }
+                                }
+                                Muted { text: "New here? Your account is created automatically with Google. Existing account with the same email is linked.";
+                                    font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+                                Rectangle { vertical-stretch: 1; }
+                                Rectangle { height: 1px; background: Theme.border; }
+                                Muted { text: "F only: USDT and credits are fictional, have no cash value, and are not redeemable. Not affiliated with Tether."; font-size: 10px; horizontal-alignment: center; wrap: word-wrap; }
+                                // Software update, reachable before sign-in:
+                                // startup check result is always visible here
+                                // (never silent), with manual check/retry and
+                                // click-only install.
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Muted { text: "TETHERLAB " + root.app-version + (root.update-status != "" ? " · " + root.update-status : ""); font-size: 11px; vertical-alignment: center; }
+                                    if root.update-ready: TButton { label: "Restart now"; variant: "link"; clicked => { root.action("update-restart", ""); } }
+                                    if root.update-available && !root.update-ready: TButton { label: root.update-busy ? "Updating…" : "Update to " + root.update-version; variant: "link"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                                    if !root.update-available && !root.update-ready: TButton { label: root.update-busy ? "Checking…" : "Check for updates"; variant: "link"; loading: root.update-busy; clicked => { root.action("update-check", ""); } }
+                                }
+                            }
+                        }
+                        }
+                    }
+                }
+            }
+
+            if !root.booting && root.signed-in: VerticalLayout {
+                vertical-stretch: 1;
+                // Header (clean, v0.1.15): one menu button, logo, theme toggle,
+                // minimize, close. No status dot/search/notification icons —
+                // those live in the drawer (Ctrl+K still opens page search).
+                Rectangle {
+                    height: 72px;
+                    background: Theme.surface;
+                    accessible-role: AccessibleRole.banner;
+                    accessible-label: "Application header";
+                    HorizontalLayout {
+                        height: 72px;
+                        y: 0px;
+                        padding-top: 15px;
+                        padding-bottom: 15px;
+                        padding-left: 18px;
+                        padding-right: 6px;
+                        spacing: 10px;
+                        FocusableRow {
+                            width: 210px;
+                            a11y-label: root.app-name + " overview";
+                            focus-id: "header-logo";
+                            activated => { root.action("navigate", "overview"); }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Coin { size: 36px; y: 3px; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    TText { text: root.app-name; font-family: "Space Grotesk"; font-weight: 700; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; WindowMoveArea { } }
+                        VerticalLayout { alignment: center;
+                            Avatar { size: 38px; photo: root.avatar-image;
+                                has-photo: root.avatar-loaded; initials: root.initials;
+                                TouchArea { mouse-cursor: pointer;
+                                    clicked => { root.action("navigate", "settings"); } } }
+                        }
+                        Rectangle {
+                            width: 38px; height: 38px;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: root.msg-open || msg-touch.has-hover ? Theme.border : transparent;
+                            background: msg-touch.pressed ? (Theme.dark ? #14b8a633 : #0d948826) : root.msg-open || msg-touch.has-hover ? Theme.elevated : transparent;
+                            animate background { duration: 140ms; easing: ease-out; }
+                            accessible-role: AccessibleRole.button;
+                            accessible-label: root.msg-unread > 0 ? "Messages, " + root.msg-unread + " unread" : "Messages";
+                            Image { source: @image-url("icons/messages.svg"); width: 22px; height: 22px; x: 8px; y: 9px; colorize: root.msg-open ? Theme.accent : Theme.text; }
+                            if root.msg-unread > 0: Rectangle {
+                                x: 24px; y: 1px; width: 16px; height: 16px; border-radius: 8px; background: Theme.error;
+                                border-width: 2px; border-color: Theme.surface;
+                                Text { text: root.msg-unread; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            msg-touch := TouchArea { mouse-cursor: pointer; clicked => { root.action("msg-toggle", ""); } }
+                        }
+                        ThemeToggle { focus-id: "header-theme-toggle"; clicked => { root.action("theme-toggle", ""); } }
+                        IconButton { label: "Minimize"; focus-id: "titlebar-minimize"; glyph: "—"; clicked => { root.minimize-window(); } }
+                            IconButton { label: "Close window"; focus-id: "titlebar-close"; glyph: "×"; clicked => { root.close-window(); } }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                if root.banner != "": HorizontalLayout { padding: 12px; Banner { text: root.banner; tone: "warning"; horizontal-stretch: 1; } }
+                if root.maintenance != "": HorizontalLayout { padding: 12px; Banner { text: "Maintenance mode: " + root.maintenance; tone: "error"; horizontal-stretch: 1; } }
+                if root.update-available || root.update-ready: Rectangle {
+                    background: Theme.elevated;
+                    HorizontalLayout {
+                        padding: 12px; spacing: 12px;
+                        Muted { text: root.update-ready ? "Update installed. Restart TETHERLAB to finish." : (root.update-busy ? root.update-status : "TETHERLAB " + root.update-version + " is available."); vertical-alignment: center; horizontal-stretch: 1; }
+                        if root.update-ready: TButton { label: "Restart now"; variant: "primary"; clicked => { root.action("update-restart", ""); } }
+                        if !root.update-ready: TButton { label: root.update-busy ? "Updating…" : "Update now"; variant: "primary"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                    }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    // Permanent left rail (v0.1.22): icon-only symbols;
+                    // bottom arrow expands/slides to show names, collapse back.
+                    // mobile-open = rail expanded (name kept for evidence hooks).
+                    // Fixed 64px rail slot: expanding overlays content
+                    // (slides over it) instead of pushing/clipping it.
+                    Rectangle {
+                        width: 64px; clip: false; z: 10;
+                        accessible-role: AccessibleRole.navigation;
+                        accessible-label: "Primary navigation";
+                      Rectangle {
+                        x: 0px; y: 0px; z: 10;
+                        width: root.mobile-open ? 216px : 64px;
+                        height: parent.height;
+                        animate width { duration: 260ms; easing: ease-out; }
+                        background: Theme.surface;
+                        drop-shadow-blur: root.mobile-open ? 24px : 0px;
+                        drop-shadow-color: #00000044;
+                        drop-shadow-offset-x: root.mobile-open ? 8px : 0px;
+                        Rectangle { x: parent.width - 1px; width: 1px; height: parent.height; background: Theme.border; }
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Overview"; focus-id: "rail-nav-overview"; icon: @image-url("icons/overview.svg"); selected: root.route == "overview"; clicked => { root.mobile-open = false; root.action("navigate", "overview"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "USDT"; focus-id: "rail-nav-usdt"; icon: @image-url("icons/usdt.svg"); selected: root.route == "simulator"; clicked => { root.mobile-open = false; root.action("navigate", "simulator"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Wallet"; focus-id: "rail-nav-wallet"; icon: @image-url("icons/wallet.svg"); selected: root.route == "wallet"; clicked => { root.mobile-open = false; root.action("navigate", "wallet"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Subscription"; focus-id: "rail-nav-subscription"; icon: @image-url("icons/subscription.svg"); selected: root.route == "subscription"; clicked => { root.mobile-open = false; root.action("navigate", "subscription"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Transactions"; focus-id: "rail-nav-transactions"; icon: @image-url("icons/transactions.svg"); selected: root.route == "transactions" || root.route == "deposits"; clicked => { root.mobile-open = false; root.action("navigate", "transactions"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: root.unread > 0 ? "Notifications (" + root.unread + ")" : "Notifications"; focus-id: "rail-nav-notifications"; icon: @image-url("icons/notifications.svg"); selected: root.route == "notifications"; clicked => { root.mobile-open = false; root.action("navigate", "notifications"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Settings"; focus-id: "rail-nav-settings"; icon: @image-url("icons/settings.svg"); selected: root.route == "settings"; clicked => { root.mobile-open = false; root.action("navigate", "settings"); } }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Help and Support"; focus-id: "rail-nav-support"; icon: @image-url("icons/support.svg"); selected: root.route == "support"; clicked => { root.mobile-open = false; root.action("navigate", "support"); } }
+                            Rectangle { vertical-stretch: 1; }
+                            if root.mobile-open: VerticalLayout {
+                                spacing: 3px;
+                                TText { text: root.user-name; font-weight: 600; font-size: 13px; }
+                                Muted { text: root.user-email; font-size: 11px; }
+                                Muted { text: root.connected ? "Connected to server" : "Offline"; font-size: 11px; }
+                            }
+                            NavItem { compact: true; show-label: root.mobile-open; label: "Sign out"; focus-id: "rail-signout"; icon: @image-url("icons/logout.svg"); selected: false; clicked => { root.mobile-open = false; root.action("logout", ""); } }
+                            IconButton { label: root.mobile-open ? "Collapse navigation" : "Expand navigation"; focus-id: "rail-expand-toggle"; glyph: root.mobile-open ? "‹" : "›"; clicked => { root.mobile-open = !root.mobile-open; } }
+                        }
+                      }
+                    }
+
+                    ScrollView {
+                        horizontal-stretch: 1;
+                        // Page transition: fade + scale settle on route change.
+                        opacity: root.page-shifted && !root.evidence-static ? 0.35 : 1;
+                        transform-scale-x: root.page-shifted && !root.evidence-static ? 99% : 100%;
+                        transform-scale-y: root.page-shifted && !root.evidence-static ? 99% : 100%;
+                        animate opacity { duration: 280ms; easing: ease-out; }
+                        animate transform-scale-x { duration: 280ms; easing: ease-out; }
+                        animate transform-scale-y { duration: 280ms; easing: ease-out; }
+                        accessible-role: AccessibleRole.main;
+                        accessible-label: "Main content";
+                        VerticalLayout {
+                            padding: 26px;
+                            spacing: 20px;
+                            alignment: start;
+                            if root.route == "overview": VerticalLayout {
+                                spacing: 16px;
+                                // Greeting hierarchy matching Android v0.1.43
+                                HorizontalLayout {
+                                    spacing: 14px; height: 62px;
+                                    VerticalLayout { alignment: center;
+                                        Rectangle { width: 62px; height: 62px; border-radius: 31px;
+                                            background: Theme.surface; border-width: 1px;
+                                            border-color: Theme.accent;
+                                            Avatar { size: 56px; x: 3px; y: 3px;
+                                                photo: root.avatar-image;
+                                                has-photo: root.avatar-loaded; initials: root.initials; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 1px;
+                                        alignment: center;
+                                        Muted { text: "Welcome back"; font-size: 12px; font-weight: 600; }
+                                        Heading { text: root.user-name == "" ? root.welcome-title : root.user-name;
+                                            font-size: 26px; overflow: elide; wrap: no-wrap; }
+                                        Muted { text: root.user-tier + " plan · " + root.user-email;
+                                            font-size: 12px; overflow: elide; wrap: no-wrap; }
+                                    }
+                                    VerticalLayout { alignment: center;
+                                        TButton { label: "Wallet"; clicked => { root.action("navigate", "wallet"); } } }
+                                    VerticalLayout { alignment: center;
+                                        TButton { label: root.maintenance != "" ? "Maintenance" : "Buy USDT";
+                                            a11y-label: root.maintenance != "" ? "Buy unavailable during maintenance" : "Buy USDT";
+                                            variant: "primary"; tall: true;
+                                            enabled: root.maintenance == "";
+                                            clicked => { root.action("navigate", "simulator"); } } }
+                                }
+                                if root.page-loading: HorizontalLayout { spacing: 14px;
+                                    Skeleton { horizontal-stretch: 1.6; height: 150px; }
+                                    Skeleton { horizontal-stretch: 1; height: 150px; }
+                                    Skeleton { horizontal-stretch: 1; height: 150px; } }
+                                if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
+                                if !root.page-loading && root.page-error == "": HorizontalLayout {
+                                    spacing: 14px;
+                                    // Balance hero: one refined teal gradient
+                                    Rectangle { height: 150px; border-radius: 24px; clip: true;
+                                        horizontal-stretch: 1.55;
+                                        background: @linear-gradient(135deg, #0f766e 0%, #0b4f4a 54%, #0a2e35 100%);
+                                        border-width: 1px; border-color: #14b8a655;
+                                        accessible-role: AccessibleRole.text;
+                                        accessible-label: "Credit balance " + root.stat-balance + " credits. Fictional, in-app only.";
+                                        Text { text: "₮"; x: parent.width - 82px; y: 8px;
+                                            color: #ffffff14; font-family: "Space Grotesk";
+                                            font-size: 128px; font-weight: 700; }
+                                        VerticalLayout { padding: 20px; spacing: 6px;
+                                            HorizontalLayout { spacing: 8px; height: 26px;
+                                                Text { text: "Credit balance"; color: #99f6e4;
+                                                    font-family: "Plus Jakarta Sans"; font-size: 12px;
+                                                    font-weight: 700; vertical-alignment: center;
+                                                    horizontal-stretch: 1; }
+                                                Rectangle { height: 26px; border-radius: 13px;
+                                                    background: #ffffff1f; border-width: 1px;
+                                                    border-color: #ffffff33;
+                                                    HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                                                        alignment: center;
+                                                        Text { text: "F · in-app"; color: #ccfbf1;
+                                                            font-family: "Plus Jakarta Sans"; font-size: 11px;
+                                                            font-weight: 700; vertical-alignment: center; } }
+                                                }
+                                            }
+                                            HorizontalLayout { spacing: 8px; height: 46px; alignment: start;
+                                                Text { text: root.stat-balance; color: #ffffff;
+                                                    font-family: "Space Grotesk"; font-size: 40px;
+                                                    font-weight: 700; height: 46px;
+                                                    vertical-alignment: bottom; overflow: elide; wrap: no-wrap; }
+                                                Text { text: "credits"; color: #99f6e4; height: 46px;
+                                                    font-family: "Plus Jakarta Sans"; font-size: 14px;
+                                                    font-weight: 600; vertical-alignment: bottom; }
+                                            }
+                                            HorizontalLayout { spacing: 10px; height: 38px;
+                                                Text { text: "1 USDT = 1 credit · no cash value";
+                                                    color: #cbd5e1; font-family: "Plus Jakarta Sans";
+                                                    font-size: 12px; vertical-alignment: center;
+                                                    horizontal-stretch: 1; overflow: elide; wrap: no-wrap; }
+                                                Rectangle { width: 118px; height: 38px; border-radius: 19px;
+                                                    background: #ffffff;
+                                                    accessible-role: button; accessible-label: "Add credits";
+                                                    accessible-action-default => { root.action("navigate", "wallet"); }
+                                                    TouchArea { mouse-cursor: pointer;
+                                                        clicked => { root.action("navigate", "wallet"); } }
+                                                    Text { text: "+  Add credits"; color: #0b4f4a;
+                                                        font-family: "Plus Jakarta Sans"; font-size: 13px;
+                                                        font-weight: 700; horizontal-alignment: center;
+                                                        vertical-alignment: center; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    StatCard { motion-delay: 70ms; label: "F USDT total ordered";
+                                        value: root.stat-volume; detail: "Fictional amount · in-app only";
+                                        horizontal-stretch: 1; min-height: 150px; border-radius: 24px;
+                                        background: Theme.dark ? #1e1f20 : #ffffff;
+                                        border-color: Theme.dark ? #34373a : Theme.border; }
+                                    StatCard { motion-delay: 140ms; label: "Orders";
+                                        value: root.stat-runs; detail: "All time · Pending until admin completes";
+                                        horizontal-stretch: 1; min-height: 150px; border-radius: 24px;
+                                        background: Theme.dark ? #1e1f20 : #ffffff;
+                                        border-color: Theme.dark ? #34373a : Theme.border; }
+                                }
+                                Card {
+                                    border-radius: 24px;
+                                    background: Theme.dark ? #1e1f20 : #ffffff;
+                                    border-color: Theme.dark ? #34373a : Theme.border;
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 12px;
+                                        HorizontalLayout { spacing: 8px;
+                                            CardTitle { text: "Announcements"; horizontal-stretch: 1; }
+                                            Muted { text: "From the TETHERLAB admin"; font-size: 12px;
+                                                vertical-alignment: center; }
+                                        }
+                                        if root.announcement-rows.length == 0: Muted { text: "No announcements right now."; }
+                                        for row in root.announcement-rows: VerticalLayout {
+                                            spacing: 3px;
+                                            TText { text: row.title; font-weight: 600; }
+                                            Muted { text: row.subtitle; }
+                                            Muted { text: row.detail; font-size: 11px; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.route == "simulator": VerticalLayout {
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Heading { text: "USDT"; font-size: 24px; }
+                                        Muted { text: "Choose a package · F value stays in-app"; font-size: 12px; }
+                                    }
+                                    Card { width: 190px; border-radius: 20px;
+                                        background: Theme.dark ? #1e1f20 : #ffffff;
+                                        border-color: Theme.dark ? #34373a : Theme.border;
+                                        HorizontalLayout { padding: 12px; spacing: 10px;
+                                        Coin { size: 32px; }
+                                        VerticalLayout { spacing: 1px;
+                                            Muted { text: "CREDIT BALANCE"; font-size: 10px; font-weight: 700; }
+                                            TText { text: root.sim-balance; font-family: "Space Grotesk"; font-size: 17px; font-weight: 700; }
+                                        }
+                                    } }
+                                }
+                                if root.maintenance != "": Banner { text: "Maintenance mode: " + root.maintenance + " You can browse packages, but buying is disabled until maintenance ends."; tone: "error"; }
+                                if !root.simulator-enabled && root.maintenance == "": Banner { text: "Currently disabled by the administrator. You can browse packages, but buying is blocked server-side."; tone: "warning"; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    TInput { text <=> root.sim-search; placeholder: "Search packages…"; label: "Search packages"; width: 300px; edited(value) => { root.input-changed("sim-search", value); } }
+                                    Chip { label: "All networks"; a11y-label: "Network filter: all networks"; focus-id: "sim-network-all"; selected: root.sim-network == 0; clicked => { root.sim-network = 0; root.select-changed("sim-network", 0); } }
+                                    Chip { label: "TRC20 · TRON"; selected: root.sim-network == 1; clicked => { root.sim-network = 1; root.select-changed("sim-network", 1); } }
+                                    Chip { label: "ERC20 · Ethereum"; selected: root.sim-network == 2; clicked => { root.sim-network = 2; root.select-changed("sim-network", 2); } }
+                                    Chip { label: "BEP20 · BNB Chain"; selected: root.sim-network == 3; clicked => { root.sim-network = 3; root.select-changed("sim-network", 3); } }
+                                }
+                                if root.page-loading: HorizontalLayout { spacing: 12px;
+                                    for i in 3: Rectangle { height: 304px; border-radius: 20px;
+                                        background: Theme.dark ? #1e1f20 : #ffffff;
+                                        border-width: 1px; border-color: Theme.dark ? #34373a : Theme.border;
+                                        horizontal-stretch: 1;
+                                        VerticalLayout { padding: 18px; spacing: 12px;
+                                            HorizontalLayout { spacing: 8px;
+                                                Rectangle { width: 38px; height: 38px; border-radius: 19px; background: Theme.elevated; }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                Rectangle { width: 72px; height: 28px; border-radius: 14px; background: Theme.elevated; }
+                                            }
+                                            Rectangle { width: 45%; height: 13px; border-radius: 7px; background: Theme.elevated; }
+                                            Rectangle { width: 68%; height: 30px; border-radius: 15px; background: Theme.elevated; }
+                                            Rectangle { height: 56px; border-radius: 16px; background: Theme.elevated; }
+                                            Rectangle { width: 72%; height: 22px; border-radius: 11px; background: Theme.elevated; }
+                                            Rectangle { height: 50px; border-radius: 14px; background: Theme.elevated; }
+                                        }
+                                    }
+                                }
+                                if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
+                                if !root.page-loading && root.page-error == "" && root.product-rows.length == 0: Card { EmptyState { title: "No packages match"; body: "Try a different search or network filter. Packages are managed remotely by the administrator."; } }
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.product-rows: Card {
+                                        row: floor(index / 3);
+                                        col: mod(index, 3);
+                                        border-radius: 20px;
+                                        background: Theme.dark ? #1e1f20 : #ffffff;
+                                        border-color: Theme.dark ? #34373a : Theme.border;
+                                        VerticalLayout {
+                                            padding: 18px; spacing: 10px;
+                                            HorizontalLayout { spacing: 8px; height: 38px;
+                                                Image { source: @image-url("icons/usdt-token.svg"); width: 38px; height: 38px; }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                VerticalLayout { alignment: center;
+                                                    NetworkBadge { label: row.badge; }
+                                                }
+                                            }
+                                            Text { text: row.title; color: Theme.secondary;
+                                                font-family: "Plus Jakarta Sans"; font-size: 11px;
+                                                font-weight: 700; height: 14px;
+                                                overflow: elide; wrap: no-wrap; }
+                                            HorizontalLayout { spacing: 6px; height: 34px; alignment: start;
+                                                TText { text: row.value; font-family: "Space Grotesk";
+                                                    font-size: 28px; font-weight: 700; height: 34px;
+                                                    vertical-alignment: bottom; overflow: elide; wrap: no-wrap; }
+                                                Muted { text: "USDT"; font-size: 11px; font-weight: 700;
+                                                    color: Theme.accent; height: 34px;
+                                                    vertical-alignment: bottom; }
+                                            }
+                                            if row.subtitle != "": Muted { text: row.subtitle; font-size: 11px;
+                                                height: 15px; overflow: elide; wrap: no-wrap; }
+                                            Rectangle { height: 56px; border-radius: 16px;
+                                                background: Theme.dark ? #131314 : Theme.elevated;
+                                                border-width: 1px; border-color: Theme.border;
+                                                HorizontalLayout { padding: 3px; spacing: 3px;
+                                                    DurationOption { days: "90 days"; price: row.price-90;
+                                                        selected: row.duration == 90;
+                                                        focus-id: "product-" + row.id + "-90";
+                                                        clicked => { root.action("product-duration", row.id + ":90"); } }
+                                                    DurationOption { days: "180 days"; price: row.price-180;
+                                                        selected: row.duration == 180;
+                                                        focus-id: "product-" + row.id + "-180";
+                                                        clicked => { root.action("product-duration", row.id + ":180"); } }
+                                                }
+                                            }
+                                            Rectangle { height: 26px; border-radius: 13px;
+                                                background: row.affordable ? transparent : #f59e0b1f;
+                                                HorizontalLayout { spacing: 6px; alignment: center;
+                                                    if !row.affordable: Text { text: "⚠";
+                                                        color: row.affordable ? Theme.secondary : (Theme.dark ? #fbbf24 : #b45309);
+                                                        font-family: "Plus Jakarta Sans"; font-size: 11px;
+                                                        font-weight: 600; vertical-alignment: center; }
+                                                    Text { text: row.balance-label;
+                                                        color: row.affordable ? Theme.text : (Theme.dark ? #fbbf24 : #b45309);
+                                                        font-family: "Plus Jakarta Sans"; font-size: 11px;
+                                                        font-weight: 700; vertical-alignment: center;
+                                                        overflow: elide; wrap: no-wrap; }
+                                                }
+                                            }
+                                            TButton {
+                                                label: row.action-label;
+                                                a11y-label: row.action-label + ": " + row.title;
+                                                focus-id: "product-" + row.id;
+                                                variant: row.affordable ? "primary" : "warning";
+                                                tall: true;
+                                                enabled: row.flag;
+                                                clicked => { root.action("product", row.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.recent-rows.length > 0: Card { VerticalLayout { padding: 12px; spacing: 6px;
+                                    HorizontalLayout { CardTitle { text: "Recent activity"; font-size: 14px; horizontal-stretch: 1; }
+                                        TButton { label: "View all"; variant: "ghost"; clicked => { root.action("navigate", "transactions"); } } }
+                                    for row in root.recent-rows: HorizontalLayout { spacing: 10px;
+                                        TText { text: row.title; font-family: "JetBrains Mono"; font-size: 11px; width: 140px; }
+                                        Badge { label: row.badge; tone: "accent"; }
+                                        TText { text: row.value; horizontal-stretch: 1; font-size: 12px; }
+                                        Muted { text: row.detail; font-size: 11px; }
+                                    }
+                                } }
+                                if root.sim-summary != "": Pagination {
+                                    page: root.sim-page; pages: root.sim-pages; summary: root.sim-summary;
+                                    prev => { root.action("page", "sim:-1"); }
+                                    next => { root.action("page", "sim:1"); }
+                                }
+                            }
+
+                            if root.route == "subscription": VerticalLayout {
+                                spacing: 14px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 4px;
+                                        Heading { text: "Subscription"; }
+                                        Muted { text: "Buy or upgrade with credits. No credits? Request credits in Wallet — admin approves, then buy here."; }
+                                    }
+                                    Badge { label: "Balance " + root.sub-balance; tone: "accent"; }
+                                }
+                                Card { VerticalLayout { padding: 16px; spacing: 6px;
+                                    Muted { text: "CURRENT PLAN"; font-size: 11px; font-weight: 700; }
+                                    HorizontalLayout { spacing: 10px;
+                                        CardTitle { text: root.sub-current; horizontal-stretch: 1; }
+                                        Muted { text: root.sub-expiry; vertical-alignment: center; }
+                                    }
+                                } }
+                                if root.page-loading: VerticalLayout { spacing: 12px; Skeleton { } Skeleton { } }
+                                if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
+                                if !root.page-loading && root.sub-plan-rows.length == 0: Card { EmptyState { title: "No plans yet"; body: "Plans are created by the administrator."; } }
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.sub-plan-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
+                                    VerticalLayout { padding: 16px; spacing: 8px;
+                                        HorizontalLayout { spacing: 10px;
+                                            VerticalLayout { horizontal-stretch: 1; spacing: 3px;
+                                                HorizontalLayout { spacing: 8px; alignment: start;
+                                                    CardTitle { text: row.title; }
+                                                    if row.badge != "": Badge { label: row.badge; tone: "warning"; }
+                                                }
+                                                Muted { text: row.meta; font-size: 12px; }
+                                            }
+                                            VerticalLayout { spacing: 2px;
+                                                TText { text: row.value; font-family: "Space Grotesk"; font-size: 18px; font-weight: 700; horizontal-alignment: right; }
+                                                Muted { text: row.detail; font-size: 11px; horizontal-alignment: right; }
+                                            }
+                                        }
+                                        if row.subtitle != "": Muted { text: row.subtitle; }
+                                        HorizontalLayout { alignment: end;
+                                            TButton { label: root.sub-busy ? "Working…" : row.action-label; variant: "primary"; enabled: !root.sub-busy; focus-id: "sub-buy-" + row.id; clicked => { root.action("sub-buy", row.id); } }
+                                        }
+                                    }
+                                }
+                                }
+                                if root.sub-history-rows.length > 0: Card { VerticalLayout { padding: 16px; spacing: 8px;
+                                    CardTitle { text: "History"; }
+                                    for row in root.sub-history-rows: HorizontalLayout { spacing: 10px;
+                                        TText { text: row.title; font-weight: 600; width: 160px; }
+                                        Muted { text: row.subtitle; horizontal-stretch: 1; }
+                                        Badge { label: row.badge; }
+                                        Muted { text: row.value + " " + row.detail; font-size: 11px; }
+                                    }
+                                } }
+                            }
+
+                            if root.route == "networks": VerticalLayout {
+                                spacing: 18px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 5px;
+                                        Heading { text: "Networks"; }
+                                        Muted { text: "Verified testnet configuration. Testnet records are kept strictly separate from local records."; }
+                                    }
+                                    Badge { label: "TESTNET · read-only"; tone: "warning"; }
+                                }
+                                Banner { text: "Transaction broadcast is unavailable in this build: no wallet signing is integrated, no seed phrase or private key is ever requested, and no testnet hash or confirmation will be fabricated. Use the official faucets/explorers below to explore testnets safely."; tone: "warning"; }
+                                if root.page-loading: VerticalLayout { spacing: 12px; Skeleton { height: 140px; } Skeleton { height: 140px; } Skeleton { height: 140px; } }
+                                if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.network-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 10px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Badge { label: row.badge; tone: "accent"; }
+                                            Badge { label: row.flag ? "Enabled" : "Disabled by admin"; tone: row.flag ? "accent" : "warning"; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            TButton { label: "Explorer ↗"; a11y-label: "Explorer for " + row.title + " (external link blocked)"; focus-id: "explorer-" + row.id; clicked => { root.action("external", row.id + ":explorer"); } }
+                                            if row.action-label == "faucet": TButton { label: "Faucet ↗"; a11y-label: "Faucet for " + row.title + " (external link blocked)"; focus-id: "faucet-" + row.id; clicked => { root.action("external", row.id + ":faucet"); } }
+                                        }
+                                        CardTitle { text: row.title; font-size: 22px; }
+                                        Muted { text: row.subtitle; }
+                                        Muted { text: row.meta; }
+                                        Rectangle {
+                                            border-radius: 8px;
+                                            background: Theme.elevated;
+                                            VerticalLayout {
+                                                padding: 14px;
+                                                spacing: 6px;
+                                                Muted { text: "Official test token"; font-weight: 600; }
+                                                TText { text: row.value; font-family: "JetBrains Mono"; font-size: 12px; }
+                                                Muted { text: row.detail; }
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                                Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 10px;
+                                        CardTitle { text: "Your testnet records"; }
+                                        Muted { text: "Separate from local history"; }
+                                        if root.testnet-rows.length == 0: EmptyState { title: "No testnet records"; body: "Broadcast is unavailable in this build, so no testnet transactions exist. Nothing here will ever be fabricated."; }
+                                        for row in root.testnet-rows: HorizontalLayout {
+                                            spacing: 12px;
+                                            Badge { label: row.badge; tone: "accent"; }
+                                            TText { text: row.title; horizontal-stretch: 1; }
+                                            TText { text: row.value; font-family: "JetBrains Mono"; font-size: 12px; }
+                                            Muted { text: row.detail; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.route == "wallet": VerticalLayout {
+                                spacing: 18px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 5px;
+                                        Heading { text: "Wallet"; }
+                                        Muted { text: "Your credits for runs. Credits have no cash value and cannot be withdrawn."; }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        TButton { label: "+ Request credits"; variant: "primary"; enabled: root.credit-requests-enabled; clicked => { root.credit-open = true; } }
+                                        if !root.credit-requests-enabled: Muted { text: "Credit requests are currently disabled by the administrator."; font-size: 12px; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    StatCard { label: "Credit balance"; value: root.wallet-balance; detail: "Ready to use for runs"; horizontal-stretch: 1; }
+                                    StatCard { label: "Pending requests"; value: root.wallet-pending; detail: "Awaiting admin review"; horizontal-stretch: 1; }
+                                    StatCard { label: "Ledger entries"; value: root.wallet-ledger-total; detail: "Every credit change, saved"; horizontal-stretch: 1; }
+                                }
+                                GridLayout {
+                                    spacing: 12px;
+                                Card {
+                                    row: 0; col: 0;
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 10px;
+                                        CardTitle { text: "Credit history"; }
+                                        Muted { text: "Every grant, spend and adjustment, recorded server-side"; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Chip { label: "All"; selected: root.ledger-filter == 0; clicked => { root.ledger-filter = 0; root.select-changed("ledger-filter", 0); } }
+                                            Chip { label: "Runs"; selected: root.ledger-filter == 1; clicked => { root.ledger-filter = 1; root.select-changed("ledger-filter", 1); } }
+                                            Chip { label: "Grants"; selected: root.ledger-filter == 2; clicked => { root.ledger-filter = 2; root.select-changed("ledger-filter", 2); } }
+                                            Chip { label: "Deductions"; selected: root.ledger-filter == 3; clicked => { root.ledger-filter = 3; root.select-changed("ledger-filter", 3); } }
+                                            Chip { label: "Approved requests"; selected: root.ledger-filter == 4; clicked => { root.ledger-filter = 4; root.select-changed("ledger-filter", 4); } }
+                                        }
+                                        if root.page-loading: VerticalLayout { spacing: 10px; Skeleton { } Skeleton { } Skeleton { } Skeleton { } }
+                                        if root.page-error != "": ErrorState { message: root.page-error; retry => { root.action("retry", ""); } }
+                                        if !root.page-loading && root.page-error == "" && root.ledger-rows.length == 0: EmptyState { title: "Nothing here yet"; body: "When credits are added or spent, you will see them here."; }
+                                        for row in root.ledger-rows: HorizontalLayout {
+                                            spacing: 12px;
+                                            Badge { label: row.badge; tone: row.flag ? "accent" : "info"; }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                TText { text: row.title; font-size: 13px; }
+                                                Muted { text: row.detail; font-size: 11px; }
+                                            }
+                                            TText { text: row.value; color: row.flag ? Theme.accent : Theme.error; font-weight: 600; width: 110px; horizontal-alignment: right; }
+                                            Muted { text: row.meta; width: 110px; horizontal-alignment: right; }
+                                        }
+                                        if root.ledger-summary != "": Pagination { page: root.ledger-page; pages: root.ledger-pages; summary: root.ledger-summary; prev => { root.action("page", "ledger:-1"); } next => { root.action("page", "ledger:1"); } }
+                                    }
+                                }
+                                Card {
+                                    row: 0; col: 1;
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 10px;
+                                        CardTitle { text: "Your credit requests"; }
+                                        Muted { text: "Reviewed by an administrator"; }
+                                        if root.request-rows.length == 0: EmptyState { title: "No requests yet"; body: "Need more credits? Tap Request credits above."; }
+                                        for row in root.request-rows: HorizontalLayout {
+                                            spacing: 12px;
+                                            TText { text: row.value; font-weight: 600; width: 170px; }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                TText { text: row.title; font-size: 13px; }
+                                                Muted { text: row.subtitle; font-size: 12px; }
+                                            }
+                                            Badge { label: row.badge; }
+                                            Muted { text: row.detail; }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+
+                            if root.route == "payments": VerticalLayout {
+                                spacing: 18px;
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Heading { text: "Crypto Payments"; }
+                                    Muted { text: "Pay for software access with crypto. This never buys USDT or credits."; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        if root.test-double: Badge { label: "Local test-double provider · no real payments"; tone: "warning"; }
+                                        Badge { label: "Current plan: " + root.user-tier; tone: "accent"; }
+                                    }
+                                }
+                                Banner { text: "How it works: create an invoice, pay it, and access starts after we verify the payment. We will never ask for your seed phrase or private key." + (root.test-double ? " No payment processor is connected in this build, so no real payment can be made yet." : ""); tone: "info"; }
+                                if !root.payments-enabled: Banner { text: "Crypto payments are currently disabled by the administrator."; tone: "warning"; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Muted { text: "Choose network"; font-weight: 600; vertical-alignment: center; }
+                                    Chip { label: "TRON (TRC20)"; selected: root.payment-network == 0; clicked => { root.payment-network = 0; root.select-changed("payment-network", 0); } }
+                                    Chip { label: "Ethereum (ERC20)"; selected: root.payment-network == 1; clicked => { root.payment-network = 1; root.select-changed("payment-network", 1); } }
+                                    Chip { label: "BNB Smart Chain (BEP20)"; selected: root.payment-network == 2; clicked => { root.payment-network = 2; root.select-changed("payment-network", 2); } }
+                                }
+                                if root.plan-rows.length == 0: Card { EmptyState { title: "No plans available"; body: "The administrator has not published a subscription plan."; } }
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.plan-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 10px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Rectangle { width: 44px; height: 44px; border-radius: 13px; background: Theme.dark ? #14b8a62e : #0d94881f; Image { source: @image-url("icons/payments.svg"); width: 24px; height: 24px; x: 10px; y: 10px; colorize: Theme.accent; } }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 4px;
+                                                CardTitle { text: row.title; }
+                                                Muted { text: row.subtitle; }
+                                            }
+                                            Badge { label: row.badge; }
+                                        }
+                                        TText { text: row.value; font-family: "Space Grotesk"; font-size: 28px; font-weight: 700; }
+                                        TButton { label: "Create invoice"; a11y-label: "Create payment invoice for " + row.title; focus-id: "plan-" + row.id; variant: "primary"; enabled: root.payments-enabled; loading: root.busy-id == row.id; clicked => { root.action("plan", row.id); } }
+                                    }
+                                }
+                                }
+                                Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 10px;
+                                        CardTitle { text: "Payment history"; }
+                                        Muted { text: "Invoices and their independent verification status"; }
+                                        if root.page-error != "": ErrorState { message: root.page-error; retry => { root.action("retry", ""); } }
+                                        if root.page-error == "" && root.invoice-rows.length == 0: EmptyState { title: "No invoices yet"; body: "Pick a plan above to create your first invoice. Unpaid invoices expire after 30 minutes."; }
+                                        for row in root.invoice-rows: VerticalLayout {
+                                            spacing: 6px;
+                                            HorizontalLayout {
+                                                spacing: 10px;
+                                                TText { text: row.title; font-family: "JetBrains Mono"; font-size: 12px; width: 150px; }
+                                                TText { text: row.subtitle; horizontal-stretch: 1; font-size: 13px; }
+                                                Badge { label: row.badge; }
+                                                if row.flag: Badge { label: "Test invoice"; tone: "warning"; }
+                                                TText { text: row.value; font-weight: 600; }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 10px;
+                                                Muted { text: row.meta; font-size: 12px; horizontal-stretch: 1; }
+                                                Muted { text: row.detail; font-size: 12px; }
+                                                if root.dev-tools && row.action-label != "": TButton { label: row.action-label; a11y-label: row.action-label + " for invoice " + row.title; focus-id: "invoice-webhook-" + row.id; loading: root.busy-id == row.id; clicked => { root.action("invoice-webhook", row.id); } }
+                                            }
+                                        }
+                                        if root.invoice-summary != "": Pagination { page: root.invoice-page; pages: root.invoice-pages; summary: root.invoice-summary; prev => { root.action("page", "invoice:-1"); } next => { root.action("page", "invoice:1"); } }
+                                    }
+                                }
+                            }
+
+                            if root.route == "transactions": HistoryPage {
+                                deposit-selected: false;
+                                rows: root.tx-rows;
+                                empty-title: "No runs yet";
+                                empty-body: "After your first run, it will show up here.";
+                                loading: root.page-loading;
+                                error: root.page-error;
+                                page: root.tx-page;
+                                pages: root.tx-pages;
+                                summary: root.tx-summary;
+                                search <=> root.tx-search;
+                                network <=> root.tx-network;
+                                status <=> root.tx-status;
+                                navigate(route) => { root.action("navigate", route); }
+                                search-edited(value) => { root.input-changed("tx-search", value); }
+                                network-changed(index) => { root.select-changed("tx-network", index); }
+                                status-changed(index) => { root.select-changed("tx-status", index); }
+                                retry => { root.action("retry", ""); }
+                                page-delta(delta) => { root.action("page", "tx:" + delta); }
+                                row-activated(id) => { root.action("simulation", id); }
+                            }
+
+                            if root.route == "deposits": HistoryPage {
+                                deposit-selected: true;
+                                rows: root.deposit-rows;
+                                empty-title: "No deposits yet";
+                                empty-body: "Credits added to your wallet and invoices you create will appear here.";
+                                loading: root.page-loading;
+                                error: root.page-error;
+                                page: root.deposit-page;
+                                pages: root.deposit-pages;
+                                summary: root.deposit-summary;
+                                search <=> root.tx-search;
+                                network <=> root.tx-network;
+                                status <=> root.tx-status;
+                                navigate(route) => { root.action("navigate", route); }
+                                search-edited(value) => { root.input-changed("tx-search", value); }
+                                network-changed(index) => { root.select-changed("tx-network", index); }
+                                status-changed(index) => { root.select-changed("tx-status", index); }
+                                retry => { root.action("retry", ""); }
+                                page-delta(delta) => { root.action("page", "deposit:" + delta); }
+                                row-activated(id) => { }
+                            }
+
+                            if root.route == "notifications": VerticalLayout {
+                                spacing: 14px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 5px;
+                                        Heading { text: "Notifications"; }
+                                        Muted { text: "Updates about your account and orders."; }
+                                    }
+                                    TButton { label: "Mark all read"; enabled: root.notif-unread-page > 0; clicked => { root.action("notif-all", ""); } }
+                                }
+                                TInput { text <=> root.notif-search; placeholder: "Search notifications…"; label: "Search notifications"; width: 420px; edited(value) => { root.input-changed("notif-search", value); } }
+                                if root.page-loading: GridLayout { spacing: 12px; Skeleton { row: 0; col: 0; height: 110px; } Skeleton { row: 0; col: 1; height: 110px; } Skeleton { row: 1; col: 0; height: 110px; } Skeleton { row: 1; col: 1; height: 110px; } }
+                                if root.page-error != "": Card { ErrorState { message: root.page-error; retry => { root.action("retry", ""); } } }
+                                if !root.page-loading && root.page-error == "" && root.notif-rows.length == 0: Card { EmptyState { title: "You are all caught up"; body: "New updates will appear here."; } }
+                                GridLayout {
+                                    spacing: 12px;
+                                    for row[index] in root.notif-rows: Card {
+                                        row: floor(index / 2);
+                                        col: mod(index, 2);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 6px;
+                                            HorizontalLayout { spacing: 8px; alignment: start;
+                                                Rectangle { width: 9px; height: 9px; y: 5px; border-radius: 5px; background: row.flag ? Theme.accent : Theme.border; }
+                                                TText { text: row.title; font-weight: 600; horizontal-stretch: 1; }
+                                                Badge { label: row.badge; tone: row.badge == "success" ? "accent" : row.badge == "warning" ? "warning" : row.badge == "announcement" ? "info" : "neutral"; }
+                                            }
+                                            Muted { text: row.subtitle; }
+                                            HorizontalLayout { spacing: 8px;
+                                                Muted { text: row.detail; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+                                                if row.flag: TButton { label: "Mark read"; a11y-label: "Mark read: " + row.title; focus-id: "notif-read-" + row.id; variant: "ghost"; clicked => { root.action("notif-read", row.id); } }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.notif-summary != "": Pagination { page: root.notif-page; pages: root.notif-pages; summary: root.notif-summary; prev => { root.action("page", "notif:-1"); } next => { root.action("page", "notif:1"); } }
+                            }
+
+                            if root.route == "docs": VerticalLayout {
+                                spacing: 16px;
+                                PageHeader { title: "Documentation"; icon: @image-url("icons/support.svg"); subtitle: "How Local Mode, testnet mode, credits and payments work."; }
+                                TInput { text <=> root.docs-search; placeholder: "Search documentation…"; label: "Search documentation"; width: 420px; edited(value) => { root.input-changed("docs-search", value); } }
+                                if root.doc-rows.length == 0: Card { EmptyState { title: "No matching topics"; body: "Try a different search term."; } }
+                                for row[index] in root.doc-rows: Card {
+                                    VerticalLayout {
+                                        FocusableRow {
+                                            min-height: 56px;
+                                            a11y-label: row.title;
+                                            focus-id: "doc-" + row.title;
+                                            expandable: true;
+                                            expanded: root.doc-open == index;
+                                            activated => { root.action("doc", index); }
+                                            HorizontalLayout {
+                                                padding: 16px;
+                                                spacing: 10px;
+                                                CardTitle { text: row.title; horizontal-stretch: 1; }
+                                                TText { text: root.doc-open == index ? "⌃" : "⌄"; color: Theme.secondary; }
+                                            }
+                                        }
+                                        if root.doc-open == index: VerticalLayout {
+                                            padding: 16px;
+                                            spacing: 10px;
+                                            Rectangle { height: 1px; background: Theme.border; }
+                                            Muted { text: row.subtitle; font-size: 14px; }
+                                            if row.detail != "": Muted { text: row.detail; font-size: 14px; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.route == "settings": VerticalLayout {
+                                spacing: 14px;
+                                PageHeader { title: "Settings"; icon: @image-url("icons/settings.svg"); subtitle: "Profile, security, appearance and updates — all in one view."; }
+                                GridLayout {
+                                    spacing: 12px;
+                                    Card {
+                                        row: 0; col: 0;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Appearance"; }
+                                            Muted { text: Theme.dark ? "Dark theme is on." : "White theme is on."; }
+                                            HorizontalLayout { alignment: start; ThemeToggle { focus-id: "settings-theme-toggle"; clicked => { root.action("theme-toggle", ""); } } }
+                                        }
+                                    }
+                                    Card {
+                                        row: 0; col: 1;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Software update"; }
+                                            Muted { text: "Version " + root.app-version + " · SHA-256 verified GitHub releases."; }
+                                            if root.update-status != "": Muted { text: root.update-status; }
+                                            HorizontalLayout {
+                                                spacing: 10px; alignment: start;
+                                                TButton { label: "Check for updates"; variant: "ghost"; loading: root.update-busy; clicked => { root.action("update-check", ""); } }
+                                                if root.update-available && !root.update-ready: TButton { label: "Update to " + root.update-version; variant: "primary"; loading: root.update-busy; clicked => { root.action("update-install", ""); } }
+                                                if root.update-ready: TButton { label: "Restart now"; variant: "primary"; clicked => { root.action("update-restart", ""); } }
+                                            }
+                                        }
+                                    }
+                                    Card {
+                                        row: 1; col: 0;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Profile"; }
+                                            Field { label: "Full name"; TInput { text <=> root.settings-name; label: "Full name"; placeholder: "Your name"; } }
+                                            Field {
+                                                label: "Email";
+                                                hint: "Email changes require re-verification and are not available in this build.";
+                                                TInput { text: root.user-email; label: "Email"; enabled: false; }
+                                            }
+                                            Muted { text: root.settings-badges; }
+                                            if root.settings-expiry != "": Muted { text: root.settings-expiry; }
+                                            HorizontalLayout { alignment: start; TButton { label: "Save profile"; variant: "primary"; loading: root.settings-busy; clicked => { root.action("settings-save", ""); } } }
+                                        }
+                                    }
+                                    Card {
+                                        row: 1; col: 1;
+                                        VerticalLayout {
+                                            padding: 16px; spacing: 10px;
+                                            CardTitle { text: "Security"; }
+                                            if root.firebase-mode: Muted { text: "Passwords are managed by Firebase Authentication. Use “Forgot password” on the sign-in screen to reset yours; the TETHERLAB server never sees or stores it."; }
+                                            if !root.firebase-mode: VerticalLayout {
+                                                spacing: 10px;
+                                                Field { label: "Current password"; TInput { text <=> root.settings-current; label: "Current password"; password: true; placeholder: "••••••••••"; } }
+                                                Field {
+                                                    label: "New password";
+                                                    hint: "At least 10 characters with upper, lower and a number.";
+                                                    TInput { text <=> root.settings-new; label: "New password"; description: "At least 10 characters with upper, lower and a number."; password: true; placeholder: "••••••••••"; }
+                                                }
+                                                HorizontalLayout { spacing: 10px; alignment: start;
+                                                    TButton { label: "Change password"; variant: "primary"; loading: root.settings-busy; clicked => { root.action("settings-password", ""); } }
+                                                    TButton { label: "Sign out everywhere"; variant: "ghost"; clicked => { root.action("logout-all", ""); } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.route == "support": VerticalLayout {
+                                spacing: 18px;
+                                PageHeader { title: "Help and Support"; icon: @image-url("icons/support.svg"); subtitle: "Answers first, then a direct line if you still need help."; }
+                                Banner { text: "Support will never ask for your seed phrase, private key or password. Anyone who does is trying to steal from you — close the conversation."; tone: "error"; }
+                                GridLayout {
+                                    spacing: 12px;
+                                Card {
+                                    row: 0; col: 0;
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 12px;
+                                        CardTitle { text: "Contact support"; }
+                                        Muted { text: root.support-note; }
+                                        Field { label: "Subject"; TInput { text <=> root.support-subject; label: "Subject"; placeholder: "What do you need help with?"; } }
+                                        Field { label: "Message"; TInput { text <=> root.support-message; label: "Message"; placeholder: "Describe the issue. Never include passwords, seed phrases or private keys."; multiline: true; } }
+                                        if root.support-error != "": Banner { text: root.support-error; tone: "error"; }
+                                        HorizontalLayout { alignment: start; TButton { label: "Compose email"; variant: "primary"; clicked => { root.action("support-compose", ""); } } }
+                                    }
+                                }
+                                Card {
+                                    row: 0; col: 1;
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 12px;
+                                        CardTitle { text: "Latest announcements"; }
+                                        Muted { text: "Service notices from the admin"; }
+                                        if root.support-rows.length == 0: Muted { text: "No announcements right now."; }
+                                        for row in root.support-rows: VerticalLayout {
+                                            spacing: 3px;
+                                            TText { text: "◍  " + row.title; font-weight: 600; }
+                                            Muted { text: row.subtitle; }
+                                            Muted { text: row.detail; font-size: 11px; }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+
+                            if root.route == "notfound": Card {
+                                VerticalLayout {
+                                    padding: 32px;
+                                    spacing: 14px;
+                                    alignment: center;
+                                    Muted { text: "The requested TetherLab section could not be located."; horizontal-alignment: center; }
+                                    HorizontalLayout { alignment: center; TButton { label: "Go to Overview"; variant: "primary"; clicked => { root.action("navigate", "overview"); } } }
+                                }
+                            }
+
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expanded rail outside-click area (right of the 216px panel,
+        // below the header): click closes the overlay panel.
+        if root.mobile-open && root.signed-in: Rectangle {
+            x: 216px; y: 73px; width: root.width - 216px; height: root.height - 73px;
+            background: #0f172a22;
+            TouchArea { clicked => { root.mobile-open = false; } }
+        }
+
+        // ---- Overlays / modals ----
+        // Each modal is wrapped in a FocusScope whose capture-key-pressed
+        // handler traps Tab/Shift+Tab among its enumerated enabled controls
+        // (model: interaction::focus_trap_next). Escape and Ctrl+K are
+        // handled centrally in the root capture handler. Slint 1.19.1 has
+        // no dialog accessible role, so groupbox/search + label/description
+        // is used rather than claiming dialog semantics.
+        if root.msg-open && root.signed-in: Rectangle {
+            x: root.width - 376px; y: 73px; width: 360px; height: 452px;
+            background: Theme.surface; border-color: Theme.border; border-width: 1px; border-radius: 14px;
+            drop-shadow-blur: 24px; drop-shadow-color: #00000044;
+            accessible-role: AccessibleRole.groupbox; accessible-label: "Messages with support";
+            VerticalLayout { padding: 14px; spacing: 10px;
+                HorizontalLayout { spacing: 8px;
+                    VerticalLayout { horizontal-stretch: 1; spacing: 2px;
+                        CardTitle { text: "Messages"; }
+                        Muted { text: "Chat with admin / support"; font-size: 11px; }
+                    }
+                    IconButton { label: "Close messages"; focus-id: "msg-close"; glyph: "×"; clicked => { root.action("msg-toggle", ""); } }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                ScrollView { vertical-stretch: 1;
+                    VerticalLayout { spacing: 8px; padding-right: 6px;
+                        if root.msg-rows.length == 0: EmptyState { title: "No messages yet"; body: "Send a message — support replies here."; }
+                        for row in root.msg-rows: HorizontalLayout {
+                            alignment: row.flag ? end : start;
+                            Rectangle {
+                                width: 248px; height: 62px; border-radius: 12px;
+                                background: row.flag ? Theme.accent : Theme.elevated;
+                                VerticalLayout { padding: 9px; spacing: 3px;
+                                    TText { text: row.title; color: row.flag ? #ffffff : Theme.text; font-size: 13px; }
+                                    Muted { text: row.badge + " · " + row.detail; font-size: 10px; color: row.flag ? #e0f2f1 : Theme.secondary; }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.msg-error != "": Muted { text: root.msg-error; color: Theme.error; font-size: 11px; }
+                HorizontalLayout { spacing: 8px;
+                    TInput { text <=> root.msg-input; placeholder: "Type a message…"; label: "Message"; horizontal-stretch: 1; focus-id: "msg-input"; edited(value) => { } }
+                    TButton { label: root.msg-busy ? "…" : "Send"; variant: "primary"; enabled: !root.msg-busy; focus-id: "msg-send"; clicked => { root.action("msg-send", ""); } }
+                }
+            }
+        }
+
+        if root.palette-open: Rectangle {
+            background: #0f172a66;
+            accessible-role: AccessibleRole.search;
+            accessible-label: "Go to page";
+            accessible-description: "Type to filter pages. Use arrow keys to choose, Enter to open, Escape to close.";
+            TouchArea { accessible-role: none; clicked => { root.palette-open = false; } }
+            FocusScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                capture-key-pressed(event) => {
+                    if (event.text == Key.DownArrow) { root.action("palette-move", "1"); return accept; }
+                    if (event.text == Key.UpArrow) { root.action("palette-move", "-1"); return accept; }
+                    if (event.text == Key.Home) { root.action("palette-home", ""); return accept; }
+                    if (event.text == Key.End) { root.action("palette-end", ""); return accept; }
+                    if (event.text == Key.Return && palette-input.has-focus) { root.action("palette-activate", ""); return accept; }
+                    if (event.text == Key.Tab || event.text == Key.Backtab) {
+                        // Rows are not Tab stops (listbox pattern): the filter
+                        // field owns arrow-key selection, Tab cycles field/close.
+                        if (palette-input.has-focus) { palette-close.focus-control(); } else { palette-input.focus-control(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+                Card {
+                    width: 480px;
+                    border-radius: 18px; drop-shadow-blur: 28px;
+                    x: (parent.width - self.width) / 2;
+                    y: 90px;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            CardTitle { text: "Go to page"; horizontal-stretch: 1; }
+                            palette-close := IconButton { label: "Close page search"; focus-id: "modal-palette-close"; in-modal: true; glyph: "×"; clicked => { root.palette-open = false; } }
+                        }
+                        palette-input := TInput {
+                            text <=> root.palette-query;
+                            placeholder: "Type a page name…";
+                            label: "Filter pages";
+                            description: "Use arrow keys to choose a page, Enter to open it, Escape to close.";
+                            focus-id: "modal-palette-input";
+                            in-modal: true;
+                            edited(value) => { root.input-changed("palette", value); }
+                            accepted => { root.action("palette-activate", ""); }
+                            init => { self.focus-control(); }
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            accessible-role: AccessibleRole.list;
+                            accessible-label: "Pages";
+                            accessible-description: root.palette-status;
+                            accessible-delegate-focus: root.palette-selected;
+                            if root.palette-rows.length == 0: Muted {
+                                text: "No matching page.";
+                                accessible-role: AccessibleRole.text;
+                                accessible-label: "No matching page.";
+                                accessible-live-region: AccessibleLiveness.polite;
+                            }
+                            for row[index] in root.palette-rows: Rectangle {
+                                min-height: 44px;
+                                border-radius: 8px;
+                                border-width: index == root.palette-selected ? 2px : 0px;
+                                border-color: Theme.accent;
+                                background: index == root.palette-selected || palette-touch.has-hover ? Theme.elevated : transparent;
+                                accessible-role: AccessibleRole.list-item;
+                                accessible-label: row.title;
+                                accessible-item-index: index;
+                                accessible-item-count: root.palette-rows.length;
+                                accessible-item-selected: index == root.palette-selected;
+                                accessible-action-default => { root.action("palette-select", row.id); }
+                                property <bool> hovered: palette-touch.has-hover;
+                                changed hovered => { if (hovered) { root.action("palette-hover", index); } }
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 10px;
+                                    TText { text: row.title; horizontal-stretch: 1; }
+                                    if row.badge != "": Badge { label: row.badge; tone: "warning"; }
+                                    if row.meta != "": Muted { text: row.meta; font-family: "JetBrains Mono"; font-size: 11px; }
+                                }
+                                palette-touch := TouchArea { mouse-cursor: pointer; clicked => { root.action("palette-select", row.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.drawer-open: Rectangle {
+            background: #0f172a66;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: root.drawer-title;
+            accessible-description: root.drawer-details;
+            TouchArea { accessible-role: none; clicked => { root.drawer-open = false; } }
+            FocusScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                property <bool> trap-handled: false;
+                property <bool> trap-inner-done: false;
+                capture-key-pressed(event) => {
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    trap-handled = false;
+                    if (event.modifiers.shift || event.text == Key.Backtab) {
+                        if (!trap-handled && drawer-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; drawer-copy.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; drawer-close.focus-control(); } }
+                        if (!trap-handled && drawer-copy.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; drawer-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; drawer-copy.focus-control(); } }
+                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; drawer-copy.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; drawer-close.focus-control(); } }
+                    } else {
+                        if (!trap-handled && drawer-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; drawer-copy.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; drawer-close.focus-control(); } }
+                        if (!trap-handled && drawer-copy.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; drawer-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; drawer-copy.focus-control(); } }
+                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; drawer-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; drawer-copy.focus-control(); } }
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+                Rectangle {
+                    property <bool> entered: false;
+                    init => { entered = true; }
+                    x: entered ? parent.width - 440px : parent.width; y: 0px; width: 440px; height: parent.height;
+                    animate x { duration: 300ms; easing: ease-out; }
+                    background: Theme.surface;
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 22px;
+                            spacing: 14px;
+                            alignment: start;
+                            HorizontalLayout {
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    CardTitle { text: root.drawer-title; font-size: 22px; }
+                                    Muted { text: root.drawer-subtitle; font-family: "JetBrains Mono"; font-size: 12px; }
+                                }
+                                drawer-close := IconButton { label: "Close detail"; focus-id: "modal-drawer-close"; in-modal: true; glyph: "×"; clicked => { root.drawer-open = false; } init => { self.focus-control(); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Badge { label: "LOCAL · fictional"; tone: "info"; }
+                                Badge { label: root.drawer-badge; tone: "accent"; }
+                            }
+                            Muted { text: root.drawer-details; font-size: 14px; }
+                            HorizontalLayout {
+                                alignment: start;
+                                drawer-copy := TButton { label: "Copy reference"; focus-id: "modal-drawer-copy"; in-modal: true; clicked => { root.action("copy-reference", ""); } }
+                            }
+                            CardTitle { text: "F step log"; }
+                            for row in root.drawer-steps: VerticalLayout {
+                                spacing: 3px;
+                                TText { text: "●  " + row.title; font-weight: 600; font-size: 13px; }
+                                Muted { text: row.subtitle; }
+                            }
+                            Banner { text: "Nothing was broadcast to any blockchain. There is no transaction hash, no confirmation and no real USDT involved in this record."; tone: "info"; }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.confirm-open: Rectangle {
+            background: #0f172a66;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: "Confirm local run";
+            accessible-description: root.confirm-title + ". " + root.confirm-body;
+            TouchArea { accessible-role: none; clicked => { if (!root.confirm-busy) { root.confirm-open = false; } } }
+            FocusScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                property <bool> trap-handled: false;
+                property <bool> trap-inner-done: false;
+                capture-key-pressed(event) => {
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    trap-handled = false;
+                    if (event.modifiers.shift || event.text == Key.Backtab) {
+                        if (!trap-handled && confirm-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } }
+                        if (!trap-handled && confirm-cancel.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } }
+                        if (!trap-handled && confirm-run.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } }
+                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } }
+                    } else {
+                        if (!trap-handled && confirm-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } }
+                        if (!trap-handled && confirm-cancel.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } }
+                        if (!trap-handled && confirm-run.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } }
+                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-close.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-cancel.focus-control(); } if (!trap-inner-done && !root.confirm-busy) { trap-inner-done = true; confirm-run.focus-control(); } }
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+                Card {
+                    width: 420px;
+                    border-radius: 18px; drop-shadow-blur: 28px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            CardTitle { text: "Confirm local run"; horizontal-stretch: 1; }
+                            confirm-close := IconButton { label: "Close confirmation"; focus-id: "modal-confirm-close"; in-modal: true; enabled: !root.confirm-busy; glyph: "×"; clicked => { root.confirm-open = false; } }
+                        }
+                        Muted { text: root.confirm-title; }
+                        Muted { text: root.confirm-body; font-size: 14px; }
+                        if root.maintenance != "": Banner { text: "Maintenance mode: " + root.maintenance; tone: "error"; }
+                        Banner { text: "This runs entirely locally on the server. No blockchain transaction is created, no hash is generated, and the amount is fictional F value."; tone: "info"; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+                            // Safe default: initial focus is Cancel, not the
+                            // credit-spending action.
+                            confirm-cancel := TButton { label: "Cancel"; focus-id: "modal-confirm-cancel"; in-modal: true; enabled: !root.confirm-busy; clicked => { root.confirm-open = false; } init => { self.focus-control(); } }
+                            confirm-run := TButton { label: root.maintenance != "" ? "Maintenance" : "Buy"; focus-id: "modal-confirm-run"; in-modal: true; variant: "primary"; enabled: root.maintenance == ""; loading: root.confirm-busy; clicked => { root.action("confirm-run", ""); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.credit-open: Rectangle {
+            background: #0f172a66;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: "Request credits";
+            accessible-description: "Fictional credits for Local Mode only";
+            TouchArea { accessible-role: none; clicked => { if (!root.credit-busy) { root.credit-open = false; } } }
+            FocusScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                property <bool> trap-handled: false;
+                property <bool> trap-inner-done: false;
+                capture-key-pressed(event) => {
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    trap-handled = false;
+                    if (event.modifiers.shift || event.text == Key.Backtab) {
+                        if (!trap-handled && credit-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } }
+                        if (!trap-handled && credit-amount.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } }
+                        if (!trap-handled && credit-tx.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } }
+                        if (!trap-handled && credit-cancel.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } }
+                        if (!trap-handled && credit-submit.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } }
+                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } }
+                    } else {
+                        if (!trap-handled && credit-close.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } }
+                        if (!trap-handled && credit-amount.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } }
+                        if (!trap-handled && credit-tx.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } }
+                        if (!trap-handled && credit-cancel.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } }
+                        if (!trap-handled && credit-submit.has-focus) { trap-handled = true; trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } }
+                        if (!trap-handled) { trap-inner-done = false; if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-close.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-amount.focus-control(); } if (!trap-inner-done) { trap-inner-done = true; credit-tx.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-cancel.focus-control(); } if (!trap-inner-done && !root.credit-busy) { trap-inner-done = true; credit-submit.focus-control(); } }
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+                Card {
+                    width: 460px;
+                    height: 588px;
+                    border-radius: 18px; drop-shadow-blur: 28px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    Timer { interval: 2s; running: root.credit-copied; triggered => { root.credit-copied = false; } }
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 13px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Coin { size: 42px; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                alignment: center;
+                                CardTitle { text: "Request credits"; font-size: 20px; }
+                                Muted { text: "1 USDT = 1 credit · Pay, then submit proof"; font-size: 12px; }
+                            }
+                            credit-close := IconButton { label: "Close credit request"; focus-id: "modal-credit-close"; in-modal: true; enabled: !root.credit-busy; glyph: "×"; clicked => { root.credit-open = false; } }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        VerticalLayout {
+                            spacing: 7px;
+                            HorizontalLayout { spacing: 10px;
+                                TText { text: "Credits you want"; font-weight: 600; font-size: 13px; horizontal-stretch: 1; }
+                                Muted { text: "You pay"; font-size: 12px; width: 148px; }
+                            }
+                            HorizontalLayout { spacing: 10px; height: 52px;
+                                credit-amount := TInput { text <=> root.credit-amount; label: "Credits you want"; focus-id: "modal-credit-amount"; in-modal: true; placeholder: "10"; height: 52px; horizontal-stretch: 1; init => { self.focus-control(); } }
+                                Rectangle { width: 148px; height: 52px; border-radius: 10px; border-width: 1px; border-color: Theme.accent;
+                                    background: Theme.dark ? #14b8a61f : #0d948814;
+                                    HorizontalLayout { padding-left: 14px; padding-right: 14px; alignment: center;
+                                        TText { text: (root.credit-amount == "" ? "0" : root.credit-amount) + " USDT"; font-size: 18px; font-weight: 700; color: Theme.accent; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                        if root.credit-wallet-address == "": Rectangle { height: 64px; border-radius: 12px; border-width: 1px; border-color: Theme.warning; background: Theme.dark ? #f59e0b1a : #d9770614; VerticalLayout { padding: 12px; spacing: 3px; alignment: center;
+                            TText { text: "Payment wallet not set yet"; font-weight: 700; font-size: 13px; }
+                            Muted { text: "Please contact support. Requests open once admin adds the payment wallet."; font-size: 12px; }
+                        } }
+                        if root.credit-wallet-address != "": Rectangle { height: 104px; border-radius: 12px; background: Theme.elevated; border-width: 1px; border-color: Theme.border; VerticalLayout { padding: 14px; spacing: 8px;
+                            HorizontalLayout { spacing: 8px; height: 24px;
+                                TText { text: "Send USDT to this wallet"; font-weight: 600; font-size: 13px; horizontal-stretch: 1; vertical-alignment: center; }
+                                if root.credit-wallet-network != "": Badge { label: root.credit-wallet-network; tone: "accent"; }
+                            }
+                            HorizontalLayout { spacing: 8px; height: 40px;
+                                Rectangle { horizontal-stretch: 1; height: 40px; border-radius: 8px; background: Theme.surface; border-width: 1px; border-color: Theme.border;
+                                    Text { x: 10px; width: parent.width - 20px; height: parent.height; text: root.credit-wallet-address; font-family: "JetBrains Mono"; font-size: 11px; color: Theme.text; vertical-alignment: center; wrap: no-wrap; overflow: elide; }
+                                }
+                                TButton { label: root.credit-copied ? "Copied ✓" : "Copy"; width: 104px; height: 40px; variant: root.credit-copied ? "primary" : "secondary"; clicked => { root.action("credit-copy-wallet", ""); } }
+                            }
+                        } }
+                        VerticalLayout {
+                            spacing: 7px;
+                            HorizontalLayout { spacing: 8px;
+                                TText { text: "Transaction ID (hash)"; font-weight: 600; font-size: 13px; horizontal-stretch: 1; }
+                                Muted { text: root.credit-tx-hash == "" ? "Required" : "Added ✓"; font-size: 11px; color: root.credit-tx-hash == "" ? Theme.secondary : Theme.accent; }
+                            }
+                            credit-tx := TInput { text <=> root.credit-tx-hash; label: "Transaction ID"; focus-id: "modal-credit-tx"; in-modal: true; placeholder: "Paste the transaction ID after paying"; height: 48px; }
+                        }
+                        VerticalLayout {
+                            spacing: 7px;
+                            HorizontalLayout { spacing: 8px;
+                                TText { text: "Payment screenshot"; font-weight: 600; font-size: 13px; horizontal-stretch: 1; }
+                                Muted { text: root.credit-screenshot-name == "" ? "Required · PNG, JPG or WebP · under 5 MB" : "Added ✓"; font-size: 11px; color: root.credit-screenshot-name == "" ? Theme.secondary : Theme.accent; }
+                            }
+                            Rectangle {
+                                height: 66px; border-radius: 12px; border-width: 1px;
+                                border-color: upload-touch.has-hover ? Theme.accent : Theme.border;
+                                background: upload-touch.has-hover ? (Theme.dark ? #14b8a614 : #0d94880f) : Theme.surface;
+                                animate border-color { duration: 140ms; }
+                                animate background { duration: 140ms; }
+                                accessible-role: button;
+                                accessible-label: root.credit-screenshot-name == "" ? "Upload payment screenshot" : "Change payment screenshot";
+                                accessible-action-default => { root.action("credit-pick-screenshot", ""); }
+                                upload-touch := TouchArea { mouse-cursor: pointer; clicked => { root.action("credit-pick-screenshot", ""); } }
+                                HorizontalLayout {
+                                    padding-left: 14px; padding-right: 14px; spacing: 12px;
+                                    if root.credit-screenshot-name != "": Image { source: root.credit-screenshot-image; width: 64px; height: 44px; y: 11px; image-fit: cover; }
+                                    if root.credit-screenshot-name == "": Rectangle { width: 40px; height: 40px; y: 13px; border-radius: 20px; background: Theme.dark ? #14b8a61f : #0d948814;
+                                        Text { text: "↑"; color: Theme.accent; font-size: 18px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 2px; alignment: center;
+                                        TText { text: root.credit-screenshot-name == "" ? "Click to upload screenshot" : root.credit-screenshot-name; font-size: 13px; font-weight: 600; overflow: elide; wrap: no-wrap; }
+                                        Muted { text: root.credit-screenshot-name == "" ? "Proof of your USDT payment" : "Click to change the image"; font-size: 11px; }
+                                    }
+                                    if root.credit-screenshot-name != "": TButton { label: "Remove"; width: 88px; height: 38px; y: 14px; clicked => { root.action("credit-clear-screenshot", ""); } }
+                                    if root.credit-screenshot-name == "": TButton { label: "Upload"; width: 88px; height: 38px; y: 14px; clicked => { root.action("credit-pick-screenshot", ""); } }
+                                }
+                            }
+                        }
+                        Muted { text: "Admin verifies your payment, then credits are added. Usually stays Pending until approved."; font-size: 11px; horizontal-alignment: center; }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+                            height: 46px;
+                            credit-cancel := TButton { label: "Cancel"; focus-id: "modal-credit-cancel"; in-modal: true; enabled: !root.credit-busy; width: 120px; height: 46px; clicked => { root.credit-open = false; } }
+                            credit-submit := TButton { label: "Submit for approval"; focus-id: "modal-credit-submit"; in-modal: true; variant: "primary"; loading: root.credit-busy; enabled: root.credit-wallet-address != "" && !root.credit-busy; width: 196px; height: 46px; clicked => { root.action("credit-submit", ""); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            x: parent.width - 380px;
+            y: parent.height - 318px;
+            width: 362px;
+            height: 300px;
+            spacing: 10px;
+            alignment: end;
+            for row in root.toast-rows: Card {
+                accessible-role: AccessibleRole.text;
+                accessible-label: row.title + ". " + row.subtitle;
+                accessible-live-region: row.badge == "error" ? AccessibleLiveness.assertive : AccessibleLiveness.polite;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Badge { label: row.badge; tone: row.badge == "success" ? "accent" : row.badge == "error" ? "error" : row.badge == "warning" ? "warning" : "info"; }
+                        TText { text: row.title; font-weight: 600; horizontal-stretch: 1; }
+                    }
+                    if row.subtitle != "": Muted { text: row.subtitle; }
+                }
+            }
+        }
+
+    }
+}
