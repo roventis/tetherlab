@@ -287,6 +287,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if evidence_auth {
         app.set_booting(false);
         app.set_signed_in(false);
+        #[cfg(any(debug_assertions, feature = "dev-tools"))]
+        if args.iter().any(|arg| arg == "--evidence-copy-popup") {
+            app.set_auth_busy(true);
+            app.set_auth_copy_popup(true);
+            app.set_auth_notice(
+                "Copy the login link, paste it in any browser, and sign in with Google.".into(),
+            );
+        }
     } else if evidence_login {
         #[cfg(any(debug_assertions, feature = "dev-tools"))]
         app::evidence_login(

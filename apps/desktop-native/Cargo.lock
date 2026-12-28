@@ -4739,7 +4739,7 @@ dependencies = [
 
 [[package]]
 name = "tetherlab-desktop-native"
-version = "0.1.45"
+version = "0.1.47"
 dependencies = [
  "arboard",
  "chrono",

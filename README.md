@@ -13,6 +13,30 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.47 (2026-12-28, software copy-link Google login fallback;
+> owner: "if the software cant open any browser and it should show
+> pop of copy link and user will copy and past it in browser and
+> they will login and with there google account and go back to
+> software"):** Continue with Google still tries the system browser
+> first (rundll32, URL as one argument). If the browser cannot open
+> — or the user taps the always-visible "Copy login link instead"
+> on the login/waiting screen — a popup shows: 1 Copy login link
+> 2 Paste it in any browser 3 Login with Google 4 Come back to
+> TETHERLAB (login completes automatically). Big Copy button
+> (arboard, already in tree; no new dependency) copies the full
+> single-use PKCE authorize URL and changes to "Copied \u2713".
+> Loopback listener keeps waiting behind the popup; wait extended
+> 5 -> 10 minutes for the manual flow; Cancel stops the listener
+> cleanly. URL/code/token never logged or persisted. Dark+white,
+> fixed 1024x640, no other design change; Android/server unchanged,
+> no deploy. Tests desktop lib 44/44 + bin 9/9 (browser-failure
+> popup, copy flag, cancel-clear, 600s timeout, rundll32 regression).
+> Exe 14,212,096 bytes unsigned,
+> SHA-256 d33f899c64d65f19b9170cebb6f99b615329b2ea6ac84cc13ab8796105dff1cc.
+> Screenshots software-login-copy-link-{dark,white}-v0.1.47.png +
+> software-copy-link-popup-{dark,white}-v0.1.47.png, viewed.
+> Windows launch NOT tested by owner yet.
+>
 > **v0.1.46 (2026-12-24, Android scroll smoothness; owner: "not able
 > to scroll smooth"):** Root-cause check: Slint's Android backend
 > already renders with Skia OpenGL (GPU) — the `renderer-software`
@@ -430,6 +454,7 @@ All software screenshots are the current UI at 1024×640, white and dark.
 | Login — Continue with Google only (white) | Login — Continue with Google only (dark) |
 | --- | --- |
 | ![Google-only login, white](docs/screenshots/software-login-google-white-v0.1.38.png) | ![Google-only login, dark](docs/screenshots/software-login-google-dark-v0.1.38.png) |
+| ![Copy-link popup, white](docs/screenshots/software-copy-link-popup-white-v0.1.47.png) | ![Copy-link popup, dark](docs/screenshots/software-copy-link-popup-dark-v0.1.47.png) |
 
 | Restoring-session splash (white) | Restoring-session splash (dark) |
 | --- | --- |

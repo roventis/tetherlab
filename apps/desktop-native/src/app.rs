@@ -100,6 +100,8 @@ pub struct State {
     pub credit_screenshot: Option<std::path::PathBuf>,
     pub seen_announcement_id: Option<String>,
     pub settings_banner: String,
+    pub google_flow: GoogleLoginFlow,
+    pub google_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl State {
@@ -173,6 +175,8 @@ impl State {
             credit_screenshot: None,
             seen_announcement_id: None,
             settings_banner: String::new(),
+            google_flow: GoogleLoginFlow::default(),
+            google_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
     fn flags(&self) -> FeatureFlags {
@@ -2707,13 +2711,75 @@ fn open_system_browser(url: &str) -> bool {
     }
 }
 
+
+/// Manual copy-link fallback wait: user may need to paste the link in
+/// another browser and sign in there, so allow 10 minutes.
+pub const GOOGLE_LOGIN_TIMEOUT_SECS: u64 = 600;
+const GOOGLE_CANCELLED: &str = "__google_cancelled__";
+
+/// Pure state for one Google sign-in attempt (unit-tested). Holds the
+/// single-use PKCE authorize URL in memory only — never logged, never
+/// persisted; cleared on finish/cancel.
+#[derive(Default)]
+pub struct GoogleLoginFlow {
+    authorize_url: Option<String>,
+    pub popup_open: bool,
+    pub copied: bool,
+    pub waiting: bool,
+}
+
+impl GoogleLoginFlow {
+    /// Start an attempt. Browser-open failure (or manual choice, which
+    /// passes `browser_opened=false`) opens the copy-link popup while
+    /// the loopback listener keeps waiting.
+    pub fn start(&mut self, url: String, browser_opened: bool) {
+        self.authorize_url = Some(url);
+        self.popup_open = !browser_opened;
+        self.copied = false;
+        self.waiting = true;
+    }
+    pub fn show_popup(&mut self) {
+        if self.waiting {
+            self.popup_open = true;
+        }
+    }
+    pub fn hide_popup(&mut self) {
+        self.popup_open = false;
+    }
+    /// Copy via injected clipboard fn (arboard in prod). Sets the
+    /// copied flag only on success.
+    pub fn copy_link(&mut self, mut set_clipboard: impl FnMut(&str) -> bool) -> bool {
+        let ok = self
+            .authorize_url
+            .as_deref()
+            .map(&mut set_clipboard)
+            .unwrap_or(false);
+        if ok {
+            self.copied = true;
+        }
+        ok
+    }
+    pub fn finish(&mut self) {
+        self.authorize_url = None;
+        self.popup_open = false;
+        self.copied = false;
+        self.waiting = false;
+    }
+}
+
 /// Google-only sign-in (desktop): PKCE authorize in the system browser,
 /// Supabase redirects to http://localhost:8765/auth-callback, a
 /// temporary loopback listener (5-minute timeout) receives the code,
 /// then the shared client exchanges it for a TETHERLAB session.
 /// No embedded browser/WebView; password is never involved or stored.
-fn google_login(app: &AppWindow) {
+fn google_login(app: &AppWindow, manual: bool) {
     if app.get_auth_busy() {
+        if manual {
+            // Already waiting (browser may have opened the wrong
+            // browser): just surface the copy-link popup.
+            state().lock().unwrap().google_flow.show_popup();
+            app.set_auth_copy_popup(true);
+        }
         return;
     }
     app.set_auth_error("".into());
@@ -2732,14 +2798,29 @@ fn google_login(app: &AppWindow) {
     };
     let pkce = new_pkce();
     let url = google_authorize_url("http://localhost:8765/auth-callback", &pkce.challenge);
-    if !open_system_browser(&url) {
-        app.set_auth_error(
-            "Could not open your browser for Google sign-in. Try again.".into(),
-        );
-        return;
-    }
+    // Manual: skip browser open entirely. Auto: try rundll32; failure
+    // falls back to the copy-link popup instead of dead-ending.
+    let browser_opened = !manual && open_system_browser(&url);
+    let cancel = {
+        let st = state();
+        let mut guard = st.lock().unwrap();
+        guard
+            .google_cancel
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        guard.google_flow.start(url, browser_opened);
+        guard.google_cancel.clone()
+    };
     app.set_auth_busy(true);
-    app.set_auth_notice("Complete Google sign-in in your browser…".into());
+    app.set_auth_link_copied(false);
+    app.set_auth_copy_popup(!browser_opened);
+    app.set_auth_notice(
+        if browser_opened {
+            "Complete Google sign-in in your browser…"
+        } else {
+            "Copy the login link, paste it in any browser, and sign in with Google."
+        }
+        .into(),
+    );
     let api = state().lock().unwrap().api.clone();
     let weak = app.as_weak();
     spawn(async move {
@@ -2747,14 +2828,31 @@ fn google_login(app: &AppWindow) {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let listener = tokio::net::TcpListener::from_std(listener)
                 .map_err(|_| "Google sign-in could not start. Try again.".to_string())?;
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(GOOGLE_LOGIN_TIMEOUT_SECS);
             let callback = loop {
-                let (mut socket, _) = tokio::time::timeout_at(deadline, listener.accept())
+                // Poll accept in slices so Cancel stops the listener
+                // cleanly (port freed) instead of waiting out 10 min.
+                let accepted = loop {
+                    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                        return Err(GOOGLE_CANCELLED.to_string());
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(
+                            "Google sign-in timed out. Tap Continue with Google to try again."
+                                .to_string(),
+                        );
+                    }
+                    match tokio::time::timeout(
+                        std::time::Duration::from_millis(500),
+                        listener.accept(),
+                    )
                     .await
-                    .map_err(|_| {
-                        "Google sign-in timed out. Tap Continue with Google to try again."
-                            .to_string()
-                    })?
+                    {
+                        Ok(result) => break result,
+                        Err(_) => continue,
+                    }
+                };
+                let (mut socket, _) = accepted
                     .map_err(|_| "Google sign-in could not be completed. Try again.".to_string())?;
                 let mut buf = vec![0u8; 8192];
                 let read = tokio::time::timeout(
@@ -2830,7 +2928,10 @@ fn google_login(app: &AppWindow) {
         }
         .await;
         let _ = weak.upgrade_in_event_loop(move |app| {
+            state().lock().unwrap().google_flow.finish();
             app.set_auth_busy(false);
+            app.set_auth_copy_popup(false);
+            app.set_auth_link_copied(false);
             app.set_auth_notice("".into());
             match result {
                 Ok(auth) => {
@@ -2842,6 +2943,9 @@ fn google_login(app: &AppWindow) {
                     store_session(&app, &auth);
                     finish_sign_in(&app, user);
                     toast(&app, "success", "Signed in", "Welcome to TETHERLAB.");
+                }
+                Err(message) if message == GOOGLE_CANCELLED => {
+                    app.set_auth_notice("Google sign-in cancelled.".into())
                 }
                 Err(message) => app.set_auth_error(message.into()),
             }
@@ -3116,7 +3220,37 @@ fn handle_action(app: &AppWindow, action: &str, value: &str) {
         "retry" => load_route(app),
         "logout" => logout(app),
         "logout-all" => logout_all(app),
-        "auth-google" => google_login(app),
+        "auth-google" => google_login(app, false),
+        "auth-google-manual" => google_login(app, true),
+        "auth-copy-link" => {
+            // arboard already in tree (wallet copy). URL never logged.
+            let ok = state().lock().unwrap().google_flow.copy_link(|url| {
+                arboard::Clipboard::new()
+                    .and_then(|mut c| c.set_text(url.to_string()))
+                    .is_ok()
+            });
+            if ok {
+                app.set_auth_link_copied(true);
+            } else {
+                app.set_auth_error(
+                    "Could not copy the link. Try Copy again.".into(),
+                );
+            }
+        }
+        "auth-copy-close" => {
+            state().lock().unwrap().google_flow.hide_popup();
+            app.set_auth_copy_popup(false);
+        }
+        "auth-google-cancel" => {
+            let st = state();
+            let guard = st.lock().unwrap();
+            guard
+                .google_cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            drop(guard);
+            app.set_auth_copy_popup(false);
+            app.set_auth_notice("Cancelling Google sign-in…".into());
+        }
         "auth-submit" => auth_submit(app),
         "palette" => {
             if app.get_palette_open() {
@@ -4208,6 +4342,40 @@ mod deposit_history_tests {
         assert_eq!(rows[0].meta, "TRC20 holding");
         assert_eq!(rows[1].value, "+100 USDT");
         assert!(rows[1].flag);
+    }
+
+
+    #[test]
+    fn google_flow_browser_failure_opens_copy_popup() {
+        let mut flow = GoogleLoginFlow::default();
+        flow.start("https://example.test/authorize?a=1&b=2".into(), false);
+        assert!(flow.waiting && flow.popup_open && !flow.copied);
+        let mut flow2 = GoogleLoginFlow::default();
+        flow2.start("https://example.test/authorize".into(), true);
+        assert!(flow2.waiting && !flow2.popup_open);
+        flow2.show_popup();
+        assert!(flow2.popup_open, "manual option while waiting");
+    }
+
+    #[test]
+    fn google_flow_copy_sets_copied_and_cancel_clears() {
+        let mut flow = GoogleLoginFlow::default();
+        flow.start("https://example.test/authorize?x=1&y=2".into(), false);
+        let mut seen = String::new();
+        assert!(flow.copy_link(|url| {
+            seen = url.to_string();
+            true
+        }));
+        assert_eq!(seen, "https://example.test/authorize?x=1&y=2");
+        assert!(flow.copied);
+        flow.finish();
+        assert!(!flow.waiting && !flow.popup_open && !flow.copied);
+        assert!(!flow.copy_link(|_| true), "no link after finish/cancel");
+    }
+
+    #[test]
+    fn google_login_timeout_is_ten_minutes() {
+        assert_eq!(GOOGLE_LOGIN_TIMEOUT_SECS, 600);
     }
 
     #[test]

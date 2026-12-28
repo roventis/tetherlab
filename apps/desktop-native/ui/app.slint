@@ -1221,6 +1221,9 @@ export component AppWindow inherits Window {
 
     in-out property <string> auth-view: "login";
     in property <bool> auth-busy: false;
+    // Copy-link fallback popup (browser failed / manual choice).
+    in property <bool> auth-copy-popup: false;
+    in property <bool> auth-link-copied: false;
     in-out property <string> auth-error: "";
     in-out property <string> auth-notice: "";
     in property <bool> firebase-mode: false;
@@ -1471,6 +1474,7 @@ export component AppWindow inherits Window {
             if (event.text == Key.Escape) {
                 // Predictable topmost-first close; a busy confirm/credit
                 // dialog ignores Escape until its request settles.
+                if (root.auth-copy-popup) { root.action("auth-copy-close", ""); return accept; }
                 if (root.palette-open) { root.palette-open = false; return accept; }
                 if (root.confirm-open) { if (!root.confirm-busy) { root.confirm-open = false; } return accept; }
                 if (root.credit-open) { if (!root.credit-busy) { root.credit-open = false; } return accept; }
@@ -1647,6 +1651,13 @@ export component AppWindow inherits Window {
                                     loading: root.auth-busy;
                                     clicked => { root.action("auth-google", ""); }
                                 }
+                                HorizontalLayout {
+                                    alignment: center; spacing: 8px;
+                                    TButton { label: "Copy login link instead"; variant: "link";
+                                        clicked => { root.action("auth-google-manual", ""); } }
+                                    if root.auth-busy: TButton { label: "Cancel"; variant: "link";
+                                        clicked => { root.action("auth-google-cancel", ""); } }
+                                }
                                 Muted { text: "New here? Your account is created automatically with Google. Existing account with the same email is linked.";
                                     font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
                                 Rectangle { vertical-stretch: 1; }
@@ -1670,6 +1681,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+
 
             if !root.booting && root.signed-in: VerticalLayout {
                 vertical-stretch: 1;
@@ -2743,6 +2755,43 @@ export component AppWindow inherits Window {
                 HorizontalLayout { spacing: 8px;
                     TInput { text <=> root.msg-input; placeholder: "Type a message…"; label: "Message"; horizontal-stretch: 1; focus-id: "msg-input"; edited(value) => { } }
                     TButton { label: root.msg-busy ? "…" : "Send"; variant: "primary"; enabled: !root.msg-busy; focus-id: "msg-send"; clicked => { root.action("msg-send", ""); } }
+                }
+            }
+        }
+
+        // Copy-link fallback popup: browser didn't open (or user
+        // chose manual). Waiting continues behind it; loopback
+        // callback completes sign-in automatically.
+        if root.auth-copy-popup && !root.signed-in: Rectangle {
+            background: #00000088;
+            TouchArea { clicked => { root.action("auth-copy-close", ""); } }
+            Card {
+                width: 440px; height: 360px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 20px;
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: "Browser didn't open? Copy login link";
+                VerticalLayout {
+                    padding: 22px; spacing: 10px; alignment: start;
+                    CardTitle { text: "Browser didn't open?"; font-size: 22px; horizontal-alignment: center; }
+                    Muted { text: "1. Copy the login link\n2. Paste it in any browser\n3. Login with your Google account\n4. Come back to TETHERLAB — login completes automatically";
+                        font-size: 14px; wrap: word-wrap; }
+                    Rectangle { height: 6px; }
+                    TButton { label: root.auth-link-copied ? "Copied ✓" : "Copy login link";
+                        variant: "primary"; tall: true;
+                        clicked => { root.action("auth-copy-link", ""); } }
+                    if root.auth-link-copied: Muted { text: "Link copied. Paste it in your browser and sign in with Google.";
+                        font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: center; spacing: 8px;
+                        TButton { label: "Close"; variant: "link";
+                            clicked => { root.action("auth-copy-close", ""); } }
+                        TButton { label: "Cancel sign-in"; variant: "link";
+                            clicked => { root.action("auth-google-cancel", ""); } }
+                    }
+                    Muted { text: "Waiting for Google sign-in… link works for 10 minutes, one time only.";
+                        font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
                 }
             }
         }
