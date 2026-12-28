@@ -62,6 +62,9 @@ h1 em{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-weight:
 .btn:hover .arr{transform:translate(3px,-3px)}
 .btn-ghost{background:transparent;color:var(--text);border:1.5px solid var(--border);box-shadow:none;backdrop-filter:blur(8px)}
 .btn-ghost:hover{border-color:var(--accent);box-shadow:none}
+.nav .btn{color:#fff}
+.btn-android{background:linear-gradient(145deg,#16a34a,#15803d);box-shadow:0 18px 38px -12px rgba(22,163,74,.55),inset 0 1px 0 rgba(255,255,255,.4)}
+.btn-android:hover{box-shadow:0 24px 48px -12px rgba(22,163,74,.65),inset 0 1px 0 rgba(255,255,255,.4)}
 .cta-note{font-size:14px;color:var(--muted);margin-top:18px;display:flex;gap:16px;flex-wrap:wrap}
 .cta-note span::before{content:"✓ ";color:var(--accent2);font-weight:800}
 /* 3D stage */

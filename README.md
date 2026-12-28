@@ -13,6 +13,15 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.50 (2026-12-28, website APK download option):** Landing
+> page now has clear **Download for Windows** and **Download
+> Android APK** buttons in nav, hero, download section and footer
+> (direct latest-release links; stable asset names
+> tetherlab-native-windows-x86_64.exe + TETHERLAB-Android.apk,
+> both verified HTTP 200). APK 20.8 MB, Android 5.0+ arm64,
+> install-confirmation note. Website-only; clients/API unchanged.
+> Screenshots website-download-buttons-{desktop,mobile}-v0.1.50.png.
+>
 > **v0.1.49 (2026-12-28, Add USDT popup redesign + X-only close):**
 > Software Add USDT popup redesigned (step pills 1 Pay / 2 Proof /
 > 3 Approval, quick amount chips 50/100/500/1000, full-width Submit
