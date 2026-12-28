@@ -1,6 +1,6 @@
 [package]
 name = "tetherlab-android"
-version = "0.1.46"
+version = "0.1.49"
 edition = "2021"
 description = "TETHERLAB Android — Rust + Slint, same design as desktop, live API"
 license = "MIT OR Apache-2.0"

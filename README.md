@@ -13,6 +13,20 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.49 (2026-12-28, Add USDT popup redesign + X-only close):**
+> Software Add USDT popup redesigned (step pills 1 Pay / 2 Proof /
+> 3 Approval, quick amount chips 50/100/500/1000, full-width Submit
+> for approval, submit disabled until amount>0 + transaction ID +
+> screenshot). Outside/backdrop click does NOT close, Escape does
+> NOT close, Cancel button removed — the X button top-right is the
+> only close control. Android Add USDT panel same design/logic:
+> X button only closes, back press ignored while open, chips/steps,
+> submit validation (screenshot picker still desktop/support).
+> Logic unchanged: 1 USDT = 1 buying balance, admin wallet from
+> server, tx hash + screenshot, balance only after admin approval.
+> Screenshots software-add-usdt-{dark,white}-v0.1.49.png (placeholder
+> wallet), viewed. Server unchanged, no deploy.
+>
 > **v0.1.48 (2026-12-28, admin panel Google login — single
 > allowlisted Gmail; owner forgot admin id/password):** Admin login
 > page now has a primary "Continue with Google" button above the

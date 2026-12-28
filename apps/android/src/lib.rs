@@ -1295,6 +1295,10 @@ fn platform_finish_app() {
 /// One Android back press: dialog first, then previous page, then
 /// double-back-to-exit at Overview; login/splash exits immediately.
 fn handle_back_press(app: &AppWindow) {
+    // Add USDT panel: X button only closes; back press ignored while open.
+    if app.get_route() == "wallet" && app.get_add_open() {
+        return;
+    }
     if app.get_confirm_open() {
         app.set_confirm_open(false);
         lock_state().pending_buy = None;

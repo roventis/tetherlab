@@ -4346,6 +4346,21 @@ mod deposit_history_tests {
 
 
     #[test]
+    fn add_usdt_popup_x_only_close() {
+        let ui = include_str!("../ui/app.slint");
+        // Backdrop click swallowed, Escape ignored, no Cancel button.
+        assert!(ui.contains("backdrop click does NOT close; X only"));
+        assert!(ui.contains("Add USDT: X button only closes; Escape ignored"));
+        assert!(!ui.contains("modal-credit-cancel"));
+        // X is the close control; submit full-width + validation gated.
+        assert!(ui.contains("credit-close := IconButton"));
+        assert!(ui.contains("root.credit-screenshot-name != \"\" && !root.credit-busy; height: 50px"));
+        for chip in ["50", "100", "500", "1000"] {
+            assert!(ui.contains(&format!("\"{chip}\"")));
+        }
+    }
+
+    #[test]
     fn google_flow_browser_failure_opens_copy_popup() {
         let mut flow = GoogleLoginFlow::default();
         flow.start("https://example.test/authorize?a=1&b=2".into(), false);

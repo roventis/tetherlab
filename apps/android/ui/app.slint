@@ -1020,7 +1020,7 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout { spacing: 10px;
                         Btn { label: "Add USDT"; primary: true; horizontal-stretch: 1;
-                            clicked => { root.add-open = !root.add-open; } }
+                            clicked => { root.add-open = true; } }
                         Btn { label: "Send"; horizontal-stretch: 1;
                             clicked => { root.action("open-send", ""); } }
                     }
@@ -1045,10 +1045,18 @@ export component AppWindow inherits Window {
                         VerticalLayout { padding: 18px; spacing: 13px;
                             HorizontalLayout { spacing: 11px;
                                 Coin { size: 40px; }
-                                VerticalLayout { spacing: 2px; alignment: center;
+                                VerticalLayout { spacing: 2px; alignment: center; horizontal-stretch: 1;
                                     CardTitle { text: "Add USDT"; font-size: 19px; }
                                     Muted { text: "Pay USDT, submit proof, admin approves"; font-size: 12px; }
                                 }
+                                Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.elevated; border-width: 1px; border-color: Theme.border;
+                                    accessible-role: button; accessible-label: "Close Add USDT";
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.add-open = false; } }
+                                    Text { text: "×"; font-size: 22px; font-weight: 700; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; } }
+                            }
+                            HorizontalLayout { spacing: 8px; height: 30px;
+                                for step in ["1 · Pay", "2 · Proof", "3 · Approval"]: Rectangle { horizontal-stretch: 1; height: 30px; border-radius: 15px; background: Theme.elevated;
+                                    Text { text: step; font-size: 12px; font-weight: 600; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; } }
                             }
                             Rectangle { height: 1px; background: Theme.border; }
                             TText { text: "1 · How much USDT?"; font-weight: 700; font-size: 13px; color: #5eead4; }
@@ -1061,6 +1069,9 @@ export component AppWindow inherits Window {
                                             vertical-alignment: center; overflow: elide; }
                                     }
                                 }
+                            }
+                            HorizontalLayout { spacing: 8px; height: 36px;
+                                for amt in ["50", "100", "500", "1000"]: Chip { label: amt; selected: root.credit-amount == amt; clicked => { root.credit-amount = amt; } }
                             }
                             TText { text: "2 · Send USDT to this wallet"; font-weight: 700; font-size: 13px; color: #5eead4; }
                             if payment-wallet != "": Rectangle { border-radius: 16px; background: Theme.elevated;
@@ -1085,7 +1096,7 @@ export component AppWindow inherits Window {
                             Muted { text: "Payment screenshot: upload from desktop, or send it in Support messages — Android picker coming later.";
                                 font-size: 12px; }
                             Btn { label: "Submit for approval"; primary: true;
-                                enabled: !busy && payment-wallet != "";
+                                enabled: !busy && payment-wallet != "" && root.credit-amount != "" && root.credit-amount != "0" && root.credit-tx != "";
                                 clicked => { root.action("request-credits", ""); } }
                             Muted { text: "USDT is added to your buying balance only after admin approval.";
                                 font-size: 11px; horizontal-alignment: center; }
@@ -1506,7 +1517,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout { alignment: center; Coin { size: 64px; } }
                 Heading { text: "Update available"; horizontal-alignment: center; font-size: 24px; }
                 Muted { horizontal-alignment: center;
-                    text: "TETHERLAB v" + update-version + " is ready · you have v0.1.46"; }
+                    text: "TETHERLAB v" + update-version + " is ready · you have v0.1.49"; }
                 Rectangle { border-radius: 20px; background: Theme.elevated;
                     VerticalLayout { padding: 14px; spacing: 6px;
                         TText { text: "What's new"; font-weight: 700; font-size: 13px; }

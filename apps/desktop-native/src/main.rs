@@ -265,7 +265,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
         { false }
     };
-    if evidence_overview {
+    let evidence_add = {
+        #[cfg(any(debug_assertions, feature = "dev-tools"))]
+        { args.iter().any(|arg| arg == "--evidence-add-usdt") }
+        #[cfg(not(any(debug_assertions, feature = "dev-tools")))]
+        { false }
+    };
+    if evidence_add {
+        app.set_booting(false); app.set_signed_in(true); app.set_connected(true);
+        app.set_user_name("Evidence User".into()); app.set_user_email("evidence@example.com".into());
+        app.set_credit_open(true); app.set_credit_amount("100".into());
+        app.set_credit_wallet_network("TRC20".into());
+        app.set_credit_wallet_address("TPlaceholderWalletAddressForEvidenceOnly123".into());
+    } else if evidence_overview {
         // Dev-only: signed-in overview with zero data, screenshot evidence.
         app.set_booting(false);
         app.set_signed_in(true);

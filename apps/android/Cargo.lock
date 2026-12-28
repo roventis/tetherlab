@@ -4855,7 +4855,7 @@ dependencies = [
 
 [[package]]
 name = "tetherlab-android"
-version = "0.1.46"
+version = "0.1.49"
 dependencies = [
  "futures-util",
  "jni 0.21.1",
@@ -4870,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "tetherlab-desktop-native"
-version = "0.1.46"
+version = "0.1.49"
 dependencies = [
  "arboard",
  "chrono",
