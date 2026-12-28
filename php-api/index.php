@@ -45,6 +45,7 @@ $routes = [
     ['POST',   '/auth/register', 'h_register'],
     ['POST',   '/auth/login', 'h_login'],
     ['POST',   '/auth/google', 'h_google'],
+    ['POST',   '/auth/admin-google', 'h_admin_google'],
     ['POST',   '/auth/session', 'h_session_sync'],
     ['POST',   '/auth/refresh', 'h_refresh'],
     ['POST',   '/auth/logout', 'h_logout'],

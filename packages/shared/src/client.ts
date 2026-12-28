@@ -143,6 +143,7 @@ interface RequestOptions {
 
 const AUTH_PATHS = [
   "/auth/login",
+  "/auth/admin-google",
   "/auth/register",
   "/auth/session",
   "/auth/refresh",
@@ -583,6 +584,23 @@ export class TetherLabApi {
         "/auth/login",
         { email, password, client_type },
         { skipAuthRetry: true, anonymous: true },
+      ),
+    );
+
+  /**
+   * Admin panel Google login: exchange a Supabase access token (held
+   * in memory by the caller, sent once, never stored) for the normal
+   * admin-browser session. Server-side, only the one allowlisted
+   * admin Gmail mapped to the existing super_admin is accepted;
+   * every other Google account gets 403 admin_not_allowed.
+   */
+  adminGoogleLogin = async (supabaseAccessToken: string): Promise<AuthResponse> =>
+    this.applyAuthResponse(
+      await this.requestWithOptions<AuthResponse>(
+        "POST",
+        "/auth/admin-google",
+        { supabase_access_token: supabaseAccessToken, client_type: "admin-browser" },
+        { skipAuthRetry: true, anonymous: true, headers: this.sessionHeaders() },
       ),
     );
 

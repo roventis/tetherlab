@@ -159,7 +159,7 @@ if grep -rn "ESCAPE '\\\\'" "$ROOT/lib" >/dev/null; then check "no MySQL-breakin
 # SQLite DDL is transactional, so only this static guard + a MariaDB
 # login run can catch a regression (v0.1.19-v0.1.25 live login 500).
 if sed -n '/^function tl_record_device/,/^}/p' "$ROOT/lib/core.php" | grep -q "tl_ensure_"; then check "no schema DDL inside auth tx" no yes; else check "no schema DDL inside auth tx" no no; fi
-check "login/register/google ensure device schema pre-tx" 3 "$(grep -c 'tl_ensure_user_device_schema(tl_db()' "$ROOT/lib/handlers.php")"
+check "login/register/google/admin-google ensure device schema pre-tx" 4 "$(grep -c 'tl_ensure_user_device_schema(tl_db()' "$ROOT/lib/handlers.php")"
 req POST /simulations "{\"product_id\":\"$PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN"
 check "run without idempotency key 400" 400 "$STATUS"
 req POST /simulations "{\"product_id\":\"$PRODUCT_ID\"}" -H "authorization: Bearer $USER_TOKEN" -H "idempotency-key: run-1"
@@ -907,6 +907,10 @@ $users = [
     'tok-conflict' => $mk('g-3', 'user@example.com', 'Other Google', true),
     'tok-unverified' => $mk('g-4', 'unverified@example.com', 'Unverified', false),
     'tok-email-provider' => $mk('g-5', 'emailprov@example.com', 'Email Prov', true, 'email'),
+    'tok-admin' => $mk('g-admin', 'admin@example.com', 'Test Admin', true),
+    'tok-other-admin' => $mk('g-other', 'other@example.com', 'Other Person', true),
+    'tok-admin-unverified' => $mk('g-admin-unv', 'admin@example.com', 'Test Admin', false),
+    'tok-admin-emailprov' => $mk('g-admin-ep', 'admin@example.com', 'Test Admin', true, 'email'),
 ];
 header('content-type: application/json');
 if (!isset($users[$token]) || empty($_SERVER['HTTP_APIKEY'])) {
@@ -922,7 +926,7 @@ import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 s = s.rstrip()
 assert s.endswith(');')
-s = s[:-2] + f"  'supabase_url' => 'http://127.0.0.1:{sys.argv[2]}',\n  'supabase_publishable_key' => 'sb_publishable_test',\n);\n"
+s = s[:-2] + f"  'supabase_url' => 'http://127.0.0.1:{sys.argv[2]}',\n  'supabase_publishable_key' => 'sb_publishable_test',\n  'admin_google_email' => 'admin@example.com',\n);\n"
 p.write_text(s)
 PYEOF
 sleep 0.5
@@ -973,6 +977,50 @@ req GET "/admin/users?search=google.new" "" -H "authorization: Bearer $ADMIN_TOK
 check "admin users list google badge data" google "$(jget "d['items'][0]['google']['provider']")"
 req GET "/admin/audit-logs?search=google" "" -H "authorization: Bearer $ADMIN_TOKEN"
 check "google audit logged" True "$(jget "d['total']>=2")"
+
+echo "== admin google login (single allowlisted gmail) =="
+# Any other Google account: flat 403, no session cookie, no account created.
+req POST /auth/admin-google '{"supabase_access_token":"tok-other-admin","client_type":"admin-browser"}'
+check "admin google other email 403" 403 "$STATUS"
+check "admin google other code" admin_not_allowed "$(jget "d['error']['code']")"
+check "admin google other no cookie" 0 "$(grep -ci 'tetherlab_admin_refresh=' "$TMP/headers" || true)"
+req GET "/admin/users?search=other@example.com" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin google other not created" 0 "$(jget "d['total']")"
+# Allowlisted email but unverified / non-Google provider: same 403.
+req POST /auth/admin-google '{"supabase_access_token":"tok-admin-unverified","client_type":"admin-browser"}'
+check "admin google unverified 403" 403 "$STATUS"
+check "admin google unverified code" admin_not_allowed "$(jget "d['error']['code']")"
+req POST /auth/admin-google '{"supabase_access_token":"tok-admin-emailprov","client_type":"admin-browser"}'
+check "admin google non-google provider 403" 403 "$STATUS"
+check "admin google non-google code" admin_not_allowed "$(jget "d['error']['code']")"
+# Wrong client_type refused.
+req POST /auth/admin-google '{"supabase_access_token":"tok-admin","client_type":"native"}'
+check "admin google native client 400" 400 "$STATUS"
+# Allowlisted Gmail mapped to existing super_admin: session + cookie.
+req POST /auth/admin-google '{"supabase_access_token":"tok-admin","client_type":"admin-browser"}' -c "$TMP/admin-google.jar"
+check "admin google allowed 200" 200 "$STATUS"
+check "admin google allowed email" admin@example.com "$(jget "d['user']['email']")"
+check "admin google allowed role" super_admin "$(jget "d['user']['role']")"
+check "admin google cookie set" 1 "$(grep -ci 'tetherlab_admin_refresh=' "$TMP/headers" || true)"
+check "admin google refresh not in body" False "$(jget "'refresh_token' in d")"
+ADMIN_GOOGLE_TOKEN="$(jget "d['token']")"
+req GET /admin/stats "" -H "authorization: Bearer $ADMIN_GOOGLE_TOKEN"
+check "admin google session works" 200 "$STATUS"
+req POST /auth/admin-google '{"supabase_access_token":"tok-admin","client_type":"admin-browser"}'
+check "admin google repeat 200" 200 "$STATUS"
+# Suspended super_admin: refused (flip status directly, then restore).
+python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE users SET status='suspended' WHERE email='admin@example.com'\"); c.commit()" "$TMP/test.sqlite"
+req POST /auth/admin-google '{"supabase_access_token":"tok-admin","client_type":"admin-browser"}'
+check "admin google suspended 403" 403 "$STATUS"
+check "admin google suspended code" admin_not_allowed "$(jget "d['error']['code']")"
+python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE users SET status='active' WHERE email='admin@example.com'\"); c.commit()" "$TMP/test.sqlite"
+# Audit: denied attempts and successful admin Google login recorded.
+req POST /auth/login '{"email":"admin@example.com","password":"AdminPass123","client_type":"admin-browser"}'
+ADMIN_TOKEN="$(jget "d['token']")"
+req GET "/admin/audit-logs?search=admin_google_denied" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin google denied audit logged" True "$(jget "d['total']>=4")"
+req GET "/admin/audit-logs?search=admin_google_login" "" -H "authorization: Bearer $ADMIN_TOKEN"
+check "admin google login audit logged" True "$(jget "d['total']>=2")"
 kill "$MOCK_PID" 2>/dev/null
 
 echo "== transfers: holdings + lookup + send + history (v0.1.45) =="

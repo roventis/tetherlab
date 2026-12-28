@@ -21,4 +21,8 @@ return [
     // payment screenshots; default is outside htdocs when detectable,
     // else api/private_uploads (deny-all .htaccess, admin-only serving)
     'base_path' => '',                   // set only if API is not mounted at /api
+    // 'admin_google_email' => 'roventistechnologies@gmail.com', // the ONE
+    // Gmail allowed to Google-login to the admin panel (must match the
+    // existing super_admin account email). Default shown; uncomment only
+    // to change it. Every other Google account is refused server-side.
 ];

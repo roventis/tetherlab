@@ -13,6 +13,31 @@ LIVE verified 2026-12-21 02:30 PST — admin Connected, System ok, 6 users,
 zips in `/DELETE_FILES` for owner manual deletion. Payment wallet not set
 yet — admin must set it in admin Settings before credit purchases work).
 
+> **v0.1.48 (2026-12-28, admin panel Google login — single
+> allowlisted Gmail; owner forgot admin id/password):** Admin login
+> page now has a primary "Continue with Google" button above the
+> email/password fallback. Flow: Supabase Google OAuth PKCE,
+> redirect back to https://tetherlab.gt.tc/admin/, code exchanged in
+> the browser, Supabase token sent once (memory only) to the new
+> POST /auth/admin-google. Server-side (PHP live + Rust parity) the
+> verified Google email must equal the ONE allowlisted Gmail
+> roventistechnologies@gmail.com (config.php `admin_google_email` /
+> ADMIN_GOOGLE_EMAIL may override) AND map to the existing
+> super_admin record; any other Google account, unverified email,
+> non-Google provider, missing/non-super/suspended record or subject
+> mismatch gets 403 `admin_not_allowed`, an audit entry
+> (auth.admin_google_denied) and NO session/account creation.
+> Success issues the normal admin-browser HttpOnly-cookie session
+> (auth.admin_google_login audited). CSP connect-src now allows the
+> Supabase origin for the token exchange. Clients unchanged — no
+> APK/exe rebuild. Tests: PHP 493/493 (20 new admin-google checks:
+> allowed/other/unverified/non-Google/native-client/suspended/
+> cookie/audit), Rust API 99/99 (allowlist decision unit tests),
+> shared+admin typecheck, admin production build. Screenshot
+> docs/screenshots/admin-login-google-v0.1.48.png, viewed. Deploy
+> requires Supabase redirect URLs https://tetherlab.gt.tc/admin/
+> and https://tetherlab.gt.tc/admin/** allowlisted.
+>
 > **v0.1.47 (2026-12-28, software copy-link Google login fallback;
 > owner: "if the software cant open any browser and it should show
 > pop of copy link and user will copy and past it in browser and

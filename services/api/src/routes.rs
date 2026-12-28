@@ -801,6 +801,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/google", post(google_login))
+        .route("/auth/admin-google", post(admin_google_login))
         .route("/auth/session", post(session_sync))
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
@@ -1547,6 +1548,37 @@ struct GoogleBody {
     device: Option<DeviceInfo>,
 }
 
+/// Verify a Supabase access token server-side and return the
+/// /auth/v1/user payload. Token is used once, never stored/logged.
+async fn fetch_supabase_user(token: &str) -> Result<Value, ApiErr> {
+    let unreachable = || {
+        err(
+            StatusCode::BAD_GATEWAY,
+            "google_verify_unreachable",
+            "Google sign-in could not reach the verification server. Try again in a minute.",
+        )
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|_| unreachable())?;
+    let resp = client
+        .get(format!("{}/auth/v1/user", supabase_url()))
+        .header("apikey", supabase_publishable_key())
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| unreachable())?;
+    if !resp.status().is_success() {
+        return Err(err(
+            StatusCode::UNAUTHORIZED,
+            "google_token_rejected",
+            "Google sign-in could not be verified. Try again.",
+        ));
+    }
+    resp.json().await.map_err(|_| unreachable())
+}
+
 async fn google_login(
     State(state): State<Arc<AppState>>,
     connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
@@ -1564,43 +1596,7 @@ async fn google_login(
     if !state.rate_ok(&[(&format!("google-ip:{ip}"), 20), (token_key.as_str(), 10)]) {
         return Err(rate_limited());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-        .map_err(|_| {
-            err(
-                StatusCode::BAD_GATEWAY,
-                "google_verify_unreachable",
-                "Google sign-in could not reach the verification server. Try again in a minute.",
-            )
-        })?;
-    let resp = client
-        .get(format!("{}/auth/v1/user", supabase_url()))
-        .header("apikey", supabase_publishable_key())
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(|_| {
-            err(
-                StatusCode::BAD_GATEWAY,
-                "google_verify_unreachable",
-                "Google sign-in could not reach the verification server. Try again in a minute.",
-            )
-        })?;
-    if !resp.status().is_success() {
-        return Err(err(
-            StatusCode::UNAUTHORIZED,
-            "google_token_rejected",
-            "Google sign-in could not be verified. Try again.",
-        ));
-    }
-    let payload: Value = resp.json().await.map_err(|_| {
-        err(
-            StatusCode::BAD_GATEWAY,
-            "google_verify_unreachable",
-            "Google sign-in could not reach the verification server. Try again in a minute.",
-        )
-    })?;
+    let payload = fetch_supabase_user(&token).await?;
     let (subject, email, full_name, avatar_url, identity_json) = google_identity(&payload)?;
     // Unusable password hash for Google-created accounts (random secret,
     // never disclosed); linked accounts keep their existing password.
@@ -1732,6 +1728,161 @@ async fn google_login(
         Ok((user, issued))
     })?;
     session_response(&state, &user, client_type, &issued)
+}
+
+/* ---------------- Admin Google login (single allowlisted Gmail) ----------------
+   Parity with php-api h_admin_google(): the admin panel completes
+   Google OAuth against Supabase (PKCE, redirect back to /admin/) and
+   sends the Supabase access token. Identity comes only from Supabase
+   /auth/v1/user. This endpoint NEVER creates an account: the verified
+   Google email must equal the one allowlisted admin Gmail
+   (ADMIN_GOOGLE_EMAIL env may override) AND map to the existing
+   super_admin record. Everything else is 403 admin_not_allowed with
+   an audit entry and no session. */
+fn admin_google_email() -> String {
+    std::env::var("ADMIN_GOOGLE_EMAIL")
+        .unwrap_or_else(|_| "roventistechnologies@gmail.com".into())
+        .trim()
+        .to_lowercase()
+}
+
+/// Pure allowlist decision: Ok only for the allowlisted email mapped
+/// to an active super_admin whose bound Google subject (if any)
+/// matches. Err carries the internal audit reason; the client always
+/// sees the same flat refusal.
+fn admin_google_decision(
+    email: &str,
+    allowlist: &str,
+    record: Option<(&Role, &str, Option<&str>)>,
+    subject: &str,
+) -> Result<(), &'static str> {
+    if email != allowlist {
+        return Err("email_not_allowlisted");
+    }
+    let (role, status, bound) = record.ok_or("missing_super_admin")?;
+    if *role != Role::SuperAdmin {
+        return Err("not_super_admin");
+    }
+    if status == "suspended" {
+        return Err("suspended");
+    }
+    if let Some(bound) = bound {
+        if bound != subject {
+            return Err("google_subject_mismatch");
+        }
+    }
+    Ok(())
+}
+
+fn admin_google_denied(
+    state: &AppState,
+    email: Option<&str>,
+    reason: &str,
+    ip: &str,
+) -> ApiErr {
+    let detail = format!(
+        "Admin Google login denied: {reason} (email {}, ip {ip})",
+        email.unwrap_or("unknown")
+    );
+    // Audit the attempt (email/reason/ip only, never the token). Audit
+    // failure must not turn a refusal into a 500.
+    let _ = transact(state, |db| {
+        db.audit(None, "auth.admin_google_denied", "user", None, detail.clone());
+        Ok(())
+    });
+    err(
+        StatusCode::FORBIDDEN,
+        "admin_not_allowed",
+        "This Google account is not allowed for admin.",
+    )
+}
+
+async fn admin_google_login(
+    State(state): State<Arc<AppState>>,
+    connect: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<GoogleBody>,
+) -> ApiResponse {
+    let client_type = parse_client_type(body.client_type.as_deref().or(Some("admin-browser")))?;
+    if client_type != ClientType::AdminBrowser {
+        return Err(bad(
+            "admin Google login is only available from the admin panel",
+        ));
+    }
+    let token = body.supabase_access_token.trim().to_string();
+    if token.is_empty() || token.len() > 8192 {
+        return Err(unauthorized("Google sign-in could not be verified. Try again."));
+    }
+    let ip = client_ip(&state, &headers, &connect);
+    let token_key = format!("admin-google-token:{}", &hash_opaque_token(&token)[..16]);
+    if !state.rate_ok(&[(&format!("admin-google-ip:{ip}"), 10), (token_key.as_str(), 10)]) {
+        return Err(rate_limited());
+    }
+    let payload = fetch_supabase_user(&token).await?;
+    let (subject, email, _full_name, avatar_url, identity_json) = match google_identity(&payload) {
+        Ok(v) => v,
+        Err(e) => {
+            // Non-Google provider / unverified email: same flat refusal
+            // as a wrong account.
+            let raw = payload["email"].as_str().unwrap_or("").trim().to_lowercase();
+            let shown = if valid_email(&raw) { Some(raw.as_str()) } else { None };
+            return Err(admin_google_denied(&state, shown, e.1, &ip));
+        }
+    };
+    let allowlist = admin_google_email();
+    let device = body.device.clone();
+    let geo = ip_geo(&ip).await;
+    let ip_rec = valid_ip(&ip);
+    let outcome = transact(&state, |db| {
+        let record = db.users.iter().find(|u| u.email == email);
+        let decision = admin_google_decision(
+            &email,
+            &allowlist,
+            record.map(|u| (&u.role, u.status.as_str(), u.google_subject.as_deref())),
+            &subject,
+        );
+        if let Err(reason) = decision {
+            // Internal reason in the message slot only; converted to
+            // the flat refusal + denied audit below.
+            return Err(err(StatusCode::FORBIDDEN, "admin_not_allowed", reason));
+        }
+        let record = db
+            .users
+            .iter_mut()
+            .find(|u| u.email == email)
+            .expect("decision Ok implies record exists");
+        record.google_subject = Some(subject.clone());
+        record.email_verified = true;
+        if avatar_url.is_some() {
+            record.avatar_url = avatar_url.clone();
+        }
+        if record.google_linked_at.is_none() {
+            record.google_linked_at = Some(now());
+        }
+        record.last_login_at = Some(now());
+        record.last_google_login_at = Some(now());
+        record.google_identity_json = Some(identity_json.clone());
+        record.google_login_count += 1;
+        let user = record.clone();
+        record_device(db, &user.id, "login", ip_rec.clone(), device.clone(), geo.clone());
+        db.audit(
+            Some(&user),
+            "auth.admin_google_login",
+            "user",
+            Some(&user.id),
+            "Admin Google login via Supabase (allowlisted Gmail)",
+        );
+        let issued = create_session(db, &user, ClientType::AdminBrowser);
+        Ok((user, issued))
+    });
+    let (user, issued) = match outcome {
+        Ok(v) => v,
+        Err(e) if e.1 == "admin_not_allowed" => {
+            return Err(admin_google_denied(&state, Some(&email), &e.2, &ip));
+        }
+        Err(e) => return Err(e),
+    };
+    session_response(&state, &user, ClientType::AdminBrowser, &issued)
 }
 
 /// Outcome of resolving a verified Firebase identity against local records.
@@ -7291,6 +7442,40 @@ mod tests {
         let mut no_identity = ok.clone();
         no_identity["identities"] = json!([]);
         assert_eq!(google_identity(&no_identity).unwrap().0, "supabase:sb-1");
+    }
+
+    #[test]
+    fn admin_google_decision_single_allowlisted_super_admin() {
+        let allow = "roventistechnologies@gmail.com";
+        let super_admin = (Role::SuperAdmin, "active", None);
+        // The one allowlisted Gmail mapped to the super_admin: allowed,
+        // unbound or bound to the same Google subject.
+        assert!(admin_google_decision(allow, allow, Some((&super_admin.0, super_admin.1, super_admin.2)), "g-1").is_ok());
+        assert!(admin_google_decision(allow, allow, Some((&Role::SuperAdmin, "active", Some("g-1"))), "g-1").is_ok());
+        // Any other Google account: refused even if it were a super_admin.
+        assert_eq!(
+            admin_google_decision("other@gmail.com", allow, Some((&Role::SuperAdmin, "active", None)), "g-2"),
+            Err("email_not_allowlisted")
+        );
+        // Allowlisted email but no such account / not super / suspended /
+        // bound to a different Google subject: all refused, no creation.
+        assert_eq!(admin_google_decision(allow, allow, None, "g-1"), Err("missing_super_admin"));
+        assert_eq!(
+            admin_google_decision(allow, allow, Some((&Role::Admin, "active", None)), "g-1"),
+            Err("not_super_admin")
+        );
+        assert_eq!(
+            admin_google_decision(allow, allow, Some((&Role::User, "active", None)), "g-1"),
+            Err("not_super_admin")
+        );
+        assert_eq!(
+            admin_google_decision(allow, allow, Some((&Role::SuperAdmin, "suspended", None)), "g-1"),
+            Err("suspended")
+        );
+        assert_eq!(
+            admin_google_decision(allow, allow, Some((&Role::SuperAdmin, "active", Some("g-other"))), "g-1"),
+            Err("google_subject_mismatch")
+        );
     }
 
     #[test]

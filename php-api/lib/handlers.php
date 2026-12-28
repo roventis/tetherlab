@@ -377,6 +377,103 @@ function h_google(): void {
     });
     tl_session_response($user, tl_cookie_name_for_client($clientType), $issued);
 }
+/* ---------------- Admin Google login (single allowlisted Gmail) ----------------
+   The admin panel completes Google OAuth against Supabase Auth (PKCE,
+   full-page redirect back to /admin/) and sends the Supabase access
+   token here. Identity comes only from Supabase /auth/v1/user, exactly
+   like h_google(), but this endpoint NEVER creates or links a new
+   account on its own: the verified Google email must equal the single
+   allowlisted admin Gmail (config.php 'admin_google_email' may
+   override; default is the owner's Gmail) AND map to the existing
+   super_admin record with that email. Every other Google account,
+   unverified email, non-Google provider, missing record, non-super
+   role, subject mismatch or suspended record is refused 403
+   admin_not_allowed with an audit entry and no session. The Supabase
+   token is used once for verification, never stored or logged. */
+function tl_admin_google_email(): string {
+    return strtolower(trim((string)tl_cfg('admin_google_email', 'roventistechnologies@gmail.com')));
+}
+function tl_admin_google_denied(?string $email, string $reason, string $ip): ApiError {
+    // Audit the attempt (actor email only, never the token). Audit
+    // failure must not turn a refusal into a 500.
+    try {
+        tl_audit(tl_db(), ['id' => null, 'email' => $email],
+            'auth.admin_google_denied', 'user', null,
+            'Admin Google login denied: ' . $reason . ' (ip ' . $ip . ')');
+    } catch (Throwable) { /* refusal stands */ }
+    return new ApiError(403, 'admin_not_allowed', 'This Google account is not allowed for admin.');
+}
+/** POST /auth/admin-google {supabase_access_token, client_type} —
+    admin-panel-only Google sign-in for the one allowlisted Gmail.
+    Issues the normal admin-browser session (HttpOnly refresh cookie),
+    identical to password admin login. */
+function h_admin_google(): void {
+    $body = tl_body();
+    $clientType = tl_parse_client_type($body['client_type'] ?? 'admin-browser');
+    if ($clientType !== 'admin-browser') {
+        throw errBad('admin Google login is only available from the admin panel');
+    }
+    $token = trim((string)($body['supabase_access_token'] ?? ''));
+    if ($token === '' || strlen($token) > 8192) throw errUnauth('Google sign-in could not be verified. Try again.');
+    $ip = tl_client_ip();
+    tl_rate_or_fail([
+        'admin-google-ip:' . $ip => 10,
+        'admin-google-token:' . substr(hash('sha256', $token), 0, 16) => 10,
+    ]);
+    $payload = tl_fetch_supabase_user($token); // 401 token rejected / 502 unreachable
+    try {
+        [$subject, $email, $fullName, $avatarUrl, $identityJson] = tl_google_identity($payload);
+    } catch (ApiError $e) {
+        // Non-Google provider or unverified email: same flat refusal as
+        // a wrong account, so the endpoint reveals nothing extra.
+        $rawEmail = strtolower(trim((string)($payload['email'] ?? '')));
+        throw tl_admin_google_denied(tl_valid_email($rawEmail) ? $rawEmail : null, $e->errCode, $ip);
+    }
+    if (!hash_equals(tl_admin_google_email(), $email)) {
+        throw tl_admin_google_denied($email, 'email_not_allowlisted', $ip);
+    }
+    $device = tl_sanitize_device($body['device'] ?? null);
+    // Before the transaction: MySQL DDL implicitly commits (see h_login).
+    tl_ensure_user_device_schema(tl_db(), tl_driver());
+    tl_ensure_google_schema(tl_db(), tl_driver());
+    try {
+        [$user, $issued] = tl_tx(function (PDO $pdo) use ($subject, $email, $avatarUrl, $identityJson, $ip, $device) {
+            $record = q1($pdo, 'SELECT * FROM users WHERE email = ?' . tl_for_update(), [$email]);
+            if ($record === null) throw new ApiError(403, 'admin_not_allowed', 'missing_super_admin');
+            if ($record['role'] !== 'super_admin') throw new ApiError(403, 'admin_not_allowed', 'not_super_admin');
+            if ($record['status'] === 'suspended') throw new ApiError(403, 'admin_not_allowed', 'suspended');
+            if (!empty($record['google_subject']) && $record['google_subject'] !== $subject) {
+                throw new ApiError(403, 'admin_not_allowed', 'google_subject_mismatch');
+            }
+            $now = tl_now();
+            qExec($pdo, 'UPDATE users SET google_subject = ?, email_verified = 1,
+                    avatar_url = COALESCE(?, avatar_url),
+                    google_linked_at = COALESCE(google_linked_at, ?),
+                    last_login_at = ?, last_google_login_at = ?,
+                    google_identity_json = ?,
+                    google_login_count = COALESCE(google_login_count, 0) + 1
+                    WHERE id = ?',
+                [$subject, $avatarUrl, $now, $now, $now, $identityJson, $record['id']]);
+            $record['google_subject'] = $subject;
+            $record['email_verified'] = 1;
+            $record['last_login_at'] = $now;
+            $record['last_google_login_at'] = $now;
+            if ($avatarUrl !== null) $record['avatar_url'] = $avatarUrl;
+            tl_record_device($pdo, $record['id'], 'login', tl_valid_ip($ip), $device);
+            tl_audit($pdo, $record, 'auth.admin_google_login', 'user', $record['id'],
+                'Admin Google login via Supabase (allowlisted Gmail)');
+            return [$record, tl_create_session($pdo, $record, 'admin-browser')];
+        });
+    } catch (ApiError $e) {
+        if ($e->errCode === 'admin_not_allowed') {
+            // Internal reason travels in the message slot only inside
+            // this function; the client sees the flat refusal.
+            throw tl_admin_google_denied($email, $e->getMessage(), $ip);
+        }
+        throw $e;
+    }
+    tl_session_response($user, TL_COOKIE_ADMIN, $issued);
+}
 /** POST /auth/session — local mode only (Firebase removed): profile sync for
     an already-authenticated server session; no new session is issued. */
 function h_session_sync(): void {

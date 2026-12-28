@@ -28,6 +28,23 @@ try {
 }
 export const API_BASE = resolvedApiBase;
 
+/* Admin Google login (single allowlisted Gmail, enforced server-side).
+   Supabase project + publishable key are public client config, same as
+   the app/software clients. The Supabase access token is held in
+   memory only and sent once to /auth/admin-google; nothing Google is
+   written to web storage except the PKCE verifier in sessionStorage
+   for the duration of the redirect (cleared on return). */
+const SUPABASE_URL = "https://xgnihnwkkwfukhvmxerz.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_hmsC5MlMb2ah_wXnwgJ6eg__R47ZVNt";
+const ADMIN_GOOGLE_EMAIL = "roventistechnologies@gmail.com";
+const PKCE_VERIFIER_KEY = "tetherlab_admin_pkce_verifier";
+
+function base64Url(bytes: Uint8Array): string {
+  let bin = "";
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 interface AdminContextValue {
   api: TetherLabApi;
   config: PublicConfig | null;
@@ -40,6 +57,10 @@ interface AdminContextValue {
   refreshTick: number;
   refresh: () => void;
   login: (email: string, password: string) => Promise<void>;
+  /** Start Google sign-in (full-page redirect to Supabase/Google). */
+  loginWithGoogle: () => Promise<void>;
+  /** True while the Google redirect callback is being exchanged. */
+  googleBusy: boolean;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
 }
@@ -64,6 +85,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const bootedRef = useRef(false);
@@ -104,6 +126,59 @@ export function AdminProvider({ children }: { children: ReactNode }) {
         return;
       }
       try {
+        // Google OAuth callback: Supabase redirects back to /admin/
+        // with ?code=... (PKCE). Exchange it for a Supabase token in
+        // memory, then for the normal admin session. The server
+        // accepts only the one allowlisted admin Gmail.
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get("code");
+        const oauthError = params.get("error_description") ?? params.get("error");
+        if (code || oauthError) {
+          // Clean the URL first so the code never sits in history.
+          window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+          const verifier = sessionStorage.getItem(PKCE_VERIFIER_KEY);
+          sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+          if (oauthError || !code || !verifier) {
+            setSessionNotice("Google sign-in was cancelled or expired. Try again.");
+          } else {
+            setGoogleBusy(true);
+            try {
+              const tokenRes = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=pkce`, {
+                method: "POST",
+                headers: {
+                  apikey: SUPABASE_PUBLISHABLE_KEY,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ auth_code: code, code_verifier: verifier }),
+              });
+              const tokenData = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
+              if (!tokenRes.ok || !tokenData.access_token) {
+                throw new ApiError(401, "google_exchange_failed", "Google sign-in could not be verified. Try again.");
+              }
+              // Supabase token in memory only, exchanged once.
+              const res = await api.adminGoogleLogin(tokenData.access_token);
+              api.setAccessToken(res.token, res.expires_in);
+              setSessionNotice(null);
+              setUser(res.user);
+              setConnected(true);
+              const cfg = await api.publicConfig().catch(() => null);
+              if (cfg) setConfig(cfg);
+              return;
+            } catch (e) {
+              if (e instanceof ApiError && e.code === "admin_not_allowed") {
+                setSessionNotice(
+                  `This Google account is not allowed for admin. Sign in with ${ADMIN_GOOGLE_EMAIL}.`,
+                );
+              } else if (e instanceof ApiError && e.status === 429) {
+                setSessionNotice("Too many sign-in attempts. Wait one minute, then try again.");
+              } else {
+                setSessionNotice("Google sign-in could not be completed. Try again.");
+              }
+            } finally {
+              setGoogleBusy(false);
+            }
+          }
+        }
         const cfg = await api.publicConfig();
         setConfig(cfg);
         setConnected(true);
@@ -194,6 +269,27 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     }
   }, [api, config]);
 
+  const loginWithGoogle = useCallback(async () => {
+    setGoogleBusy(true);
+    try {
+      const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      const challenge = base64Url(new Uint8Array(digest));
+      sessionStorage.setItem(PKCE_VERIFIER_KEY, verifier);
+      const redirectTo = window.location.origin + window.location.pathname;
+      const url =
+        `${SUPABASE_URL}/auth/v1/authorize?provider=google&flow_type=pkce` +
+        `&redirect_to=${encodeURIComponent(redirectTo)}` +
+        `&code_challenge=${challenge}&code_challenge_method=S256` +
+        `&login_hint=${encodeURIComponent(ADMIN_GOOGLE_EMAIL)}`;
+      window.location.assign(url);
+    } catch {
+      sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+      setGoogleBusy(false);
+      setSessionNotice("Google sign-in could not start in this browser. Use email and password below.");
+    }
+  }, []);
+
   const doLogout = useCallback(
     async (all: boolean) => {
       let notice: string | null = null;
@@ -225,7 +321,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     <AdminContext.Provider
       value={{
         api, config, configError, sessionNotice, user, booting, connected,
-        refreshTick, refresh, login, logout, logoutAll,
+        refreshTick, refresh, login, loginWithGoogle, googleBusy, logout, logoutAll,
       }}
     >
       {children}
